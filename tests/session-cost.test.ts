@@ -1,6 +1,6 @@
 import { withRequestFacts } from './cost-fixture.ts'
 /**
- * Session-cost calculation tests (node:test, zero deps). Run with `npm test`.
+ * Session and turn cost tests (node:test). Run with `npm test`.
  *
  * `buildSessionCostView()` owns every number and every string the composer's
  * cost readout shows, so this file is where the three load-bearing rules are
@@ -10,6 +10,8 @@ import { withRequestFacts } from './cost-fixture.ts'
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { createElement } from 'react'
+import { act, create, type ReactTestRenderer } from 'react-test-renderer'
 
 import {
   SESSION_COST_COPY,
@@ -19,12 +21,34 @@ import {
   sessionCostRowDecorations,
   type SessionCostInput,
 } from '../src/client/session-cost.ts'
-import { peakHour } from '../src/cost-facts.ts'
+import { peakHour, TURN_COST_PROJECTION_KEY } from '../src/cost-facts.ts'
+import { CommandCodeTurnCost } from '../src/client/session-cost-view.tsx'
 import { isPeakPricingHour, PEAK_HOUR_RANGES } from '../src/capabilities.ts'
 import { modelPriceTable } from '../src/model-prices.ts'
 import type { CommandCodePriceTable } from '../src/usage-wire.ts'
 
 const PEAK_HOURS: Array<[number, number]> = [[1, 4], [6, 10]]
+
+test('turn tails render just their own amount and omit an unpriced turn', t => {
+  const render = (turn: number) => createElement(CommandCodeTurnCost, {
+    turn: { turn },
+    useProjection(key, selector) {
+      assert.equal(key, TURN_COST_PROJECTION_KEY)
+      return selector({ 1: .15, 2: .003, 3: 0 })
+    },
+  })
+  let entry!: ReactTestRenderer
+  act(() => { entry = create(render(2)) })
+  t.after(() => act(() => entry.unmount()))
+  const value = () => entry.root.findByProps({ 'aria-hidden': 'true' }).children.join('')
+  assert.equal(value(), '≈$0.0030')
+  act(() => entry.update(render(1)))
+  assert.equal(value(), '≈$0.15')
+  act(() => entry.update(render(3)))
+  assert.equal(value(), 'Free')
+  act(() => entry.update(render(4)))
+  assert.equal(entry.toJSON(), null)
+})
 
 /** The vendored row for a flat-priced model, simplified for arithmetic. */
 const FLAT: CommandCodePriceTable = {

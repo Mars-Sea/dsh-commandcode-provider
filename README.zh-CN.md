@@ -18,7 +18,7 @@
 
 | | |
 |---|---|
-| 已验证引擎 | dsh `0.2.2-rc.1` 至 `0.2.2-rc.5`，以及 `0.2.3-alpha.2` |
+| 已验证引擎 | dsh `0.2.2-rc.1` 至 `0.2.2-rc.5`，以及 `0.2.3-alpha.2` 至 `alpha.3` |
 | Node.js | **`>=24.9`** —— 0.16.0 起从 22 提高，见[需要 Node.js 24.9 或更高版本](#需要-nodejs-249-或更高版本) |
 | 安装 —— 网页端 | `dsh plugin --profile web add @mars-sea/dsh-commandcode-provider@latest` |
 | 安装 —— 终端端 | `dsh plugin --profile dsh-tui add @mars-sea/dsh-commandcode-provider@latest` |
@@ -34,8 +34,8 @@
 - **自定义模型显示名**：按目录模型 id 覆盖显示名，让按名称字符串匹配的外部插件（峰谷提醒、缓存计价）能对上；模型 id、请求体、计价与选择器顺序都不变。
 - **多账户轮换**：一个账户用量打满后自动切换到下一个；可固定优先账户，也可把模型指派给专用账户。
 - **浏览器内登录获取 key**：一键发起官方授权流程，完成后密钥自动写入本机凭据服务。
-- **套餐与配额面板**：可选的侧边栏卡片，显示当前服务账号的套餐、5 小时 / 每周两个配额窗口、余额与重置时间。
-- **会话费用估算**：在输入框下方的 token 计数旁显示估算金额（`≈`），按持久化历史逐次请求计价。
+- **套餐与配额面板**：可选的侧边栏卡片，显示当前服务账号的套餐、5 小时／每周／月度额度和峰谷费率切换倒计时。
+- **会话与按轮费用估算**：在输入框的 token 计数旁和已结束轮次的尾部显示估算金额（`≈`），按持久化历史逐次请求计价。
 - **模型分析**：按最近会话或日期查看词元、估算成本、响应速度与失败/重试。[统计口径](docs/模型成本与性能分析.md)。
 - **联网搜索**：dsh 的 `web_search` 工具由 Command Code 承载（`/alpha/web-search`），复用聊天同一个 key 与端点。
 - **零数据保留**：可选的 ZDR 路由（`x-cmd-zdr: 1`），默认关闭。
@@ -63,7 +63,7 @@
 dsh plugin --profile web add @mars-sea/dsh-commandcode-provider@latest
 ```
 
-插件 `0.19.0` 准入 DSH **`>=0.2.2-rc.1 <0.2.3-0`** 和 **`>=0.2.3-alpha.2 <0.2.4-0`**。使用受支持的 `0.2.1` 或 `0.2.2` Alpha 时可继续使用插件 `0.18.3`。使用 `0.2.3-alpha.1` 时请先更新到 `0.2.3-alpha.2`。六个实测版本记录在 `dsh.compatibility.dshReleases`。[引擎兼容与验证](docs/agent-reference/engine-compatibility.md)
+当前源码准入 DSH **`>=0.2.2-rc.1 <0.2.3-0`** 和 **`>=0.2.3-alpha.2 <0.2.4-0`**。使用受支持的 `0.2.1` 或 `0.2.2` Alpha 时可使用 `0.18.4` 维护版。使用 `0.2.3-alpha.1` 时请先更新到 `0.2.3-alpha.2`。七个实测版本记录在 `dsh.compatibility.dshReleases`。[引擎兼容与验证](docs/agent-reference/engine-compatibility.md)
 
 ### 需要 Node.js 24.9 或更高版本
 

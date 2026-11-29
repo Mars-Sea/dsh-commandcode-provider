@@ -133,7 +133,7 @@ test('DSH compatibility records every verified release of the admitted channel r
   const declared = Object.keys(pkg.dsh?.compatibility?.dshReleases ?? {})
   assert.deepEqual(
     [...declared].sort(),
-    ['0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2'],
+    ['0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3'],
   )
 })
 

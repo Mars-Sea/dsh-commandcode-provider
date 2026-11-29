@@ -1001,8 +1001,11 @@ async function checkCostProjection(staged, engineModules) {
     assert.equal(group.tokens.uncachedInputTokens, 100)
     assert.equal(group.tokens.outputTokens, 7)
     assert.equal(group.tokens.cacheReadTokens, 40)
+    const turns = registry.snapshot(session, ['commandCodeTurnCost']).values.commandCodeTurnCost
+    assert.deepEqual(Object.keys(turns ?? {}), ['1'], '真实注册表应发布已结束轮次的费用估算')
+    assert.ok(Number.isFinite(turns[1]) && turns[1] > 0, '失败尝试消耗的词元也应计入该轮')
     release()
-    process.stdout.write('费用投影已在真实会话投影注册表上注册，并折叠出预期的计费分组（无账号网络请求）\n')
+    process.stdout.write('会话与按轮费用投影已在真实注册表上验证（无账号网络请求）\n')
   } catch (error) { fail(`费用投影契约：${error.message}`) }
   finally { globalThis.fetch = savedFetch; await ctx.fiber.dispose() }
 }

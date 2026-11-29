@@ -38,7 +38,7 @@ import { CommandCodeSettingsPage } from './section.tsx'
 import { CommandCodeProviderCard } from './card.tsx'
 import { CommandCodePanel, CommandCodeFooterEntry } from './panel-view.tsx'
 import type { PanelInjected } from './panel-view.tsx'
-import { CommandCodeSessionCost } from './session-cost-view.tsx'
+import { CommandCodeSessionCost, CommandCodeTurnCost } from './session-cost-view.tsx'
 import type { SessionCostInjected } from './session-cost-view.tsx'
 import { startPanelAutoRefresh } from './panel.ts'
 import { PAGE_CSS, PAGE_CSS_ID } from './page-styles.ts'
@@ -84,6 +84,7 @@ const PANEL_ID = 'commandcode-panel'
  * is the harness's to format.
  */
 const SESSION_COST_ID = 'commandcode-session-cost'
+const TURN_COST_ID = 'commandcode-turn-cost'
 
 /**
  * The one shot of the `layout` service this plugin needs, declared
@@ -524,7 +525,13 @@ function applyClientSurfaces(
   //     the entry with no visible error, so a failure that leaves nothing on
   //     screen must at least be loud in the console.
   const panelFace = (): PanelInjected => ({
-    hooks: { commandCodeUsage: usageStore, commandCodeSettings: store, commandCodeAnalytics: analyticsStore, commandCodePanelMode: panelMode },
+    hooks: {
+      commandCodeUsage: usageStore,
+      commandCodeSettings: store,
+      commandCodePrices: pricesStore,
+      commandCodeAnalytics: analyticsStore,
+      commandCodePanelMode: panelMode,
+    },
     probeService,
     selectPanelMode: (mode) => panelMode.set(mode),
     refreshAnalytics: (query?: AnalyticsQuery) => analyticsController?.refresh(query),
@@ -615,6 +622,15 @@ function applyClientSurfaces(
     ))
   } catch (error: unknown) {
     console.error('[dsh-commandcode-provider] could not register the composer session-cost readout:', error)
+  }
+
+  try {
+    ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register(
+      { name: 'conversation.chat.turnTail', id: TURN_COST_ID, locale: PANEL_LOCALE_NS },
+      CommandCodeTurnCost,
+    ))
+  } catch (error: unknown) {
+    console.error('[dsh-commandcode-provider] could not register the turn cost readout:', error)
   }
 }
 

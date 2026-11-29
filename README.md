@@ -18,7 +18,7 @@ Unofficial [DeepSeek Harness](https://deepseek-harness.github.io/deepseek-harnes
 
 | | |
 |---|---|
-| Verified engines | dsh `0.2.2-rc.1` through `0.2.2-rc.5`, and `0.2.3-alpha.2` |
+| Verified engines | dsh `0.2.2-rc.1` through `0.2.2-rc.5`, and `0.2.3-alpha.2` through `alpha.3` |
 | Node.js | **`>=24.9`** — raised from 22 in 0.16.0, see [Node.js 24.9 or newer](#nodejs-249-or-newer-is-required) |
 | Install — web | `dsh plugin --profile web add @mars-sea/dsh-commandcode-provider@latest` |
 | Install — terminal | `dsh plugin --profile dsh-tui add @mars-sea/dsh-commandcode-provider@latest` |
@@ -34,8 +34,8 @@ Unofficial [DeepSeek Harness](https://deepseek-harness.github.io/deepseek-harnes
 - **Custom model names** — override a model's display name by catalog id so external tools that match on the name string (peak-hour reminders, cache-pricing plugins) keep working; the model id, request body, pricing and picker order are unchanged.
 - **Multi-account rotation** — an exhausted account hands over to the next one; pin a preferred account or route models to dedicated ones.
 - **Browser sign-in** — run the official authorization flow from the settings page; the approved key lands in the local credential store.
-- **Plans & quota panel** — optional sidebar card with the serving account's plan, 5-hour and weekly windows, balances and reset times.
-- **Session cost estimate** — published-rate estimates (`≈`) beside the composer token counter, priced per request from durable session history.
+- **Plans & quota panel** — optional sidebar card with the serving account's plan, 5-hour, weekly and monthly quotas, and a peak-pricing countdown.
+- **Session and turn cost estimates** — published-rate estimates (`≈`) beside the composer token counter and in completed turn footers, priced per request from durable session history.
 - **Model analysis** — tokens, estimated cost, response timing and failures by session or date range. [Scope](docs/模型成本与性能分析.md).
 - **Web search** — the dsh `web_search` tool is served by Command Code (`/alpha/web-search`) with the same key and endpoint as chat.
 - **Zero data retention** — optional ZDR routing (`x-cmd-zdr: 1`), off by default.
@@ -63,7 +63,7 @@ Unofficial [DeepSeek Harness](https://deepseek-harness.github.io/deepseek-harnes
 dsh plugin --profile web add @mars-sea/dsh-commandcode-provider@latest
 ```
 
-Version `0.19.0` admits DSH **`>=0.2.2-rc.1 <0.2.3-0`** and **`>=0.2.3-alpha.2 <0.2.4-0`**. Profiles on previously supported `0.2.1` RC or `0.2.2` alpha versions can keep using plugin `0.18.3`. If your engine is `0.2.3-alpha.1`, update to `0.2.3-alpha.2` first. The six tested versions are recorded in `dsh.compatibility.dshReleases`. [Engine compatibility and verification](docs/agent-reference/engine-compatibility.md)
+The current source admits DSH **`>=0.2.2-rc.1 <0.2.3-0`** and **`>=0.2.3-alpha.2 <0.2.4-0`**. Profiles on previously supported `0.2.1` RC or `0.2.2` alpha versions can use the `0.18.4` maintenance release. If your engine is `0.2.3-alpha.1`, update to `0.2.3-alpha.2` first. The seven tested versions are recorded in `dsh.compatibility.dshReleases`. [Engine compatibility and verification](docs/agent-reference/engine-compatibility.md)
 
 ### Node.js 24.9 or newer is required
 

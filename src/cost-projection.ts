@@ -1,7 +1,8 @@
 /** Durable cost facts: mirrors token-meter's replacement/retry rules across v1/v2 logs. */
 import type { Context } from '@deepseek-ai/cordis'
 import { modelPriceTable } from './model-prices.ts'
-import { COST_TOKEN_KEYS, costGroupKey, pricingKey, zeroCostTokens, type CostTokens, type CostUsageGroup, type SessionCostFacts } from './cost-facts.ts'
+import { COST_TOKEN_KEYS, TURN_COST_PROJECTION_KEY, costGroupKey, pricingKey, requestCost, zeroCostTokens } from './cost-facts.ts'
+import type { CostTokens, CostUsageGroup, SessionCostFacts, TurnCostEstimates } from './cost-facts.ts'
 import { isRecord } from './wire-guards.ts'
 
 interface CostState {
@@ -13,6 +14,13 @@ interface CostState {
 interface LogEvent { type: string; time: number; data: unknown }
 const record = (v: unknown): Record<string, unknown> | undefined => isRecord(v) ? v : undefined
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0
+
+function requestSelection(data: Record<string, unknown>): CostState['selection'] {
+  const config = record(record(data.header)?.config)
+  return config && typeof config.provider === 'string' && typeof config.model === 'string'
+    ? { provider: config.provider, model: config.model }
+    : null
+}
 
 function tokensOf(value: unknown): CostTokens | undefined {
   const u = record(value)
@@ -100,8 +108,7 @@ export function createCostProjection(table = modelPriceTable()) {
       const data = record(event.data)
       if (!data) return state
       if (event.type === 'request/header') {
-        const config = record(record(data.header)?.config)
-        return { ...state, selection: config && typeof config.provider === 'string' && typeof config.model === 'string' ? { provider: config.provider, model: config.model } : null }
+        return { ...state, selection: requestSelection(data) }
       }
       if (event.type === 'step/start' || event.type === 'llm/retry-started') return { ...state, at: finite(event.time) ? event.time : null, last: null }
       // A compaction summary is the compactor's own `ctx.llm.stream()` call. It
@@ -142,9 +149,121 @@ export function createCostProjection(table = modelPriceTable()) {
   }
 }
 
+interface TurnCostSample {
+  step: number
+  tokens: number
+  amount: number | null
+}
+
+interface RunningTurnCost {
+  turn: number
+  tokens: number
+  amount: number
+  unpriced: number
+  last: TurnCostSample | null
+}
+
+interface TurnCostState {
+  selection: CostState['selection']
+  at: number | null
+  running: RunningTurnCost | null
+  estimates: TurnCostEstimates
+}
+
+function turnIndex(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+function parseTurnEstimates(value: unknown): TurnCostEstimates {
+  const estimates = record(value)
+  if (!estimates || !Object.entries(estimates).every(([turn, amount]) =>
+    String(Number(turn)) === turn && turnIndex(Number(turn)) && finite(amount),
+  )) throw new TypeError('invalid commandCodeTurnCost estimates')
+  return estimates as TurnCostEstimates
+}
+
+function parseTurnCostState(value: unknown): TurnCostState {
+  const state = record(value)
+  const selection = record(state?.selection)
+  const running = record(state?.running)
+  const last = record(running?.last)
+  if (!state
+    || !(state.selection === null || selection && typeof selection.provider === 'string' && typeof selection.model === 'string')
+    || !(state.at === null || finite(state.at))
+    || !(state.running === null || running && turnIndex(running.turn) && finite(running.tokens)
+      && finite(running.amount) && turnIndex(running.unpriced)
+      && (running.last === null || last && turnIndex(last.step) && finite(last.tokens)
+        && (last.amount === null || finite(last.amount))))) throw new TypeError('invalid commandCodeTurnCost state')
+  parseTurnEstimates(state.estimates)
+  return state as unknown as TurnCostState
+}
+
+/** Settle turn costs independently of the composer and publish only completed turns. */
+export function createTurnCostProjection(table = modelPriceTable()) {
+  return {
+    key: TURN_COST_PROJECTION_KEY,
+    stateVersion: pricingKey(table, 'commandCodeTurnCost-v1'),
+    stateSchema: { parse: parseTurnCostState },
+    init: (): TurnCostState => ({ selection: null, at: null, running: null, estimates: {} }),
+    apply(state: TurnCostState, event: LogEvent): TurnCostState {
+      const data = record(event.data)
+      if (!data) return state
+      if (event.type === 'request/header') return { ...state, selection: requestSelection(data) }
+      if (event.type === 'turn/start') return { ...state, at: null, running: null }
+      if (event.type === 'step/start' || event.type === 'llm/retry-started') {
+        const running = state.running !== null && state.running.turn === data.turn
+          ? { ...state.running, last: null }
+          : null
+        return { ...state, at: finite(event.time) ? event.time : null, running }
+      }
+      if (!turnIndex(data.turn)) return state
+      const current = state.running?.turn === data.turn ? state.running : undefined
+      if (event.type === 'turn/end') {
+        if (current === undefined) return state
+        const estimates = current.tokens > 0 && current.unpriced === 0
+          ? { ...state.estimates, [data.turn]: current.amount }
+          : state.estimates
+        return { ...state, at: null, running: null, estimates }
+      }
+      const usage = usageOf(event.type, data)
+      if (usage === undefined || !turnIndex(data.step)) return state
+
+      const tokens = COST_TOKEN_KEYS.reduce((sum, key) => sum + usage[key], 0)
+      const selection = state.selection
+      const price = selection?.provider === 'commandcode'
+        ? table.models.find(row => row.id === selection.model || row.slug === selection.model)
+        : undefined
+      const amount = tokens === 0 ? 0
+        : price === undefined || (price.free !== true && price.peak !== undefined && state.at === null)
+          ? null
+          : requestCost(usage, price, state.at, table) ?? null
+      const previous = current?.last?.step === data.step ? current.last : undefined
+      return {
+        ...state,
+        running: {
+          turn: data.turn,
+          tokens: (current?.tokens ?? 0) - (previous?.tokens ?? 0) + tokens,
+          amount: Math.max(0, (current?.amount ?? 0) - (previous?.amount ?? 0)) + (amount ?? 0),
+          unpriced: (current?.unpriced ?? 0) - Number(previous?.amount === null) + Number(amount === null),
+          last: { step: data.step, tokens, amount },
+        },
+      }
+    },
+    wire: {
+      view: (state: TurnCostState) => state.estimates,
+      viewSchema: { parse: parseTurnEstimates },
+    },
+  }
+}
+
 export function installCostProjection(ctx: Context): void {
   ctx.inject(['sessionProjections'], c => {
-    const registry = c.get('sessionProjections') as { register(definition: ReturnType<typeof createCostProjection>): () => void } | undefined
-    if (typeof registry?.register === 'function') c.effect(() => registry.register(createCostProjection()), 'commandcode cost projection')
+    const registry = c.get('sessionProjections') as {
+      register(definition: ReturnType<typeof createCostProjection> | ReturnType<typeof createTurnCostProjection>): () => void
+    } | undefined
+    if (typeof registry?.register !== 'function') return
+    const table = modelPriceTable()
+    c.effect(() => registry.register(createCostProjection(table)), 'commandcode cost projection')
+    c.effect(() => registry.register(createTurnCostProjection(table)), 'commandcode turn cost projection')
   })
 }

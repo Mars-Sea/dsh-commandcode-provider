@@ -28,7 +28,8 @@
         "0.2.2-rc.3": "compatible",
         "0.2.2-rc.4": "compatible",
         "0.2.2-rc.5": "compatible",
-        "0.2.3-alpha.2": "compatible"
+        "0.2.3-alpha.2": "compatible",
+        "0.2.3-alpha.3": "compatible"
       },
       "dsh": ">=0.2.2-rc.1 <0.2.3-0 || >=0.2.3-alpha.2 <0.2.4-0"
     },
@@ -94,7 +95,7 @@
   ],
   "license": "MIT",
   "peerDependencies": {
-    "@deepseek-ai/cordis": "~4.1.0 || 4.2.0-alpha.1",
+    "@deepseek-ai/cordis": "~4.1.0 || 4.2.0-alpha.1 || 4.2.0-alpha.2",
     "@deepseek-ai/dsh-api-remotes": ">=0.2.2-rc.1 <0.2.3-0 || >=0.2.3-alpha.2 <0.2.4-0",
     "@deepseek-ai/dsh-attachment": ">=0.2.2-rc.1 <0.2.3-0 || >=0.2.3-alpha.2 <0.2.4-0",
     "@deepseek-ai/dsh-client-locale": ">=0.2.2-rc.1 <0.2.3-0 || >=0.2.3-alpha.2 <0.2.4-0",
@@ -109,8 +110,8 @@
     "@deepseek-ai/dsh-settings": ">=0.2.2-rc.1 <0.2.3-0 || >=0.2.3-alpha.2 <0.2.4-0",
     "@deepseek-ai/dsh-timeout": ">=0.2.2-rc.1 <0.2.3-0 || >=0.2.3-alpha.2 <0.2.4-0",
     "@deepseek-ai/dsh-typert-protocol": ">=0.2.2-rc.1 <0.2.3-0 || >=0.2.3-alpha.2 <0.2.4-0",
-    "@deepseek-ai/schemastery": "~3.19.0 || 3.20.0-alpha.1",
-    "react": "^18.2.0",
+    "@deepseek-ai/schemastery": "~3.19.0 || 3.20.0-alpha.1 || 3.20.0-alpha.2",
+    "react": "^18.2.0 || ^19.0.0",
     "@deepseek-ai/dsh-web": ">=0.2.2-rc.1 <0.2.3-0 || >=0.2.3-alpha.2 <0.2.4-0"
   },
   "peerDependenciesMeta": {
@@ -125,7 +126,7 @@
     }
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.1.0 || 4.2.0-alpha.1",
+    "@deepseek-ai/cordis": "~4.1.0 || 4.2.0-alpha.1 || 4.2.0-alpha.2",
     "@deepseek-ai/dsh-agent": ">=0.2.2-rc.1 <0.2.3-0 || >=0.2.3-alpha.2 <0.2.4-0",
     "@deepseek-ai/dsh-api-remotes": ">=0.2.2-rc.1 <0.2.3-0 || >=0.2.3-alpha.2 <0.2.4-0",
     "@deepseek-ai/dsh-attachment": ">=0.2.2-rc.1 <0.2.3-0 || >=0.2.3-alpha.2 <0.2.4-0",
@@ -145,7 +146,7 @@
     "@deepseek-ai/dsh-timeout": ">=0.2.2-rc.1 <0.2.3-0 || >=0.2.3-alpha.2 <0.2.4-0",
     "@deepseek-ai/dsh-typert-protocol": ">=0.2.2-rc.1 <0.2.3-0 || >=0.2.3-alpha.2 <0.2.4-0",
     "@deepseek-ai/dsh-web": ">=0.2.2-rc.1 <0.2.3-0 || >=0.2.3-alpha.2 <0.2.4-0",
-    "@deepseek-ai/schemastery": "~3.19.0 || 3.20.0-alpha.1",
+    "@deepseek-ai/schemastery": "~3.19.0 || 3.20.0-alpha.1 || 3.20.0-alpha.2",
     "@types/node": "^22.0.0",
     "@types/react": "^18.3.1",
     "@types/react-test-renderer": "^19.3.0",

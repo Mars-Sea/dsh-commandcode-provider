@@ -2,6 +2,8 @@
 
 Task-specific reference moved from the former root `AGENTS.md`. All source and test paths are relative to the repository root. Consult the relevant source and tests before changing behavior.
 
+- **2026-11-29 验证 `0.2.3-alpha.3`。** 宿主准入范围保持两条版本线。新增 Cordis `4.2.0-alpha.2`、Schemastery `3.20.0-alpha.2` 的精确配对，以及 React 19 可选 peer。默认 Web 仍提供既有设置、额度卡和聊天插槽。验证边界见[对接说明](../对接说明.md)。
+
 - **2026-11-22 适配 `0.2.3-alpha.2`。** 当前源码准入 `>=0.2.2-rc.1 <0.2.3-0 || >=0.2.3-alpha.2 <0.2.4-0`。前一分支配 Cordis `~4.1.0` 和 Schemastery `~3.19.0`，Alpha 分支配 `4.2.0-alpha.1` 和 `3.20.0-alpha.1`，开发锁文件使用 Alpha 配对。历史轮次里的开发底座、准入范围和记录数均按当时状态保留。见[对接说明](../对接说明.md)。
 
 - **2026-11-19 compatibility with current DSH `main` after the API-key helper move.** DeepSeek Harness commit `0ab4c830` removes `assertUsableApiKey` from `@deepseek-ai/dsh-llm` and exposes the dependency-free predicate from `@deepseek-ai/dsh-credentials` instead. Published `dsh-llm` `0.2.2-rc.3`, `rc.4`, and `rc.5` still export the old helper; the break was reproduced against source revision `2e39e704`, which still reports `0.2.2-rc.5`. The plugin therefore owns the unchanged trim, printable-ASCII, and secret-safe diagnostic behavior in `src/api-key.ts` rather than statically importing either version-specific export. Unit tests pin that behavior, released-engine checks preserve the existing matrix, and a direct `test:engine --engine` run against the current source checkout covers the upcoming export set. Issue #127 tracks the failure.

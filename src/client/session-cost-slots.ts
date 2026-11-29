@@ -1,5 +1,5 @@
 /**
- * SlotMap merge for the composer readout's seat.
+ * SlotMap merge for the composer and completed-turn cost entries.
  *
  * `conversation.composer.dock` is declared by dsh-client-ui-conversation, not
  * a dependency, so the declaration is re-stated and merged exactly as
@@ -22,6 +22,11 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
      * entry out of the dock's flow so it joins that row instead of taking a line.
      */
     'conversation.composer.dock': { kind: 'list'; scope: 'session' }
+    'conversation.chat.turnTail': {
+      kind: 'list'
+      scope: 'session'
+      owner: { turn: { turn: number }; seq: number; openFile: (path: string) => void }
+    }
   }
 }
 

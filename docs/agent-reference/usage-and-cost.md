@@ -23,6 +23,10 @@ Task-specific reference moved from the former root `AGENTS.md`. All source and t
   `usage.refresh()` while mounted. The Host report determines configuration,
   including composition literals and CLI-auth fallback; browser credential
   references must never gate this read. Unreported credit fields stay dashes.
+  The wide sidebar card shows a monthly meter when both the plan limit and the
+  balance are known. Its rate bar uses the price Remote's UTC weekday schedule,
+  displays the next switch in local time, and ticks only while mounted in the
+  wide card. The 56 px rail stays a single icon.
   **The sidebar card is OPT-IN** (`Config.showSidebarQuota`, default false, the
   settings page's Integrations & display toggle): `CommandCodeFooterEntry` gates its own
   RENDER on the controller's STORED fact (`SettingsPageState.sidebarQuota`,
@@ -143,6 +147,13 @@ Task-specific reference moved from the former root `AGENTS.md`. All source and t
   Never price cumulative usage with `modelSelection.lastUsed` or current time.
   Missing projection means hidden cost; missing rates/other-provider usage
   produce a labeled subtotal. Published-rate estimates are not provider invoices.
+  **Completed turn estimates** use a separate, versioned `commandCodeTurnCost`
+  projection. It prices each request with the same model and rate table, applies
+  replacement/retry semantics, and publishes a USD value only at `turn/end`.
+  Empty or partly unpriced turns have no value. Compaction summaries stay in the
+  session estimate. The projection leaves the composer checkpoint format intact
+  and can rebuild its own values from retained history. The session-scoped
+  `conversation.chat.turnTail` entry selects just its turn's estimate.
   **KNOWN LIMITATION — one fold rule cannot serve both log generations.** The
   replacement semantics here are the 0.1.5 token-meter's (`llm/retry-started`
   closes the replacement slot, so a retried attempt ADDS). The 0.1.2/0.1.3-era

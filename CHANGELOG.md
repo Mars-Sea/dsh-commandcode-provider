@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Show the estimated cost of each Command Code turn based on request usage and cache reads (#131).
+- Show monthly usage and the peak/off-peak countdown on the sidebar quota card (#134).
+
+### Fixed
+
+- Accept the Cordis, Schemastery, and React peers provided by DSH 0.2.3-alpha.3.
+- Use the reasoning effort supported by the selected protocol for each request, including session titles (#133, #135).
+- Use DSH's retry backoff for transport failures (#136).
+
 ## [0.19.0] - 2026-11-22
 
 ### Changed
