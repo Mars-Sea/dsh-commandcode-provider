@@ -48,7 +48,7 @@ npm pack --dry-run --ignore-scripts # 查看实际发布文件清单
    npm trust github '@mars-sea/dsh-commandcode-provider' --repo=Mars-Sea/dsh-commandcode-provider --file=publish.yml --allow-publish
    ```
 
-4. 工作流使用 GitHub 托管运行器、Node.js `22.22.0` 与 npm `11.21.0`，
+4. 工作流使用 GitHub 托管运行器、Node.js `24.22.3` 与 npm `11.21.0`，
    给发布任务开放 `id-token: write`，关闭依赖缓存。npm 官方最低要求为 Node.js `22.14.0`
    与 npm `11.5.1`；管理绑定的 `npm trust` 命令要求 npm `11.15.0` 及以上。
 5. **新绑定须在两天内完成首次成功发布，否则失效。**在工作流准备就绪且即将发版时创建绑定；
@@ -74,16 +74,18 @@ npm pack --dry-run --ignore-scripts # 查看实际发布文件清单
    `npm version patch|minor|major --no-git-tag-version` 更新版本，不自动创建标签。
 2. 运行第一章的检查。`test:engine` 必须验证所有声明兼容的 DSH 版本；不能只验证某一个版本
    就声称整个范围通过。若兼容范围变化，同时运行 `test:install`。
-3. 提交经确认的发布内容，推送 `main`，创建并推送 `v<版本号>` 标签。
-   标签须指向已合入 `main` 的提交，版本须与该提交的 `package.json` 一致。
+3. 提交经确认的发布内容，推送对应的发布分支，创建并推送 `v<版本号>` 标签。
+   常规版本的标签须指向已合入 `main` 的提交，版本须与该提交的 `package.json` 一致。
    手动可信发布必须先推送标签，再从 GitHub 发布到 npm。
+   维护线 `0.18.x` 从 `codex/maintenance-0.18` 构建并使用 `maintenance-0-18` 分发标签。
+   该维护线的发布工作流仍在 `main` 触发。工作流检查版本标签对应的提交已进入维护分支。
 4. 打开 GitHub 仓库的 Actions（工作流）→「npm 可信发布」→ Run workflow（运行工作流），
    运行分支选择 `main`，填写以下参数。
 
    | 工作流参数 | 用法 |
    | --- | --- |
    | `tag`（版本标签） | 已推送的完整标签，例如 `v0.13.1` |
-   | `dist_tag`（npm 分发标签） | 正式版用 `latest`；预发布版明确选择 `next`、`beta` 等，禁止覆盖 `latest` |
+   | `dist_tag`（npm 分发标签） | 正式版用 `latest`。预发布版用 `next`、`beta` 等。0.18.x 维护版用 `maintenance-0-18` |
    | `publish`（实际发布） | 默认关闭，仅检查并打包；确认实际发版时开启 |
 
 5. 工作流重新执行类型、测试、构建、产物一致性、真实宿主加载、隔离安装及发布入口检查。

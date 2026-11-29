@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       dist_tag:
-        description: npm 分发标签，正式版填 latest，预发布版填 next 或 beta
+        description: npm 分发标签，正式版填 latest，0.18.x 维护版填 maintenance-0-18
         required: true
         default: latest
         type: string
@@ -61,7 +61,7 @@ jobs:
 
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: '24.9.0'
+          node-version: '24.22.3'
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
 
@@ -69,12 +69,11 @@ jobs:
         run: npm install --global npm@11.21.0
 
       - name: 校验版本、仓库与分发标签
+        env:
+          PUBLISH: ${{ inputs.publish }}
         run: |
-          git merge-base --is-ancestor HEAD origin/main || {
-            echo '版本标签未包含在 main 分支中，请先合并待发布提交。' >&2
-            exit 1
-          }
           node --input-type=module <<'NODE'
+          import { spawnSync } from 'node:child_process'
           import { readFileSync } from 'node:fs'
           const manifest = JSON.parse(readFileSync('package.json', 'utf8'))
           if (process.env.RELEASE_TAG !== `v${manifest.version}`) {
@@ -86,6 +85,19 @@ jobs:
           }
           if (manifest.version.includes('-') && process.env.NPM_DIST_TAG === 'latest') {
             throw new Error('预发布版本不能覆盖 latest，请选择 next 或 beta 等分发标签。')
+          }
+          const maintenanceVersion = /^0\.18\.\d+$/.test(manifest.version)
+          const maintenanceTag = process.env.NPM_DIST_TAG === 'maintenance-0-18'
+          if (maintenanceTag && !maintenanceVersion) {
+            throw new Error('maintenance-0-18 只发布 0.18.x 维护版本。')
+          }
+          if (process.env.PUBLISH === 'true' && maintenanceVersion && !maintenanceTag) {
+            throw new Error('0.18.x 维护版必须使用 maintenance-0-18 分发标签。')
+          }
+          const sourceRef = maintenanceTag ? 'origin/codex/maintenance-0.18' : 'origin/main'
+          const ancestry = spawnSync('git', ['merge-base', '--is-ancestor', 'HEAD', sourceRef], { stdio: 'inherit' })
+          if (ancestry.status !== 0) {
+            throw new Error(`版本标签必须指向 ${sourceRef} 已包含的提交。`)
           }
           console.log(`待发布版本：${manifest.name}@${manifest.version}；分发标签：${process.env.NPM_DIST_TAG}`)
           NODE
