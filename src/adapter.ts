@@ -3843,10 +3843,6 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
     // miss can be correlated with the exact request shape that produced it.
     // The record contains hashes and counts only; see requestFingerprint().
     const trace = openStreamTrace(`${options.provider}/${options.model}`)
-    // 追踪记录这条线上实际发出的档位，而不是意图：在 Messages 通道上两者可能
-    // 不同（`off` 被丢弃），日志若只记意图就无法解释线上报文。
-    const traceEffort = effortOnWire(
-      effortIntent, options.model, protocol === 'messages' ? 'messages' : protocol === 'cli' ? 'cli' : 'chat')
 
     // Account rotation loop: the first attempt uses the pool's active key; a
     // pre-stream 429/401 rotates to the next account (at most one attempt per
@@ -3864,6 +3860,8 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
         // its status: the silence being measured is over.
         this.headerTimeoutStreaks.delete(options.sessionId ?? GLOBAL_HEADER_TIMEOUT_KEY)
         responseMetadata = { protocol, headers: responseIdentifiers(response.headers) }
+        const traceEffort = protocol === 'messages' ? recordOrEmpty(body.output_config).effort
+          : protocol === 'cli' ? recordOrEmpty(body.params).reasoning_effort : body.reasoning_effort
         trace.record('response', {
           protocol,
           endpoint: protocolEndpoint(protocol, connection.apiBase),
@@ -3871,7 +3869,7 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
           attempt: attemptNumber,
           accountsTried: tried.size,
           maxTokens,
-          ...(traceEffort === undefined ? {} : { reasoningEffort: traceEffort }),
+          ...(typeof traceEffort === 'string' ? { reasoningEffort: traceEffort } : {}),
           headers: responseMetadata.headers,
         })
       },

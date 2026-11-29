@@ -10,7 +10,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { brotliCompressSync } from 'node:zlib'
 
 import { requestImageTarget } from '../src/image-request.ts'
@@ -4853,7 +4853,10 @@ test('Messages 标题调用不发送模型未声明的关闭思考值', async ()
  * 用例会静默变成 chat/completions 的对照实验。缓存文件按进程隔离，避免并行
  * 用例写入的共享目录抢先。
  */
-function deepseekMessagesAdapter(titleEffort?: 'off' | 'low' | 'inherit'): {
+function deepseekMessagesAdapter(
+  titleEffort?: 'off' | 'low' | 'inherit',
+  respond: (path: string, body: Record<string, unknown>) => Response = () => messagesStream('会话标题'),
+): {
   adapter: CommandCodeAdapter
   sent: () => Record<string, unknown>[]
   paths: () => string[]
@@ -4874,23 +4877,59 @@ function deepseekMessagesAdapter(titleEffort?: 'off' | 'low' | 'inherit'): {
       }
       const path = new URL(url).pathname
       // 账单、配额等旁路端点与断言无关。
-      if (!path.startsWith('/provider/v1/')) {
+      if (path !== '/alpha/generate' && !path.startsWith('/provider/v1/')) {
         return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })
       }
       paths.push(path)
-      sent.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
-      return messagesStream('会话标题')
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      sent.push(body)
+      return respond(path, body)
     }) as unknown as typeof fetch,
   })
   return { adapter, sent: () => sent, paths: () => paths }
 }
 
-test('Messages 通道丢弃 off：标题调用与手选关闭都不发 output_config', async () => {
+test('Messages 回退到 CLI 后按每次实发请求记录思考档位', async (t) => {
+  const traceDir = mkdtempSync(join(tmpdir(), 'dsh-effort-trace-'))
+  const tracePath = join(traceDir, 'trace.jsonl')
+  const previousTrace = process.env.DSH_COMMANDCODE_TRACE
+  process.env.DSH_COMMANDCODE_TRACE = tracePath
+  t.after(() => {
+    if (previousTrace === undefined) delete process.env.DSH_COMMANDCODE_TRACE
+    else process.env.DSH_COMMANDCODE_TRACE = previousTrace
+    rmSync(traceDir, { recursive: true, force: true })
+  })
+
+  const { adapter, sent } = deepseekMessagesAdapter(undefined, (path) => path === '/provider/v1/messages'
+    ? Response.json({ error: { type: 'permission_error' } }, { status: 403 })
+    : okStream('cli'))
+  await adapter.listModels('commandcode')
+  await collect(adapter.stream({
+    provider: 'commandcode', model: 'deepseek/deepseek-v4.1-flash', purpose: 'session-title',
+    messages: [userMessage('生成会话标题')],
+  }))
+
+  assert.equal(sent()[0]!.output_config, undefined)
+  assert.equal((sent()[1]!.params as Record<string, unknown>).reasoning_effort, 'off')
+  const responses = readFileSync(tracePath, 'utf8').trim().split('\n')
+    .map(line => JSON.parse(line) as { event: string; protocol?: string; reasoningEffort?: string })
+    .filter(record => record.event === 'response')
+  assert.deepEqual(responses.map(({ protocol, reasoningEffort }) => [protocol, reasoningEffort]), [
+    ['messages', undefined], ['cli', 'off'],
+  ])
+})
+
+test('Messages 网关拒绝 off 时标题、压缩和手选关闭都能完成', async () => {
   // 真实故障（2026-11-25）：目录把 deepseek/deepseek-v4.1-flash 标成支持
   // `/messages`，该模型的快照又声明了 `off`，于是标题调用（purpose 强制 off）
   // 把 `output_config.effort:"off"` 发到本端点，被上游以 HTTP 400
   // `invalid_request_error` 拒绝。本端点的取值集合里既没有 `off` 也没有 `none`。
-  const { adapter, sent, paths } = deepseekMessagesAdapter()
+  const { adapter, sent, paths } = deepseekMessagesAdapter(undefined, (_path, body) => {
+    const config = body.output_config as { effort?: string } | undefined
+    return config?.effort === 'off'
+      ? Response.json({ error: { type: 'invalid_request_error', message: 'Invalid output_config.effort' } }, { status: 400 })
+      : messagesStream('完成')
+  })
   await adapter.listModels('commandcode')
   // 标题调用：off 由 purpose 强制产生。
   await collect(adapter.stream({
@@ -4906,12 +4945,17 @@ test('Messages 通道丢弃 off：标题调用与手选关闭都不发 output_co
     messages: [userMessage('hi')],
   }))
   assert.equal(sent()[1]!.output_config, undefined)
+  await collect(adapter.stream({
+    provider: 'commandcode', model: 'deepseek/deepseek-v4.1-flash', purpose: 'compaction',
+    reasoningEffort: ReasoningEffortId('off'), messages: [userMessage('压缩上下文')],
+  }))
+  assert.equal(sent()[2]!.output_config, undefined)
   // 合法档位照旧发出，证明丢弃只针对该值而不是整条链路。
   await collect(adapter.stream({
     provider: 'commandcode', model: 'deepseek/deepseek-v4.1-flash', reasoningEffort: ReasoningEffortId('high'),
     messages: [userMessage('hi')],
   }))
-  assert.deepEqual(sent()[2]!.output_config, { effort: 'high' })
+  assert.deepEqual(sent()[3]!.output_config, { effort: 'high' })
 })
 
 test('titleEffort 决定标题调用的意图，取值仍受传输约束', async () => {
