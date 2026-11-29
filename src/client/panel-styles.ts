@@ -68,6 +68,13 @@ export const PANEL_CSS = `
 .ccp-footFill{display:block;background:var(--dsw-alias-brand-primary);border-radius:999px;height:100%;transition:width .3s ease}
 .ccp-footFillWarn{background:var(--dsw-alias-state-error-primary)}
 .ccp-footPct{flex:none;width:34px;color:var(--dsw-alias-label-secondary);text-align:right;font-size:12px;line-height:16px;font-variant-numeric:tabular-nums}
+.ccp-footRate{--ccp-rate-color:var(--dsw-alias-brand-primary);display:flex;flex-direction:column;gap:4px;min-width:0;border-top:1px solid var(--dsw-alias-border-l2);padding-top:5px}
+.ccp-footRatePeak{--ccp-rate-color:var(--dsw-alias-state-warn-primary,var(--dsw-alias-brand-primary))}
+.ccp-footRateHead{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;column-gap:8px;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:15px;font-variant-numeric:tabular-nums}
+.ccp-footRateLabel{color:var(--dsw-alias-label-primary);font-weight:500}
+.ccp-footRateFill{display:block;height:100%;background:var(--ccp-rate-color);border-radius:999px}
+.ccp-turnCost{position:relative;display:inline-flex;align-items:center;white-space:nowrap;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:16px;font-variant-numeric:tabular-nums}
+.ccp-turnCostAccessible{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 
 /* The 56px rail: one icon button on the shell's own 36px rail cell, so the
    collapsed column keeps a single 18px glyph like its siblings. */

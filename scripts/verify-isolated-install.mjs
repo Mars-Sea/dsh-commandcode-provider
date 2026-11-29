@@ -60,9 +60,7 @@ function releaseRank(version, channel) {
   return order * 1000 + Number(serial)
 }
 
-// 自 2026-10-28 起准入范围有两个并列分支（用户拍板「放开整个 0.2.2 通道」）：
-// `0.2.1` 的 `-rc.N` 通道与 `0.2.2` 的 `-alpha.N` 通道。这里逐个分支解析，
-// 再要求每条记录落在某个分支的通道内、且不早于该分支已验证的下界。
+// 同一版本线只应有一个范围分支，逐版本检查兼容记录是否落在其中。
 const branches = declaredPeerRange.split(' || ').map((branch) => {
   const admitted = CHANNEL_BRANCH.exec(branch)
   if (admitted === null) {
@@ -77,8 +75,8 @@ const branches = declaredPeerRange.split(' || ').map((branch) => {
   if (lowerRank === undefined) throw new Error(`branch ${JSON.stringify(branch)} lower bound must be a prerelease`)
   return { channel, lowerRank }
 })
-if (branches.length < 1 || branches.length > 2) {
-  throw new Error(`expected one or two channel branches, got ${branches.length}`)
+if (new Set(branches.map(({ channel }) => channel)).size !== branches.length) {
+  throw new Error('the declared range repeats a DSH release line')
 }
 for (const version of declaredVersions) {
   const owners = branches

@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.18.4] - 2026-11-29
+
+### Added
+
+- Show the estimated cost of each Command Code turn, using its request usage and cache reads (#131).
+- Show monthly credit usage and the next peak or off-peak change in the sidebar quota card (#134).
+- Add DSH 0.2.2-rc.5 and 0.2.3-alpha.2/alpha.3 to the compatibility matrix, including React 19 on alpha.3.
+
+### Fixed
+
+- Choose the reasoning effort supported by the request transport and make the session-title effort configurable (#133).
+- Let DSH manage the backoff for transport failures instead of sending repeated requests in quick succession (#136).
+
 ## [0.18.3] - 2026-11-22
 
 ### Fixed

@@ -31,7 +31,6 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import type { Context } from '@deepseek-ai/cordis'
-import type { RequestErrorAction } from '@deepseek-ai/dsh-agent'
 // Type-only: pulls the `ctx.web` service merge into this program. The selection
 // itself is typed through `src/web-search.ts`.
 import type {} from '@deepseek-ai/dsh-web'
@@ -45,7 +44,7 @@ import { CommandCodeAdapter, DEFAULT_API_BASE, resolveAuthFileApiKey, windowVerd
 import { assertUsableApiKey } from './api-key.ts'
 import { absorbTransientFailure, resetTransientFailures, transientBudgetMessage } from './transient-retry.ts'
 import { DEFAULT_REQUEST_TIMEOUT_MS, DEFAULT_STREAM_IDLE_TIMEOUT_MS } from './adapter.ts'
-import type { AccountRotationReason, CommandCodeConnectionOptions, CommandCodeUsageReport } from './adapter.ts'
+import type { AccountRotationReason, CommandCodeConnectionOptions, CommandCodeUsageReport, SessionTitleEffort } from './adapter.ts'
 import { CommandCodeAccountPool, accountUsable, captureAccountSelection, type CommandCodeAccountSelection } from './accounts.ts'
 import type { CommandCodeAccountConfig, CommandCodeAccountSlot, CommandCodeModelAccountRule } from './accounts.ts'
 import { applyCommands } from './commands.ts'
@@ -277,6 +276,18 @@ export interface Config {
    */
   maxOutputTokens?: number
   /**
+   * Effort level session-title auxiliary calls ask for. `off` (default) keeps
+   * issue #88's contract: a 64-token title budget cannot survive a thinking
+   * stage, so a model that publishes `off` is asked to skip it. `low` asks for
+   * the cheapest level every transport accepts — the Messages wire has no
+   * `off`, and a body carrying it is refused with HTTP 400 `invalid_request`
+   * (measured 2026-11-25 on `deepseek/deepseek-v4.1-flash`, which the catalog
+   * now serves through `/provider/v1/messages`). `inherit` leaves the decision
+   * to the caller. Whatever the policy asks for is still gated per wire, so an
+   * inexpressible level omits the field instead of producing an invalid body.
+   */
+  titleEffort?: SessionTitleEffort
+  /**
    * Extra accounts for multi-account rotation. The top-level
    * `apiKey`/`apiKeyEnv` (plus the CLI auth file) always form the first
    * (`default`) account; each entry here adds one more, and an entry with
@@ -389,6 +400,7 @@ export const Config: z<Config> = z.object(markVolatileFields({
   // 输出预算（issue #74）：0 是「不发送该字段」的省略哨兵，正数是最小值上限，
   // 两者都不得超过网关总上限——用户填得更大也只会被网关拒绝。
   maxOutputTokens: z.number().min(OMIT_OUTPUT_TOKENS).max(MAX_OUTPUT_TOKEN_LIMIT).step(1),
+  titleEffort: z.union(['off', 'low', 'inherit']).default('off'),
   webSearch: z.boolean().default(true),
   showSidebarQuota: z.boolean().default(false),
   accounts: z.array(z.object({
@@ -457,10 +469,18 @@ export function resolveAdapterOptions(config: Config): ResolvedCommandCodeOption
     // 输出预算（issue #74）：程序化构造可能绕过 schemastery，这里重新判定一次，
     // 越界或非整数回落到「未设置」，而不是让请求带上一个网关会拒绝的预算。
     maxOutputTokens: isValidMaxOutputTokens(config.maxOutputTokens) ? config.maxOutputTokens : undefined,
+    // 标题档位（issue #88 的补充）：枚举由 schema 收口，程序化构造可能绕过它，
+    // 未知值回落到 off，而不是把一个未经校验的字符串交给连接。
+    titleEffort: isSessionTitleEffort(config.titleEffort) ? config.titleEffort : 'off',
     // The connection carries the switch; the adapter enforces it on every
     // chat request rather than depending on a client-side coverage snapshot.
     zdr: config.zdr === true,
   }
+}
+
+/** Narrow a programmatic config value to the title-effort enum. */
+function isSessionTitleEffort(value: unknown): value is SessionTitleEffort {
+  return value === 'off' || value === 'low' || value === 'inherit'
 }
 
 /**
@@ -681,10 +701,9 @@ export function apply(ctx: Context, config: Config): void {
     return Math.min(Math.trunc(value), MAX_TRANSPORT_MAX_RETRIES)
   }
   // `async` is a type-level requirement, not a behavior change: the waterfall's
-  // listener contract is `=> Promise<RequestErrorAction>`, so a handler that
-  // returns `next()`'s promise on one path and a bare decision on another does
-  // not type-check (`Promise<RequestErrorAction> | { kind: 'retry' }` is not
-  // assignable, even though the runtime accepts both).
+  // listener contract is `=> Promise<RequestErrorAction>`, and only an `async`
+  // handler's `throw` is guaranteed to reject that promise (which is how an
+  // exhausted budget surfaces the failure instead of scheduling a retry).
   //
   // The session → agent map exists for the reset below: `session/event` carries
   // the session, and the agent is the natural budget key (it is what the
@@ -704,11 +723,18 @@ export function apply(ctx: Context, config: Config): void {
     if (transient === 'retry') return next()
     const decision = absorbTransportFailure(agent, failure.code, transportMaxRetries())
     if (decision === 'ignored') return next()
-    // The literal is spelled as the event's own decision type; the union this
-    // handler returns (`RequestErrorAction | Promise<RequestErrorAction>`) is
-    // what the waterfall accepts, and `{ kind: 'retry' }` alone widens to
-    // `string` and stops matching it.
-    if (decision === 'retry') return { kind: 'retry' } satisfies RequestErrorAction
+    // Answering with a bare `{ kind: 'retry' }` here short-circuits the
+    // waterfall: `dsh-llm-retry` sits AFTER this listener, so it never sees the
+    // failure and never schedules its backoff — the five absorbed transport
+    // attempts then run back-to-back. Measured on a real proxy outage (2026-11-28):
+    // six attempts in 140 ms, which cannot outlast the multi-second blip
+    // (a proxy reloading its subscription drops in-flight TLS handshakes) this
+    // budget exists to cover. `next()` hands the SAME failure to the retry
+    // executor, which waits 500 ms → 1 s → 2 s → 4 s → 8 s before re-issuing,
+    // so the budget keeps deciding HOW MANY attempts survive while the host
+    // keeps owning HOW LONG to wait. This mirrors the transient branch above,
+    // which has always returned `next()` for exactly this reason.
+    if (decision === 'retry') return next()
     const message = transportBudgetMessage(failure.message, transportMaxRetries())
     ctx.logger.warn(`llm-commandcode: transport retry budget exhausted for ${PROVIDER} (${TRANSPORT_FAILURE_CODE})`)
     throw new Error(message)

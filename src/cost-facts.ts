@@ -39,6 +39,10 @@ export interface SessionCostFacts {
   summaryTokens: CostTokens
 }
 
+export const TURN_COST_PROJECTION_KEY = 'commandCodeTurnCost'
+/** USD estimates for completed turns whose usage is fully priced. */
+export type TurnCostEstimates = Readonly<Partial<Record<number, number>>>
+
 export const zeroCostTokens = (): CostTokens => ({ uncachedInputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 })
 export const COST_TOKEN_KEYS = ['uncachedInputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens'] as const
 
@@ -107,9 +111,9 @@ export function requestCost(
 }
 
 /** Cache version and wire guard: changing bands/rates must refold historical groups. */
-export function pricingKey(table: CommandCodePriceTable): number {
+export function pricingKey(table: CommandCodePriceTable, version = 'commandCodeCost-v1'): number {
   const rates = (r: CommandCodeModelRates) => [r.inputCost, r.outputCost, r.cacheReadCost, r.cacheWriteCost ?? null]
-  const canonical = JSON.stringify(['commandCodeCost-v1', table.peakHours, table.models.map(p => [p.id, p.slug, p.free === true, rates(p), p.peak ? rates(p.peak) : null, p.contextTiers?.map(t => [t.maxContext ?? null, rates(t)]) ?? null])])
+  const canonical = JSON.stringify([version, table.peakHours, table.models.map(p => [p.id, p.slug, p.free === true, rates(p), p.peak ? rates(p.peak) : null, p.contextTiers?.map(t => [t.maxContext ?? null, rates(t)]) ?? null])])
   let hash = 2166136261
   for (const c of canonical) hash = Math.imul(hash ^ c.charCodeAt(0), 16777619) >>> 0
   return hash

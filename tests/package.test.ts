@@ -98,8 +98,8 @@ test('every Harness peer and development package shares one supported release ra
     return { channel, lowerRank }
   })
   assert.ok(
-    branches.length >= 1 && branches.length <= 2,
-    'declare at most the current minor and the one whose prereleases are verified',
+    new Set(branches.map(({ channel }) => channel)).size === branches.length,
+    'each DSH release line has one range branch',
   )
 
   // 记录是「实测过哪些版本」，区间是「放行哪些版本」：方向相反但必须相容——
@@ -147,11 +147,10 @@ test('DSH compatibility records every verified release of the admitted channel r
   // 未来同通道新版本无需改声明即可准入，但只有补上记录才算已验证；
   // 这份记录同时是 `test:engine` 与 `test:install` 的矩阵来源，加记录就必须先跑通它们。
   const declared = Object.keys(pkg.dsh?.compatibility?.dshReleases ?? {})
-  assert.equal(declared.length, 10, 'keep exactly the verified engine releases')
   assert.deepEqual(
     [...declared].sort(),
-    ['0.2.1-rc.2', '0.2.1-rc.3', '0.2.1-rc.4', '0.2.1-rc.5', '0.2.2-alpha.2', '0.2.2-alpha.3', '0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4'],
-    'one record per channel: the 0.2.1 RC line plus the verified 0.2.2 prereleases',
+    ['0.2.1-rc.2', '0.2.1-rc.3', '0.2.1-rc.4', '0.2.1-rc.5', '0.2.2-alpha.2', '0.2.2-alpha.3', '0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3'],
+    'list each verified engine release in the supported lines',
   )
 })
 

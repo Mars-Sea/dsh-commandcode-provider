@@ -16,12 +16,14 @@
 
 ## 快速上手
 
+这是 0.18.x 维护线，使用 npm 分发标签 `maintenance-0-18`。
+
 | | |
 |---|---|
-| 已验证引擎 | dsh `0.2.1-rc.2`、`0.2.1-rc.3`、`0.2.1-rc.4`、`0.2.1-rc.5`、`0.2.2-alpha.2`、`0.2.2-alpha.3`、`0.2.2-rc.1`、`0.2.2-rc.2` |
+| 已验证引擎 | dsh `0.2.1-rc.2` 至 `rc.5`、`0.2.2-alpha.2` 与 `alpha.3`、`0.2.2-rc.1` 至 `rc.5`、`0.2.3-alpha.2` 与 `alpha.3` |
 | Node.js | **`>=24.9`** —— 0.16.0 起从 22 提高，见[需要 Node.js 24.9 或更高版本](#需要-nodejs-249-或更高版本) |
-| 安装 —— 网页端 | `dsh plugin --profile web add @mars-sea/dsh-commandcode-provider@latest` |
-| 安装 —— 终端端 | `dsh plugin --profile dsh-tui add @mars-sea/dsh-commandcode-provider@latest` |
+| 安装 —— 网页端 | `dsh plugin --profile web add @mars-sea/dsh-commandcode-provider@0.18.4` |
+| 安装 —— 终端端 | `dsh plugin --profile dsh-tui add @mars-sea/dsh-commandcode-provider@0.18.4` |
 | 配置文件 | `$DSH_HOME/settings.yaml` → `llm-commandcode:` |
 | API key 环境变量 | `COMMANDCODE_API_KEY` |
 | 用量面板 | `/commandcode` |
@@ -34,8 +36,8 @@
 - **自定义模型显示名**：按目录模型 id 覆盖显示名，让按名称字符串匹配的外部插件（峰谷提醒、缓存计价）能对上；模型 id、请求体、计价与选择器顺序都不变。
 - **多账户轮换**：一个账户用量打满后自动切换到下一个；可固定优先账户，也可把模型指派给专用账户。
 - **浏览器内登录获取 key**：一键发起官方授权流程，完成后密钥自动写入本机凭据服务。
-- **套餐与配额面板**：可选的侧边栏卡片，显示当前服务账号的套餐、5 小时 / 每周两个配额窗口、余额与重置时间。
-- **会话费用估算**：在输入框下方的 token 计数旁显示估算金额（`≈`），按持久化历史逐次请求计价。
+- **套餐与配额面板**：可选的侧边栏卡片，显示当前服务账号的套餐、5 小时／每周／月度额度和峰谷费率切换倒计时。
+- **会话与按轮费用估算**：在输入框的 token 计数旁和已结束轮次的尾部显示估算金额（`≈`），按持久化历史逐次请求计价。
 - **模型分析**：按最近会话或日期查看词元、估算成本、响应速度与失败/重试。[统计口径](docs/模型成本与性能分析.md)。
 - **联网搜索**：dsh 的 `web_search` 工具由 Command Code 承载（`/alpha/web-search`），复用聊天同一个 key 与端点。
 - **零数据保留**：可选的 ZDR 路由（`x-cmd-zdr: 1`），默认关闭。
@@ -60,14 +62,16 @@
 ## 安装
 
 ```sh
-dsh plugin --profile web add @mars-sea/dsh-commandcode-provider@latest
+dsh plugin --profile web add @mars-sea/dsh-commandcode-provider@0.18.4
 ```
 
-本构建准入 **dsh `>=0.2.1-rc.2 <0.2.2-0`** —— `0.2.1` 通道中 `0.2.1-rc.2` 及以后的每个 RC —— **以及 `>=0.2.2-alpha.2 <0.2.3-0`**，即 `0.2.2` 通道从当前 alpha 起的每个版本。截至 2026-11-18 核查，npm `latest` 指向 `0.2.2-rc.1`，`next` 指向 `0.2.2-rc.4`，`alpha` 指向 `0.2.2-alpha.3`；这十个已验证版本均由完整引擎矩阵覆盖（`npm run test:engine`、`npm run test:install`）。两个通道中更晚的版本无需更新插件即可准入，但在 `dsh.compatibility.dshReleases` 补上记录之前不算已验证。`0.2.3` 及以后被刻意排除 —— 两个区间上界分别写成 `<0.2.2-0` 与 `<0.2.3-0` 正是为了这一点。使用 `0.2.0-rc.2`、`0.2.1-alpha.5` 或更早版本的配置需先升级引擎，再安装本构建。兼容性细节 —— `engines.dsh` 准入规则、按引擎配对的包版本、验证证据 —— 见[引擎兼容](docs/agent-reference/engine-compatibility.md)。
+维护构建保留 dsh `>=0.2.1-rc.2 <0.2.2-0` 和 `>=0.2.2-alpha.2 <0.2.3-0`，并加入 `>=0.2.3-alpha.2 <0.2.4-0`。npm 的 dsh `latest` 和 `next` 当前指向 `0.2.2-rc.5`，`alpha` 指向 `0.2.3-alpha.3`。逐版本验证记录见清单的 `dsh.compatibility.dshReleases`，宿主差异见[对接说明](docs/对接说明.md)。
 
 **DSH `0.2.2-rc.2` 兼容（纳入 v0.17.7）**：本机实际安装的目标引擎、隔离安装和 rc.2 全套依赖类型检查均已通过。服务商错误保留原错误码与重试信息，辅助请求用途和设置图标类型同时兼容新旧引擎。现有兼容范围不变，rc.2 已写入 `dshReleases`。这些检查不包含浏览器渲染与真实提供商行为，证据及验证边界见[对接说明](docs/对接说明.md)。
 
 ### 需要 Node.js 24.9 或更高版本
+
+使用 DSH `0.2.3-alpha.2` 或 `alpha.3` 时，还需满足宿主自身的 Node 要求 `^24.22.3 || >=26.13.1`。
 
 **Node.js 下界已在 0.16.0 从 22 提到 24.9。如果你在用 Node 22 或 23，请先升级 Node，再更新本插件。**
 
@@ -75,13 +79,13 @@ dsh `0.2.2-alpha.2` 自己声明 `engines.node >=24.9.0`，而本插件准入这
 
 - 在 Node 22/23 上安装或更新本插件时，`npm` 会报 `EBADENGINE`。这是警告而非硬失败 —— 除非你的 npm 设了 `engine-strict=true`。
 - `0.2.2` 的引擎在 Node 22/23 上确实跑不起来，被准入却启动失败正是这条下界要挡的情况。
-- `0.2.1` 的 RC 引擎仍能在 Node 22 上运行，但 `engines.node` 是整包唯一的下界，所以对它们同样生效。这是在一个构建里同时准入两个通道的代价。
+- `0.2.1` 的 RC 引擎仍能在 Node 22 上运行，但 `engines.node` 是整包唯一的下界，所以对它们同样生效。这是在一个构建里同时准入多个通道的代价。
 
 执行 `nvm install 24 && nvm use 24`（或换用任意 Node 24.9+ 发行版）即可解决。Node 24 是当前 LTS 线。
 
 **更早的 dsh 版本**已不再支持：覆盖 dsh 0.1.7 的最后一个插件版本是 `0.11.17`，0.1.2–0.1.6 线的最后一个版本是 `0.11.11`，0.5.0 时代 Harness 线的最后一个版本是 `0.9.1` —— 三者都按精确版本安装，且都不再维护。
 
-> **pnpm 11 会拦下刚发布的新版本。** 它的 `minimumReleaseAge` 默认为 1440 分钟，发布不足一天的版本会被跳过，`@latest` 解析到**上一个**版本 —— 而且是静默的，命令照样以成功退出。想装 24 小时内发布的版本，必须写精确版本号：`@mars-sea/dsh-commandcode-provider@0.11.15`。这一点对每个 profile 都成立，包括下面的终端界面。
+> **pnpm 11 会拦下刚发布的新版本。** 它的 `minimumReleaseAge` 默认为 1440 分钟，发布不足一天的版本会被跳过，`@latest` 解析到**上一个**版本 —— 而且是静默的，命令照样以成功退出。想装 24 小时内发布的版本，必须写精确版本号：`@mars-sea/dsh-commandcode-provider@0.18.4`。这一点对每个 profile 都成立，包括下面的终端界面。
 
 ### 更新
 
@@ -92,8 +96,8 @@ dsh `0.2.2-alpha.2` 自己声明 `engines.node >=24.9.0`，而本插件准入这
 **命令行（备用）** —— 用与安装时相同的 tag，然后重启 Web 应用。每个 profile 各自更新，终端界面有独立的插件列表：
 
 ```sh
-dsh plugin --profile web update @mars-sea/dsh-commandcode-provider@latest
-dsh plugin --profile dsh-tui update @mars-sea/dsh-commandcode-provider@latest
+dsh plugin --profile web update @mars-sea/dsh-commandcode-provider@0.18.4
+dsh plugin --profile dsh-tui update @mars-sea/dsh-commandcode-provider@0.18.4
 ```
 
 > `dsh plugin update` 是 pnpm 透传，不是宿主的插件更新链路；上文的 `minimumReleaseAge` 同样会让它静默跳过刚发布的版本，必要时写精确版本号。
@@ -118,7 +122,7 @@ cmd login        # macOS/Linux；Windows 原生版：cmdc login
 **每个 dsh profile 有独立的插件列表**，所以上面那条 Web 安装命令不会装到终端里 —— 还要把插件装进 `dsh-tui` profile，并写死精确版本号（新版本发布后的 24 小时内，只写包名或 `@latest` 会被静默解析到上一个版本，结果就是全新的终端安装既没有 `/settings` → Command Code 页面，也看不到任何 `commandcode` 模型）：
 
 ```sh
-dsh plugin --profile dsh-tui add @mars-sea/dsh-commandcode-provider@latest
+dsh plugin --profile dsh-tui add @mars-sea/dsh-commandcode-provider@0.18.4
 ```
 
 之后在模型选择器里选，或者直接指定：

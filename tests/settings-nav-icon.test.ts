@@ -16,7 +16,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createElement } from 'react'
-import { create } from 'react-test-renderer'
+import { act, create, type ReactTestRenderer } from 'react-test-renderer'
 
 import {
   SETTINGS_NAV_GLYPH,
@@ -26,6 +26,8 @@ import {
   type SettingsNavIconObserverFactory,
 } from '../src/client/settings-nav-icon.ts'
 import { CommandCodeNavGlyph } from '../src/client/settings-nav-glyph.tsx'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 // A fake DOM: only what the decorator actually touches
 
@@ -431,8 +433,13 @@ test('the default glyph follows the shell icon artwork conventions', () => {
   assert.equal(path.getAttribute('stroke-width'), '1.3')
 })
 
-test('the official slot glyph draws the same mark at the requested size', () => {
-  const tree = create(createElement(CommandCodeNavGlyph, { size: 16 })).toJSON()
+test('the official slot glyph draws the same mark at the requested size', async (t) => {
+  let renderer!: ReactTestRenderer
+  await act(async () => {
+    renderer = create(createElement(CommandCodeNavGlyph, { size: 16 }))
+  })
+  t.after(() => act(() => { renderer.unmount() }))
+  const tree = renderer.toJSON()
   assert.ok(tree !== null && !Array.isArray(tree))
   assert.equal(tree.type, 'svg')
   assert.equal(tree.props.width, 16)

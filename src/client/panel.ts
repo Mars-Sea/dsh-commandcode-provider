@@ -18,6 +18,7 @@
 
 import type { CommandCodeUsageReport } from '../adapter.ts'
 import type { CommandCodeAccountUsage } from '../usage-wire.ts'
+import { peakHour } from '../cost-facts.ts'
 import type { UsagePageState } from './usage.ts'
 import { compactCountTitle, formatCompactCount, formatMoney, formatMoneyExact, formatSuccessRate, formatTokensCompact, formatResetAt, formatUsageBillingPeriod } from '../display-format.ts'
 import { PANEL_KEYS, panelTextEN } from './panel-copy.ts'
@@ -150,11 +151,8 @@ export interface PanelView {
   /** Footer-card rotation/credential state line; empty when nothing to say. */
   status: string
   /**
-   * The compact bars the sidebar footer card stacks: the two quota windows an
-   * account actually runs into, 5-hour first then weekly. The monthly bar
-   * belongs to the DASHBOARD alone — it moves once a billing period, whereas
-   * these two are what stop a session — and a window with no cap is left out
-   * (no ratio to draw).
+   * Capped windows in sidebar order: 5-hour, weekly and monthly when both
+   * the plan's monthly total and the remaining balance are known.
    */
   footerBars: PanelFooterBar[]
   /**
@@ -467,6 +465,16 @@ export function buildPanelView(input: PanelViewInput): PanelView {
       detail: `${money(window.used)} / ${money(window.cap)}`,
     })
   }
+  const monthly = selectedView?.monthly
+  if (monthly?.known) {
+    footerBars.push({
+      label: 'monthly',
+      percent: `${monthly.percent}%`,
+      barPercent: monthly.barPercent,
+      warn: monthly.exhausted,
+      detail: `${monthly.used} / ${monthly.limit}`,
+    })
+  }
 
   // The card's one non-ratio figure: what this period has cost in dollars.
   const totalCost = selectedEntry?.report.usage?.totalCost
@@ -506,6 +514,30 @@ export function buildPanelView(input: PanelViewInput): PanelView {
       ? 'partial'
       : undefined,
     updatedAt: timeText(usage.fetchedAt ?? 0),
+  }
+}
+
+const HOUR_MS = 60 * 60 * 1000
+const WEEK_HOURS = 7 * 24
+
+/** Progress through the current pricing interval and its next switch. */
+export function footerPricingPeriod(windows: ReadonlyArray<readonly [number, number]>, now: number) {
+  if (windows.length === 0 || !Number.isFinite(now)) return undefined
+  const hour = Math.floor(now / HOUR_MS) * HOUR_MS
+  const peak = peakHour(now, windows)
+  let switchesAt = hour + HOUR_MS
+  while (switchesAt <= hour + WEEK_HOURS * HOUR_MS && peakHour(switchesAt, windows) === peak) {
+    switchesAt += HOUR_MS
+  }
+  if (switchesAt > hour + WEEK_HOURS * HOUR_MS) return undefined
+
+  let start = hour
+  while (peakHour(start - 1, windows) === peak) start -= HOUR_MS
+  return {
+    peak,
+    switchesAt,
+    minutesLeft: Math.ceil((switchesAt - now) / 60_000),
+    elapsedPercent: 100 * ((now - start) / (switchesAt - start)),
   }
 }
 

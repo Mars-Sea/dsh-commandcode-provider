@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import SessionStore from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import { createCostProjection, installCostProjection } from '../src/cost-projection.ts'
+import { createCostProjection, createTurnCostProjection, installCostProjection } from '../src/cost-projection.ts'
 import { modelPriceTable } from '../src/model-prices.ts'
 import { COST_TOKEN_KEYS, costGroupKey, zeroCostTokens } from '../src/cost-facts.ts'
 import { buildSessionCostView } from '../src/client/session-cost.ts'
@@ -164,6 +164,59 @@ test('a revised same-attempt sample crossing a tier subtracts the old rate group
   assert.ok(Math.abs(h.view()!.total - 272001 * .4 / 1e6) < 1e-10)
 })
 
+function turnHarness() {
+  const unit = createTurnCostProjection(table)
+  let state = unit.init()
+  const send = (type: string, data: unknown, time = off) => { state = unit.apply(state, { type, data, time }) }
+  const start = (turn: number, model = 'hourly', at = off, provider = 'commandcode') => {
+    send('step/start', { turn, step: 1 }, at)
+    send('request/header', { header: { config: { provider, model } } }, at)
+  }
+  const usage = (turn: number, inputTokens: number, cacheReadTokens = 0, extra = {}) => send('assistant/message', {
+    turn, step: 1, usage: { inputTokens, outputTokens: 0, cacheReadTokens, ...extra },
+  })
+  const end = (turn: number) => send('turn/end', { turn, reason: { kind: 'completed' } })
+  return { unit, send, start, usage, end, estimates: () => unit.wire.view(state), state: () => state }
+}
+
+test('turn estimates keep equal-rate rounds distinct and publish only on turn/end', () => {
+  const h = turnHarness()
+  h.start(1); h.usage(1, 1_000_000)
+  assert.deepEqual(h.estimates(), {})
+  h.end(1)
+  assert.deepEqual(h.estimates(), { 1: .15 })
+  const first = h.estimates()
+  h.start(2); h.usage(2, 0, 1_000_000)
+  assert.equal(h.estimates(), first, 'a live turn does not republish costs for the previous turns')
+  h.end(2)
+  assert.deepEqual(h.estimates(), { 1: .15, 2: .003 })
+  assert.deepEqual(first, { 1: .15 })
+})
+
+test('a turn replaces revised samples, adds retries at their own rate and excludes compaction', () => {
+  const h = turnHarness()
+  h.start(1)
+  h.send('assistant/chunk', { turn: 1, step: 1, chunk: { type: 'usage', usage: { inputTokens: 500_000, outputTokens: 0 } } })
+  h.usage(1, 1_000_000); h.usage(1, 1_000_000)
+  h.send('llm/retry-started', { turn: 1, step: 1 }, peak)
+  h.send('assistant/attempt', { turn: 1, step: 1, stream: [{ type: 'chunk', time: peak, chunk: { type: 'usage', usage: { inputTokens: 1_000_000, outputTokens: 0 } } }] })
+  h.send('compaction/summary', { provider: 'commandcode', model: 'hourly', usage: { inputTokens: 1_000_000, outputTokens: 0 } }, peak)
+  h.end(1)
+  assert.ok(Math.abs(h.estimates()[1]! - .45) < 1e-10)
+  assert.deepEqual(h.unit.stateSchema.parse(JSON.parse(JSON.stringify(h.state()))), h.state())
+})
+
+test('a turn with missing rates is hidden and a revised unpriced sample can become priced', () => {
+  const h = turnHarness()
+  h.start(1, 'missing'); h.usage(1, 1_000); h.end(1)
+  h.start(2, 'hourly', off, 'other'); h.usage(2, 1_000); h.end(2)
+  h.start(3); h.usage(3, 0, 0, { cacheWriteTokens: 1 }); h.end(3)
+  h.start(4, 'free'); h.usage(4, 1_000); h.end(4)
+  h.start(5); h.usage(5, 0, 0, { cacheWriteTokens: 1 }); h.usage(5, 1_000_000); h.end(5)
+  h.start(6); h.usage(6, 0); h.end(6)
+  assert.deepEqual(h.estimates(), { 4: 0, 5: .15 })
+})
+
 test('old Hosts and mismatched projection cuts do not produce invented costs', () => {
   assert.equal(buildSessionCostView({ usage: { uncachedInputTokens: 10 }, table, selection: { lastUsed: { provider: 'commandcode', model: 'cheap' }, next: null }, now: off }), undefined)
   const h = harness(); h.start('cheap'); h.usage(100)
@@ -185,14 +238,19 @@ test('real registry replays history, checkpoints/forks and removes the optional 
     { type: 'step/start', time: off, seq: 0, data: { turn: 1, step: 1 } },
     { type: 'request/header', time: off, seq: 1, data: { header: { config: { provider: 'commandcode', model: 'gpt-5.6-luna' } } } },
     { type: 'assistant/message', time: off, seq: 2, data: { turn: 1, step: 1, usage: { inputTokens: 100, outputTokens: 0 } } },
+    { type: 'turn/end', time: off, seq: 3, data: { turn: 1, reason: { kind: 'completed' } } },
   ]
   const restored = registry.restore({}, events as never, 0 as never, session.header, 0 as never)
   const facts = (restored.snapshot.values as Record<string, unknown>).commandCodeCost
   assert.ok(facts)
   assert.deepEqual((registry.viewCheckpoint(restored.checkpoint) as Record<string, unknown>).commandCodeCost, facts)
+  const turnCosts = (restored.snapshot.values as Record<string, unknown>).commandCodeTurnCost
+  assert.deepEqual(turnCosts, { 1: .00002 })
+  assert.deepEqual((registry.viewCheckpoint(restored.checkpoint) as Record<string, unknown>).commandCodeTurnCost, turnCosts)
   assert.throws(() => unit.stateSchema.parse({ facts: { pricingKey: 1, groups: [{ tokens: { outputTokens: -1 } }] } }))
   await fiber.dispose()
   assert.equal((registry.snapshot(session).values as Record<string, unknown>).commandCodeCost, undefined)
+  assert.equal((registry.snapshot(session).values as Record<string, unknown>).commandCodeTurnCost, undefined)
   await projections.dispose()
   await store.dispose()
 })

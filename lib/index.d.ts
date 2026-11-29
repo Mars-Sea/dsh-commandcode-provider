@@ -4,7 +4,7 @@ import { CredentialRef } from "@deepseek-ai/dsh-credentials";
 import { TypertRemoteService, TypertSchema } from "@deepseek-ai/dsh-typert-protocol";
 import { WebRuntime, WebSearchProvider, WebSearchRequest, WebSearchResult } from "@deepseek-ai/dsh-web";
 import { Context } from "@deepseek-ai/cordis";
-import { AttachmentStore, ImageAttachmentRef, ImageRequestTarget } from "@deepseek-ai/dsh-attachment";
+import { AttachmentStore, ImageAttachmentRef } from "@deepseek-ai/dsh-attachment";
 import { CommandDefinition } from "@deepseek-ai/dsh-commands";
 //#region src/provider-errors.d.ts
 /**
@@ -141,6 +141,14 @@ interface CommandCodeConnectionOptions {
    * model cannot inspect the old pixels again without a fresh tool/user image.
    */
   offloadSeenImagesForCache?: boolean;
+  /**
+   * Effort level session-title auxiliary calls ask for (default `off`; issue
+   * #88). `low` exists because the Messages wire has no `off`, and `inherit`
+   * hands the decision back to the caller. The level is still subject to
+   * {@link effortOnWire}, so a policy the route cannot express degrades to
+   * "omit the field" rather than to an invalid body.
+   */
+  titleEffort?: SessionTitleEffort;
   /**
    * Whether the picker hides models above the account's subscription tier
    * (default true). The filter fails open: unknown plan, billing-endpoint
@@ -379,6 +387,16 @@ interface CommandCodeUsageReport {
    */
   blocked?: UsageBlockReason;
 }
+/**
+ * Effort level the session-title auxiliary call asks for.
+ *
+ * `off` (default) keeps #88's contract: 64 output tokens cannot survive a
+ * thinking stage, so a model that publishes `off` is asked to skip it.
+ * `low` asks for the cheapest level that every transport accepts (the Messages
+ * wire has no `off`), at the cost of some thinking tokens. `inherit` leaves the
+ * decision to the caller.
+ */
+type SessionTitleEffort = 'off' | 'low' | 'inherit';
 declare class CommandCodeAdapter<C extends CommandCodeConnectionOptions = CommandCodeConnectionOptions> extends LlmAdapter {
   private readonly deps;
   private readonly gatewayFacts;
@@ -497,7 +515,13 @@ declare class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Comman
    * @param image - normalized attachment whose request projection is resolved.
    * @returns the same target `readImageRequest` encodes to, before base64 expansion.
    */
-  imageRequestTarget(_provider: string, _model: string, image: ImageAttachmentRef): ImageRequestTarget;
+  imageRequestTarget(_provider: string, _model: string, image: ImageAttachmentRef): {
+    maxBytes: number;
+    maxImageBytes: number;
+    imageTargetBytes: number;
+    width: number;
+    height: number;
+  };
   /**
    * List the models the picker (or a settings-page editor) may offer.
    *
@@ -2545,6 +2569,18 @@ interface Config {
    * 宿主显式传入的每次调用预算（如会话标题的 64）优先于此设置。
    */
   maxOutputTokens?: number;
+  /**
+   * Effort level session-title auxiliary calls ask for. `off` (default) keeps
+   * issue #88's contract: a 64-token title budget cannot survive a thinking
+   * stage, so a model that publishes `off` is asked to skip it. `low` asks for
+   * the cheapest level every transport accepts — the Messages wire has no
+   * `off`, and a body carrying it is refused with HTTP 400 `invalid_request`
+   * (measured 2026-11-25 on `deepseek/deepseek-v4.1-flash`, which the catalog
+   * now serves through `/provider/v1/messages`). `inherit` leaves the decision
+   * to the caller. Whatever the policy asks for is still gated per wire, so an
+   * inexpressible level omits the field instead of producing an invalid body.
+   */
+  titleEffort?: SessionTitleEffort;
   /**
    * Extra accounts for multi-account rotation. The top-level
    * `apiKey`/`apiKeyEnv` (plus the CLI auth file) always form the first

@@ -12,6 +12,7 @@ import assert from 'node:assert/strict'
 import {
   PANEL_AUTO_REFRESH_MS,
   buildPanelView,
+  footerPricingPeriod,
   resetPanelAutoRefresh,
   startPanelAutoRefresh,
   type AutoRefreshTimer,
@@ -273,6 +274,14 @@ test('monthly consumption is the CLI\'s limit-minus-remaining derivation', () =>
   assert.equal(monthly.exhausted, false)
   assert.equal(monthly.purchased, '$5.00')
   assert.equal(monthly.free, '$2.00')
+  assert.deepEqual(view.footerBars.at(-1), {
+    label: 'monthly',
+    percent: '71%',
+    barPercent: 71,
+    warn: false,
+    detail: '$21.32 / $30.00',
+  })
+  assert.match(view.footTitle, /Monthly \$21\.32 \/ \$30\.00 \(71%\)/)
 })
 
 test('a billing endpoint that reported nothing never reads as a consumed quota', () => {
@@ -305,6 +314,25 @@ test('a billing endpoint that reported nothing never reads as a consumed quota',
   assert.equal(monthly.used, '—')
   // The plan's own limit IS known from the subscriptions endpoint, so it shows.
   assert.equal(monthly.limit, '$30.00')
+  assert.equal(view.footerBars.some(bar => bar.label === 'monthly'), false)
+})
+
+test('footer pricing switches at the same UTC boundary as charges and spans the weekend', () => {
+  const windows = [[1, 4], [6, 10]] as const
+  const at = (value: string) => Date.parse(value)
+  const current = footerPricingPeriod(windows, at('2026-11-27T03:30:00Z'))
+  assert.equal(current?.peak, true)
+  assert.equal(current?.switchesAt, at('2026-11-27T04:00:00Z'))
+  assert.equal(current?.minutesLeft, 30)
+  assert.equal(current?.elapsedPercent.toFixed(2), '83.33')
+  assert.deepEqual(footerPricingPeriod(windows, at('2026-11-27T04:00:00Z')), {
+    peak: false, switchesAt: at('2026-11-27T06:00:00Z'), minutesLeft: 120, elapsedPercent: 0,
+  })
+  const weekend = footerPricingPeriod(windows, at('2026-11-28T02:00:00Z'))
+  assert.equal(weekend?.peak, false)
+  assert.equal(weekend?.switchesAt, at('2026-11-30T01:00:00Z'))
+  assert.equal(weekend?.minutesLeft, 47 * 60)
+  assert.equal(footerPricingPeriod([], at('2026-11-27T03:30:00Z')), undefined)
 })
 
 test('an explicit unreported flag dashes the balance while an absent flag does not', () => {

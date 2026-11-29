@@ -66,6 +66,13 @@ export type PanelKey =
   | 'weekly'
   | 'fiveHourShort'
   | 'weeklyShort'
+  | 'pricingPeak'
+  | 'pricingOffPeak'
+  | 'pricingSwitch'
+  | 'pricingMinutes'
+  | 'pricingHoursMinutes'
+  | 'turnCostEstimate'
+  | 'turnCostFree'
   | 'windowUnlimited'
   | 'exceeded'
   | 'exhausted'
@@ -141,6 +148,13 @@ export const PANEL_COPY_ZH: Record<PanelKey, string> = {
   weekly: '每周窗口',
   fiveHourShort: '5 小时',
   weeklyShort: '每周',
+  pricingPeak: '高峰',
+  pricingOffPeak: '低谷',
+  pricingSwitch: '{time} 切换至{rate}（剩 {duration}）',
+  pricingMinutes: '{minutes} 分',
+  pricingHoursMinutes: '{hours} 小时 {minutes} 分',
+  turnCostEstimate: 'Command Code 估算费用 {amount}',
+  turnCostFree: '免费',
   windowUnlimited: '不限',
   exceeded: '已超限',
   exhausted: '已用尽',
@@ -202,6 +216,13 @@ export const PANEL_COPY_EN: Record<PanelKey, string> = {
   weekly: 'Weekly window',
   fiveHourShort: '5-hour',
   weeklyShort: 'Weekly',
+  pricingPeak: 'Peak',
+  pricingOffPeak: 'Off-peak',
+  pricingSwitch: '{rate} at {time} ({duration} left)',
+  pricingMinutes: '{minutes}m',
+  pricingHoursMinutes: '{hours}h {minutes}m',
+  turnCostEstimate: 'Estimated Command Code cost {amount}',
+  turnCostFree: 'Free',
   windowUnlimited: 'unlimited',
   exceeded: 'Exceeded',
   exhausted: 'Used up',

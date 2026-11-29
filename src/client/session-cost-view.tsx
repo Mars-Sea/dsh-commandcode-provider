@@ -31,16 +31,19 @@
  * @module dsh-commandcode-provider/client/session-cost-view
  */
 
-import type { SessionCostFacts } from '../cost-facts.ts'
+import { TURN_COST_PROJECTION_KEY, type SessionCostFacts, type TurnCostEstimates } from '../cost-facts.ts'
 import { useEffect, useRef } from 'react'
+import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SnapshotStore } from './snapshot-store.ts'
 import type { SessionCostPricesState } from './prices.ts'
 import { SessionCostDisplay } from './session-cost-display.ts'
 import {
   buildSessionCostView,
+  sessionCostAmount,
   type SessionModelSelectionProjection,
   type SessionUsageBuckets,
 } from './session-cost.ts'
+import { panelTextEN, type PanelKey } from './panel-copy.ts'
 
 /**
  * The dock outlet this entry renders inside, i.e. what it scopes itself from.
@@ -157,4 +160,31 @@ function SessionCostEntry(props: SessionCostComponentProps) {
 
   if (view === undefined) return null
   return <span ref={markerRef} style={HIDDEN_STYLE} data-ccp-session-cost-anchor="" />
+}
+
+interface TurnCostProps {
+  turn: { turn: number }
+  useProjection: (
+    key: typeof TURN_COST_PROJECTION_KEY,
+    select: (value: TurnCostEstimates | undefined) => number | undefined,
+  ) => number | undefined
+  t?: Translate<PanelKey>
+}
+
+export function CommandCodeTurnCost(props: TurnCostProps) {
+  if (typeof props.useProjection !== 'function') return null
+  return <TurnCostValue {...props} />
+}
+
+function TurnCostValue({ turn, useProjection, t = panelTextEN }: TurnCostProps) {
+  const amount = useProjection(TURN_COST_PROJECTION_KEY, (estimates) => estimates?.[turn.turn])
+  if (amount === undefined || !Number.isFinite(amount) || amount < 0) return null
+  const value = amount === 0 ? t('turnCostFree') : `≈${sessionCostAmount(amount)}`
+  const label = t('turnCostEstimate', { amount: value })
+  return (
+    <span className="ccp-turnCost" title={label}>
+      <span className="ccp-turnCostAccessible">{label}</span>
+      <span aria-hidden="true">{value}</span>
+    </span>
+  )
 }

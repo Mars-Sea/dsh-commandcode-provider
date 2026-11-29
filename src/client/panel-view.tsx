@@ -17,13 +17,13 @@
  * @module dsh-commandcode-provider/client/panel-view
  */
 
-import { Component, useEffect, useState, type ReactNode } from 'react'
+import { Component, useEffect, useId, useState, type ReactNode } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SnapshotStore } from './snapshot-store.ts'
 import type { UsagePageState } from './usage.ts'
 import type { SettingsPageState } from './settings.ts'
-import { buildPanelView } from './panel.ts'
+import { buildPanelView, footerPricingPeriod } from './panel.ts'
 import type { PanelAccountView, PanelView, PanelWindowView } from './panel.ts'
 import { panelTextEN } from './panel-copy.ts'
 import type { PanelKey } from './panel-copy.ts'
@@ -35,6 +35,8 @@ import './panel-slots.ts'
 import { AnalyticsView } from './analytics-view.tsx'
 import type { AnalyticsState } from './analytics.ts'
 import type { AnalyticsQuery } from '../analytics-wire.ts'
+import type { CommandCodePriceTable } from '../usage-wire.ts'
+import type { SessionCostPricesState } from './prices.ts'
 
 /**
  * Owner share of the sidebar-foot action hole: the shell renders the foot area
@@ -64,6 +66,7 @@ export interface PanelInjected {
   hooks: {
     commandCodeUsage: SnapshotStore<UsagePageState>
     commandCodeSettings: SnapshotStore<SettingsPageState>
+    commandCodePrices: SnapshotStore<SessionCostPricesState>
     commandCodeAnalytics?: SnapshotStore<AnalyticsState>
     commandCodePanelMode?: SnapshotStore<'quota' | 'analysis'>
   }
@@ -115,7 +118,9 @@ export interface PanelComponentProps {
 }
 
 /** Props of the sidebar footer card: the panel face plus the shell's fold state. */
-export interface CommandCodeFooterEntryProps extends PanelComponentProps, SidebarFooterActionOwnerProps {}
+export interface CommandCodeFooterEntryProps extends PanelComponentProps, SidebarFooterActionOwnerProps {
+  useCommandCodePrices<T>(selector: (state: SessionCostPricesState) => T): T
+}
 
 /** The panel's view, recomputed from both seats on every notification. */
 function usePanelView(props: PanelComponentProps): PanelView {
@@ -463,6 +468,45 @@ function CommandCodePanelContent(props: PanelComponentProps) {
   )
 }
 
+function FooterPricingBar({ windows, id, t }: {
+  windows: CommandCodePriceTable['peakHours']
+  id: string
+  t: Translate<PanelKey>
+}) {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>
+    const tick = () => {
+      const time = Date.now()
+      setNow(time)
+      timer = setTimeout(tick, 60_000 - time % 60_000)
+    }
+    tick()
+    return () => clearTimeout(timer)
+  }, [])
+
+  const period = footerPricingPeriod(windows, now)
+  if (period === undefined) return null
+  const rate = t(period.peak ? 'pricingPeak' : 'pricingOffPeak')
+  const nextRate = t(period.peak ? 'pricingOffPeak' : 'pricingPeak')
+  const time = new Date(period.switchesAt).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })
+  const hours = Math.floor(period.minutesLeft / 60)
+  const minutes = period.minutesLeft % 60
+  const duration = hours > 0 ? t('pricingHoursMinutes', { hours, minutes }) : t('pricingMinutes', { minutes })
+
+  return (
+    <span className={period.peak ? 'ccp-footRate ccp-footRatePeak' : 'ccp-footRate'}>
+      <span className="ccp-footRateHead" id={id}>
+        <span className="ccp-footRateLabel">{rate}</span>
+        <span>{t('pricingSwitch', { rate: nextRate, time, duration })}</span>
+      </span>
+      <span className="ccp-footBar" aria-hidden="true">
+        <span className="ccp-footRateFill" style={{ width: `${period.elapsedPercent}%` }} />
+      </span>
+    </span>
+  )
+}
+
 /**
  * The sidebar footer card, registered into `sidebar.footer.action` — the list
  * the shell renders in the foot area directly ABOVE the Settings seat, so the
@@ -470,11 +514,9 @@ function CommandCodePanelContent(props: PanelComponentProps) {
  * icon at the top of the column.
  *
  * The shell wraps nothing here, so this component owns the surface: the button,
- * its chrome and its accessible name. Expanded, it draws the title row and one
- * block per quota window (5-hour, then weekly) — the window's own spend and
- * limit, its percentage and its bar — and nothing else, because those two
- * windows are the figures an account runs into, so the period total stays in the
- * tooltip. In the 56px rail it collapses to a 36px icon button carrying the ring,
+ * its chrome and its accessible name. Expanded, it draws the known quota
+ * windows followed by the current pricing interval. In the 56px rail it
+ * collapses to a 36px icon button carrying the ring,
  * matching the shell's own rail geometry; `wide` comes from the shell.
  *
  * Rendering is gated on the settings page's `showSidebarQuota` toggle, which
@@ -491,6 +533,8 @@ export function CommandCodeFooterEntry(props: CommandCodeFooterEntryProps) {
   // display" means.
   const visible = props.useCommandCodeSettings((snapshot) => snapshot.sidebarQuota)
   const view = usePanelView(props)
+  const windows = props.useCommandCodePrices((state) => state.table?.peakHours)
+  const pricingId = useId()
 
   const startAutoRefresh = props.startAutoRefresh
   useEffect(() => {
@@ -523,11 +567,13 @@ export function CommandCodeFooterEntry(props: CommandCodeFooterEntryProps) {
     )
   }
 
+  const showPricing = windows !== undefined && windows.length > 0
   return (
     <button
       type="button"
       className="ccp-foot"
       aria-label={title}
+      aria-describedby={showPricing ? pricingId : undefined}
       title={title}
       onClick={() => props.open()}
     >
@@ -558,6 +604,7 @@ export function CommandCodeFooterEntry(props: CommandCodeFooterEntryProps) {
           </span>
         </span>
       ))}
+      {showPricing ? <FooterPricingBar windows={windows} id={pricingId} t={props.t ?? panelTextEN} /> : null}
     </button>
   )
 }

@@ -16,12 +16,14 @@ Unofficial [DeepSeek Harness](https://deepseek-harness.github.io/deepseek-harnes
 
 ## Quick start
 
+This is the 0.18.x maintenance line, published under the npm dist-tag `maintenance-0-18`.
+
 | | |
 |---|---|
-| Verified engines | dsh `0.2.1-rc.2`, `0.2.1-rc.3`, `0.2.1-rc.4`, `0.2.1-rc.5`, `0.2.2-alpha.2`, `0.2.2-alpha.3`, `0.2.2-rc.1`, `0.2.2-rc.2` |
+| Verified engines | dsh `0.2.1-rc.2` through `rc.5`, `0.2.2-alpha.2` and `alpha.3`, `0.2.2-rc.1` through `rc.5`, `0.2.3-alpha.2` and `alpha.3` |
 | Node.js | **`>=24.9`** — raised from 22 in 0.16.0, see [Node.js 24.9 or newer](#nodejs-249-or-newer-is-required) |
-| Install — web | `dsh plugin --profile web add @mars-sea/dsh-commandcode-provider@latest` |
-| Install — terminal | `dsh plugin --profile dsh-tui add @mars-sea/dsh-commandcode-provider@latest` |
+| Install — web | `dsh plugin --profile web add @mars-sea/dsh-commandcode-provider@0.18.4` |
+| Install — terminal | `dsh plugin --profile dsh-tui add @mars-sea/dsh-commandcode-provider@0.18.4` |
 | Config file | `$DSH_HOME/settings.yaml` → `llm-commandcode:` |
 | API key env | `COMMANDCODE_API_KEY` |
 | Usage dashboard | `/commandcode` |
@@ -34,8 +36,8 @@ Unofficial [DeepSeek Harness](https://deepseek-harness.github.io/deepseek-harnes
 - **Custom model names** — override a model's display name by catalog id so external tools that match on the name string (peak-hour reminders, cache-pricing plugins) keep working; the model id, request body, pricing and picker order are unchanged.
 - **Multi-account rotation** — an exhausted account hands over to the next one; pin a preferred account or route models to dedicated ones.
 - **Browser sign-in** — run the official authorization flow from the settings page; the approved key lands in the local credential store.
-- **Plans & quota panel** — optional sidebar card with the serving account's plan, 5-hour and weekly windows, balances and reset times.
-- **Session cost estimate** — published-rate estimates (`≈`) beside the composer token counter, priced per request from durable session history.
+- **Plans & quota panel** — optional sidebar card with the serving account's plan, 5-hour, weekly and monthly quotas, and a peak-pricing countdown.
+- **Session and turn cost estimates** — published-rate estimates (`≈`) beside the composer token counter and in completed turn footers, priced per request from durable session history.
 - **Model analysis** — tokens, estimated cost, response timing and failures by session or date range. [Scope](docs/模型成本与性能分析.md).
 - **Web search** — the dsh `web_search` tool is served by Command Code (`/alpha/web-search`) with the same key and endpoint as chat.
 - **Zero data retention** — optional ZDR routing (`x-cmd-zdr: 1`), off by default.
@@ -60,14 +62,16 @@ Unofficial [DeepSeek Harness](https://deepseek-harness.github.io/deepseek-harnes
 ## Install
 
 ```sh
-dsh plugin --profile web add @mars-sea/dsh-commandcode-provider@latest
+dsh plugin --profile web add @mars-sea/dsh-commandcode-provider@0.18.4
 ```
 
-This build admits **dsh `>=0.2.1-rc.2 <0.2.2-0`** — every RC of the `0.2.1` channel from `0.2.1-rc.2` onward — **and `>=0.2.2-alpha.2 <0.2.3-0`**, the `0.2.2` channel from its current alpha. As checked on 2026-11-18, npm `latest` points to `0.2.2-rc.1`, `next` to `0.2.2-rc.4`, and `alpha` to `0.2.2-alpha.3`. All ten verified releases are covered by the full engine matrix (`npm run test:engine`, `npm run test:install`). A later release of either channel is admitted without a plugin update, but stays unverified until a record is added to `dsh.compatibility.dshReleases`. `0.2.3` and later are deliberately excluded — the upper bounds are written `<0.2.2-0` / `<0.2.3-0` for exactly that reason. A profile on `0.2.0-rc.2`, `0.2.1-alpha.5` or older must upgrade its engine first. Compatibility details — the `engines.dsh` admission rule, package pairings, evidence — live in [engine compatibility](docs/agent-reference/engine-compatibility.md).
+This maintenance build retains dsh `>=0.2.1-rc.2 <0.2.2-0` and `>=0.2.2-alpha.2 <0.2.3-0` and adds `>=0.2.3-alpha.2 <0.2.4-0`. The dsh npm tags `latest` and `next` point to `0.2.2-rc.5` and `alpha` points to `0.2.3-alpha.3`. See `dsh.compatibility.dshReleases` for verified releases and the [integration record](docs/对接说明.md) for host changes.
 
 **DSH `0.2.2-rc.2` compatibility (included in v0.17.7):** The actual installed engine and an isolated install have passed verification, along with a full typecheck against rc.2 dependencies. Provider errors retain custom codes and retry facts; auxiliary request purposes and settings-icon types compile with both older and newer engines. The existing engine range is unchanged and rc.2 is now recorded in `dshReleases`. Browser rendering and live-provider behavior remain outside these checks; see the [integration record](docs/对接说明.md).
 
 ### Node.js 24.9 or newer is required
+
+DSH `0.2.3-alpha.2` and `alpha.3` also require the host’s own Node range, `^24.22.3 || >=26.13.1`.
 
 **The Node.js floor was raised from 22 to 24.9 in 0.16.0. On Node 22 or 23, upgrade Node before updating this plugin.**
 
@@ -75,13 +79,13 @@ dsh `0.2.2-alpha.2` declares `engines.node >=24.9.0` and this plugin admits that
 
 - `npm` reports `EBADENGINE` when installing or updating this plugin on Node 22/23. It is a warning, not a hard failure, unless your npm sets `engine-strict=true`.
 - The `0.2.2` engines genuinely cannot run on Node 22/23, so a profile admitted there would fail at startup — the failure this floor exists to prevent.
-- The `0.2.1` RC engines still run on Node 22, but `engines.node` is a single floor for the whole package, so it applies to them too. That is the cost of admitting two channels in one build.
+- The `0.2.1` RC engines still run on Node 22, but `engines.node` is a single floor for the whole package, so it applies to them too. That is the cost of admitting multiple release lines in one build.
 
 `nvm install 24 && nvm use 24` (or any Node 24.9+ distribution) resolves it. Node 24 is a current LTS line.
 
 **Older dsh releases** are no longer supported: the last plugin release for dsh 0.1.7 is `0.11.17`, for 0.1.2–0.1.6 it is `0.11.11`, and for the 0.5.0-era line `0.9.1` — all installed by exact version, none maintained.
 
-> **pnpm 11 holds back new releases.** `minimumReleaseAge` defaults to 1440 minutes, so a version published less than a day ago is skipped and `@latest` resolves to the *previous* release — silently, with a success exit code. To install a release from the last 24 hours, name it exactly: `@mars-sea/dsh-commandcode-provider@0.11.15`. This applies to every profile, including the terminal UI below.
+> **pnpm 11 holds back new releases.** `minimumReleaseAge` defaults to 1440 minutes, so a version published less than a day ago is skipped and `@latest` resolves to the *previous* release — silently, with a success exit code. To install a release from the last 24 hours, name it exactly: `@mars-sea/dsh-commandcode-provider@0.18.4`. This applies to every profile, including the terminal UI below.
 
 ### Updating
 
@@ -92,8 +96,8 @@ dsh `0.2.2-alpha.2` declares `engines.node >=24.9.0` and this plugin admits that
 **CLI (fallback)** — same tag as the install, then restart the web app. Each profile updates separately, because the terminal UI owns its own plugin list:
 
 ```sh
-dsh plugin --profile web update @mars-sea/dsh-commandcode-provider@latest
-dsh plugin --profile dsh-tui update @mars-sea/dsh-commandcode-provider@latest
+dsh plugin --profile web update @mars-sea/dsh-commandcode-provider@0.18.4
+dsh plugin --profile dsh-tui update @mars-sea/dsh-commandcode-provider@0.18.4
 ```
 
 > `dsh plugin update` is a pnpm passthrough, not the host's plugin-update path; `minimumReleaseAge` above can silently skip a fresh release there too, so name an exact version when needed.
@@ -118,7 +122,7 @@ Or skip the CLI: click **Sign in to Command Code** under **Settings → Command 
 **Each dsh profile owns its own plugin list**, so the web install does not reach the terminal — add the plugin to the `dsh-tui` profile as well, pinned to an exact version (within 24 hours of a release a bare name resolves to the previous build, leaving a fresh install with no `/settings` → Command Code page and no `commandcode` models):
 
 ```sh
-dsh plugin --profile dsh-tui add @mars-sea/dsh-commandcode-provider@latest
+dsh plugin --profile dsh-tui add @mars-sea/dsh-commandcode-provider@0.18.4
 ```
 
 Then pick the provider in the model selector, or name it directly:

@@ -71,6 +71,7 @@ async function boot(
       'main',
       'sidebar.footer.action',
       'conversation.composer.dock',
+      'conversation.chat.turnTail',
     ]),
     // `false` defers `remote.commandcode` by a macrotask, as the real gateway
     // does — the window a surface can lose a report race in.
@@ -389,6 +390,10 @@ test('the same apply() also seats the sidebar panel and the composer cost readou
   assert.equal(dock.length, 1)
   assert.equal(dock[0]?.name, 'conversation.composer.dock')
   assert.equal(registered.has('stats'), false, 'the shipped stats cell must keep its seat')
+  const turnCost = registered.get('commandcode-turn-cost') ?? []
+  assert.equal(turnCost.length, 1)
+  assert.equal(turnCost[0]?.name, 'conversation.chat.turnTail')
+  assert.equal(turnCost[0]?.locale, 'panel.commandcode')
 
   // Every registration above is keyed by its own slot, so the shipped
   // settings/provider surfaces are still registered alongside them.

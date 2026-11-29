@@ -10,7 +10,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { brotliCompressSync } from 'node:zlib'
 
 import { requestImageTarget } from '../src/image-request.ts'
@@ -2024,6 +2024,8 @@ test('stream() sends the request version of an image at the documented target (C
     width: 1568,
     height: 980,
     maxBytes: 1024 * 1024,
+    maxImageBytes: 1024 * 1024,
+    imageTargetBytes: 1024 * 1024,
   }])
   const wire = (capturedBody!.params as { messages: Record<string, unknown>[] }).messages
   const part = (wire.find((m) => m.role === 'user')!.content as Record<string, unknown>[])[1]!
@@ -2120,6 +2122,8 @@ test('imageRequestTarget() reports the request target, not the normalized origin
   assert.equal(target.width, 1568)
   assert.equal(target.height, 980)
   assert.equal(target.maxBytes, 1024 * 1024)
+  assert.equal(target.maxImageBytes, 1024 * 1024)
+  assert.equal(target.imageTargetBytes, 1024 * 1024)
 })
 
 test('imageRequestPricing() prices an offloaded occurrence as its placeholder (C3)', () => {
@@ -4554,6 +4558,49 @@ test('the CLI and OpenAI transports keep their own cache handling', async () => 
   }
 })
 
+test('three transports keep DSH system updates and their replacement notices in order', async () => {
+  const previous = 'Use the previous project setting.'
+  const notice = 'Replace the previous project setting with the following instructions.'
+  const current = 'Use the current project setting.'
+  const updateSource = {
+    kind: 'system-prompt' as const,
+    sections: [{ name: 'project', state: 'active' as const, order: 0, contentIndex: 1, noticeIndex: [0] }],
+  }
+  const messages: Message[] = [
+    { id: messageId(), role: 'system', source: { kind: 'system-prompt' }, content: [{ type: 'text', text: previous }] },
+    userMessage('Start the task.'),
+    { id: messageId(), role: 'system', source: updateSource, content: [
+      { type: 'text', text: notice },
+      { type: 'text', text: current },
+    ] },
+    userMessage('Continue.'),
+  ]
+  const system = `${previous}\n\n${notice}\n${current}`
+  for (const protocol of ['cli', 'openai', 'messages'] as const) {
+    let body: {
+      params?: { system: { text: string }[] }
+      system?: { text: string }[]
+      messages?: { role: string; content: string }[]
+    } | undefined
+    const adapter = makeAdapter({
+      options: () => ({ ...OPENAI_OPTIONS(), protocol: protocol === 'messages' ? 'auto' : protocol }),
+      fetchImpl: (async (_input, init) => {
+        if (init?.body === undefined) return Response.json({ data: [] })
+        body = JSON.parse(String(init?.body))
+        return protocol === 'messages' ? messagesStream('ok') : okStream(protocol)
+      }) as typeof fetch,
+    })
+    await collect(adapter.stream({
+      provider: 'commandcode',
+      model: protocol === 'messages' ? 'claude-opus-4-8' : 'deepseek/deepseek-v4.1-flash',
+      messages,
+    }))
+    const wireSystem = protocol === 'cli' ? body?.params?.system[0]?.text
+      : protocol === 'openai' ? body?.messages?.find(message => message.role === 'system')?.content : body?.system?.[0]?.text
+    assert.equal(wireSystem, system, protocol)
+  }
+})
+
 /**
  * A lone surrogate half is not a character: it comes from a truncated slice or
  * a lossy decode, and it survives `JSON.stringify` as an escape rather than
@@ -4796,6 +4843,144 @@ test('Messages 标题调用不发送模型未声明的关闭思考值', async ()
     assert.deepEqual(sent()[0]!.thinking, { type: 'adaptive' })
     assert.deepEqual(sent()[0]!.output_config, reasoningEffort === undefined ? undefined : { effort: reasoningEffort })
   }
+})
+
+/**
+ * 目录把声明了 `off` 的 DeepSeek V4 模型标成支持 `/messages` 时的适配器。
+ *
+ * 传输由目录的 `supported_endpoints` 决定，而目录是懒加载的：首个请求之前必须
+ * 先 `listModels()`，否则 `routesToMessages()` 只能回落到 Claude-only 名单，
+ * 用例会静默变成 chat/completions 的对照实验。缓存文件按进程隔离，避免并行
+ * 用例写入的共享目录抢先。
+ */
+function deepseekMessagesAdapter(
+  titleEffort?: 'off' | 'low' | 'inherit',
+  respond: (path: string, body: Record<string, unknown>) => Response = () => messagesStream('会话标题'),
+): {
+  adapter: CommandCodeAdapter
+  sent: () => Record<string, unknown>[]
+  paths: () => string[]
+} {
+  const sent: Record<string, unknown>[] = []
+  const paths: string[] = []
+  const adapter = makeAdapter({
+    options: MESSAGES_OPTIONS({
+      modelsCachePath: `/tmp/cc-models-cache-${process.pid}-deepseek-messages-${titleEffort ?? 'default'}.json`,
+      ...(titleEffort === undefined ? {} : { titleEffort }),
+    }),
+    fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.endsWith('/provider/v1/models')) {
+        return new Response(JSON.stringify({ object: 'list', data: [
+          { id: 'deepseek/deepseek-v4.1-flash', name: 'DeepSeek', context_length: 1_000_000, supported_endpoints: ['/messages'] },
+        ] }), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      const path = new URL(url).pathname
+      // 账单、配额等旁路端点与断言无关。
+      if (path !== '/alpha/generate' && !path.startsWith('/provider/v1/')) {
+        return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      paths.push(path)
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      sent.push(body)
+      return respond(path, body)
+    }) as unknown as typeof fetch,
+  })
+  return { adapter, sent: () => sent, paths: () => paths }
+}
+
+test('Messages 回退到 CLI 后按每次实发请求记录思考档位', async (t) => {
+  const traceDir = mkdtempSync(join(tmpdir(), 'dsh-effort-trace-'))
+  const tracePath = join(traceDir, 'trace.jsonl')
+  const previousTrace = process.env.DSH_COMMANDCODE_TRACE
+  process.env.DSH_COMMANDCODE_TRACE = tracePath
+  t.after(() => {
+    if (previousTrace === undefined) delete process.env.DSH_COMMANDCODE_TRACE
+    else process.env.DSH_COMMANDCODE_TRACE = previousTrace
+    rmSync(traceDir, { recursive: true, force: true })
+  })
+
+  const { adapter, sent } = deepseekMessagesAdapter(undefined, (path) => path === '/provider/v1/messages'
+    ? Response.json({ error: { type: 'permission_error' } }, { status: 403 })
+    : okStream('cli'))
+  await adapter.listModels('commandcode')
+  await collect(adapter.stream({
+    provider: 'commandcode', model: 'deepseek/deepseek-v4.1-flash', purpose: 'session-title',
+    messages: [userMessage('生成会话标题')],
+  }))
+
+  assert.equal(sent()[0]!.output_config, undefined)
+  assert.equal((sent()[1]!.params as Record<string, unknown>).reasoning_effort, 'off')
+  const responses = readFileSync(tracePath, 'utf8').trim().split('\n')
+    .map(line => JSON.parse(line) as { event: string; protocol?: string; reasoningEffort?: string })
+    .filter(record => record.event === 'response')
+  assert.deepEqual(responses.map(({ protocol, reasoningEffort }) => [protocol, reasoningEffort]), [
+    ['messages', undefined], ['cli', 'off'],
+  ])
+})
+
+test('Messages 网关拒绝 off 时标题、压缩和手选关闭都能完成', async () => {
+  // 真实故障（2026-11-25）：目录把 deepseek/deepseek-v4.1-flash 标成支持
+  // `/messages`，该模型的快照又声明了 `off`，于是标题调用（purpose 强制 off）
+  // 把 `output_config.effort:"off"` 发到本端点，被上游以 HTTP 400
+  // `invalid_request_error` 拒绝。本端点的取值集合里既没有 `off` 也没有 `none`。
+  const { adapter, sent, paths } = deepseekMessagesAdapter(undefined, (_path, body) => {
+    const config = body.output_config as { effort?: string } | undefined
+    return config?.effort === 'off'
+      ? Response.json({ error: { type: 'invalid_request_error', message: 'Invalid output_config.effort' } }, { status: 400 })
+      : messagesStream('完成')
+  })
+  await adapter.listModels('commandcode')
+  // 标题调用：off 由 purpose 强制产生。
+  await collect(adapter.stream({
+    provider: 'commandcode', model: 'deepseek/deepseek-v4.1-flash', purpose: 'session-title', maxTokens: 4096,
+    messages: [userMessage('生成会话标题')],
+  }))
+  assert.deepEqual(paths(), ['/provider/v1/messages'])
+  assert.equal(sent()[0]!.output_config, undefined, '`off` 不得作为 output_config.effort 发出')
+  assert.deepEqual(sent()[0]!.thinking, { type: 'adaptive' }, 'thinking 开关与 effort 取值是两个决定')
+  // 普通调用：调用者手选「关闭」走同一条规则，否则聊天同样会 400。
+  await collect(adapter.stream({
+    provider: 'commandcode', model: 'deepseek/deepseek-v4.1-flash', reasoningEffort: ReasoningEffortId('off'),
+    messages: [userMessage('hi')],
+  }))
+  assert.equal(sent()[1]!.output_config, undefined)
+  await collect(adapter.stream({
+    provider: 'commandcode', model: 'deepseek/deepseek-v4.1-flash', purpose: 'compaction',
+    reasoningEffort: ReasoningEffortId('off'), messages: [userMessage('压缩上下文')],
+  }))
+  assert.equal(sent()[2]!.output_config, undefined)
+  // 合法档位照旧发出，证明丢弃只针对该值而不是整条链路。
+  await collect(adapter.stream({
+    provider: 'commandcode', model: 'deepseek/deepseek-v4.1-flash', reasoningEffort: ReasoningEffortId('high'),
+    messages: [userMessage('hi')],
+  }))
+  assert.deepEqual(sent()[3]!.output_config, { effort: 'high' })
+})
+
+test('titleEffort 决定标题调用的意图，取值仍受传输约束', async () => {
+  const titleCall = async (
+    titleEffort: 'off' | 'low' | 'inherit' | undefined,
+    extra: { reasoningEffort?: ReasoningEffortId } = {},
+  ) => {
+    const { adapter, sent } = deepseekMessagesAdapter(titleEffort)
+    await adapter.listModels('commandcode')
+    await collect(adapter.stream({
+      provider: 'commandcode', model: 'deepseek/deepseek-v4.1-flash', purpose: 'session-title', maxTokens: 4096,
+      ...extra, messages: [userMessage('生成会话标题')],
+    }))
+    return sent()[0]!
+  }
+  // 默认（off）：意图 off，Messages 通道丢弃该值。
+  assert.equal((await titleCall(undefined)).output_config, undefined)
+  // low：三条传输都接受，标题因此拿到一个合法档位。
+  assert.deepEqual((await titleCall('low')).output_config, { effort: 'low' })
+  // inherit：跟随调用方；调用方没给档位就不发。
+  assert.equal((await titleCall('inherit')).output_config, undefined)
+  assert.deepEqual(
+    (await titleCall('inherit', { reasoningEffort: ReasoningEffortId('high') })).output_config,
+    { effort: 'high' },
+  )
 })
 
 test('Messages drops an explicit temperature, which adaptive thinking constrains to 1', async () => {
