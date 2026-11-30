@@ -4320,6 +4320,59 @@ test('the catalog supported_endpoints decides the route, and a missing list fall
   assert.ok((await routeOf('claude-anything-new')).includes('/provider/v1/messages'))
 })
 
+test('a route list carrying both /chat/completions and /messages stays on Chat Completions (issue #139)', async () => {
+  // `supported_endpoints` is a capability set, not a preference. Upstream began
+  // publishing `/messages` on OSS models — `deepseek/deepseek-v4.1-flash`,
+  // `deepseek/deepseek-v4-flash`, `moonshotai/Kimi-K3` and `z-ai/glm-5.3-flash`
+  // all carry it next to `/chat/completions` — and reading that as
+  // "messages-only" put them on the Anthropic translation layer, which
+  // intermittently leaks the provider's native DSML tool-call markup into the
+  // assistant TEXT: the turn completes with no tool call and the session stays
+  // broken once the markup is in the history. Messages-only entries keep it.
+  const calls: string[] = []
+  const fetchImpl = (async (input: RequestInfo | URL) => {
+    const url = String(input)
+    calls.push(url)
+    if (url.endsWith('/provider/v1/models')) {
+      return new Response(JSON.stringify({ object: 'list', data: [
+        { id: 'deepseek/deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', context_length: 1_000_000, max_output_tokens: 131_072, supported_endpoints: ['/chat/completions', '/responses', '/messages'] },
+        { id: 'z-ai/glm-5.3-flash', name: 'GLM-5.3 Flash', context_length: 1_000_000, supported_endpoints: ['/chat/completions', '/messages'] },
+        { id: 'claude-opus-4-8', name: 'Claude Opus 4.8', context_length: 1_000_000, supported_endpoints: ['/messages'] },
+      ] }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    if (url.includes('/provider/v1/messages')) return messagesStream('hi')
+    return new Response('data: {"choices":[{"delta":{"content":"hi"}}]}\n\ndata: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n', {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+    })
+  }) as unknown as typeof fetch
+
+  const adapter = new CommandCodeAdapter({
+    options: () => ({
+      apiBase: 'https://api.commandcode.ai',
+      workingDir: '/tmp/project',
+      modelsCachePath: '/tmp/cc-models-cache.json',
+      requestTimeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
+      streamIdleTimeoutMs: DEFAULT_STREAM_IDLE_TIMEOUT_MS,
+    }),
+    resolveApiKey: async () => 'k',
+    fetchImpl,
+  })
+  await adapter.listModels('commandcode', { unfiltered: true })
+
+  const routeOf = async (model: string) => {
+    const before = calls.length
+    await collect(adapter.stream({ provider: 'commandcode', model, messages: [userMessage('hi')] }))
+    return calls[before]!
+  }
+  assert.ok((await routeOf('deepseek/deepseek-v4.1-flash')).includes('/provider/v1/chat/completions'),
+    'a model that also offers Chat Completions must not ride the Messages translation layer')
+  assert.ok((await routeOf('z-ai/glm-5.3-flash')).includes('/provider/v1/chat/completions'),
+    'listing /messages next to a chat route does not make a model Messages-only')
+  assert.ok((await routeOf('claude-opus-4-8')).includes('/provider/v1/messages'),
+    'a Messages-only model keeps its Messages route')
+})
+
 // ---------------------------------------------------------------------------
 // Anthropic Messages transport (`/provider/v1/messages`)
 // Every expectation below was measured against the live endpoint on 2026-09-29.
