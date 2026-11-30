@@ -1029,13 +1029,8 @@ function emptyCompletionError(
     if (usage !== undefined && usage.outputTokens < maxTokens) {
       return bilingual(
         'REASONING_LIMIT',
-        `Command Code stopped the model before it produced answer text or a tool call (${detail}). `
-          + 'The output budget was not exhausted, so the upstream ended the generation on its own — '
-          + 'a reasoning phase that never converged is the usual cause. '
-          + `Retrying usually recovers; if it repeats, lower the reasoning effort or capture the raw stream with ${STREAM_TRACE_ENV}`,
-        'Command Code 在生成正文或工具调用之前就结束了本次响应（' + detail + '）。'
-          + '输出预算并未耗尽，是上游自行终止了生成——常见原因是思考阶段陷入重复、迟迟不收敛。'
-          + `重试通常可恢复；若反复出现，可降低思考强度，或用 ${STREAM_TRACE_ENV} 抓取原始流排查`,
+        `Command Code ended generation before producing answer text or a tool call (${detail}). Reasoning may have stalled (trace: ${STREAM_TRACE_ENV})`,
+        `模型未生成正文或工具调用就提前结束（${detail}）。思考可能陷入停滞（排查抓包：${STREAM_TRACE_ENV}）`,
       )
     }
     // Preserve the provider's limit signal, but do not present it as measured

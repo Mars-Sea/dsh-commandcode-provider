@@ -1,7 +1,7 @@
 /** 普通临时故障与额度窗口分开计数；预算按智能体的一次模型请求重置。 */
 export const TRANSIENT_MAX_RETRIES = 3
 export const THROTTLED_CODE = 'THROTTLED'
-const boundedCodes = new Set(['EMPTY_RESPONSE', 'SERVER', 'TIMEOUT', THROTTLED_CODE])
+const boundedCodes = new Set(['EMPTY_RESPONSE', 'REASONING_LIMIT', 'SERVER', 'TIMEOUT', THROTTLED_CODE])
 const counts = new WeakMap<object, number>()
 
 export function absorbTransientFailure(agent: object, code: string): 'ignored' | 'retry' | 'exhausted' {

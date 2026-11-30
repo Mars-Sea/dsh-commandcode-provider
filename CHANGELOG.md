@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.19.2] - 2026-11-30
+
+### Fixed
+
+- Bound retries when Command Code ends a reasoning-only response early. These failures share the existing three-retry budget, and the budget is checked before DSH schedules backoff (#137).
+
 ## [0.19.1] - 2026-11-29
 
 ### Added

@@ -273,8 +273,9 @@ Task-specific reference moved from the former root `AGENTS.md`. All source and t
   message.
 - **重试策略**：`providerRetryPolicy()` 保留官方 `dsh-llm-retry` 的退避与服务商等待时间处理；其路由级
   `maxRetries: 1000` 仅让明确额度窗口的 `RATE_LIMIT` 能持续等待。插件的 `agent/request-error` 监听器对
-  `EMPTY_RESPONSE`、`SERVER`、`TIMEOUT`、`THROTTLED` 共用每次模型请求 3 次的预算；`TRANSPORT` 继续使用
-  `transportMaxRetries` 独立预算。无窗口证据的裸 429 归为 `THROTTLED`，不能冒充已耗尽额度窗口。
+  `EMPTY_RESPONSE`、`REASONING_LIMIT`、`SERVER`、`TIMEOUT`、`THROTTLED` 共用每次模型请求 3 次的预算。
+  临时故障预算先于官方重试器检查，退避由官方重试器执行。`TRANSPORT` 使用 `transportMaxRetries` 独立预算。
+  无窗口证据的裸 429 归为 `THROTTLED`，不能冒充已耗尽额度窗口。
   `step/start` 重置预算，失败尝试的 `assistant/attempt` 不重置，用户取消也不消耗次数。退避从 500 毫秒
   倍增，最长 15 分钟（±10% 抖动）；明确窗口的 `providerRetryAfterMs` 最多附加到同一上限，超过它会使
   官方执行器放弃重试。永久错误仍不在允许重试的代码列表内。参见[《决策记录》第一章](../决策记录.md#一请求失败恢复)。

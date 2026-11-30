@@ -717,23 +717,18 @@ export function apply(ctx: Context, config: Config): void {
     if (signal.aborted || provider !== PROVIDER) return next()
     const session: unknown = Reflect.get(agent, 'session')
     if (typeof session === 'object' && session !== null) sessionAgents.set(session, agent)
-    const transient = absorbTransientFailure(agent, failure.code)
-    if (transient === 'exhausted') throw new Error(transientBudgetMessage(failure.code, failure.message))
-    // 只约束次数；仍由官方重试器决定退避和 Retry-After，避免即时重发。
-    if (transient === 'retry') return next()
+    if (absorbTransientFailure(agent, failure.code) === 'exhausted') {
+      throw new Error(transientBudgetMessage(failure.code, failure.message))
+    }
+    // 官方重试器可以直接作出决定，计数必须先于它，退避仍由它负责。
+    return next()
+  }, { prepend: true })
+
+  ctx.on('agent/request-error', async ({ agent, provider, failure, signal }, next) => {
+    if (signal.aborted || provider !== PROVIDER) return next()
     const decision = absorbTransportFailure(agent, failure.code, transportMaxRetries())
     if (decision === 'ignored') return next()
-    // Answering with a bare `{ kind: 'retry' }` here short-circuits the
-    // waterfall: `dsh-llm-retry` sits AFTER this listener, so it never sees the
-    // failure and never schedules its backoff — the five absorbed transport
-    // attempts then run back-to-back. Measured on a real proxy outage (2026-11-28):
-    // six attempts in 140 ms, which cannot outlast the multi-second blip
-    // (a proxy reloading its subscription drops in-flight TLS handshakes) this
-    // budget exists to cover. `next()` hands the SAME failure to the retry
-    // executor, which waits 500 ms → 1 s → 2 s → 4 s → 8 s before re-issuing,
-    // so the budget keeps deciding HOW MANY attempts survive while the host
-    // keeps owning HOW LONG to wait. This mirrors the transient branch above,
-    // which has always returned `next()` for exactly this reason.
+    // Leave transport backoff to the official executor (#136).
     if (decision === 'retry') return next()
     const message = transportBudgetMessage(failure.message, transportMaxRetries())
     ctx.logger.warn(`llm-commandcode: transport retry budget exhausted for ${PROVIDER} (${TRANSPORT_FAILURE_CODE})`)

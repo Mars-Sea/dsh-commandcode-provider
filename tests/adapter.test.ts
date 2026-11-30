@@ -9000,6 +9000,7 @@ for (const protocol of ['cli', 'openai'] as const) {
       assert.equal(e.code, 'REASONING_LIMIT')
       assert.match(e.message, /max_tokens=131072/)
       assert.match(e.message, /outputTokens=65536/)
+      assert.match(e.message, /reasoningTokens=65536/)
       return true
     })
     assert.equal(seen.some(chunk => chunk.type === 'finish'), false, 'DSH must receive only its error finish')

@@ -43,6 +43,7 @@ test('普通临时故障共享三次预算，窗口限流和传输错误不消�
   assert.equal(absorbTransientFailure(agent, 'TRANSPORT'), 'ignored')
   assert.equal(absorbTransientFailure(agent, 'EMPTY_RESPONSE'), 'retry')
   assert.equal(absorbTransientFailure(agent, 'THROTTLED'), 'retry')
+  assert.equal(absorbTransientFailure(agent, 'REASONING_LIMIT'), 'exhausted')
   assert.equal(absorbTransientFailure(agent, 'TIMEOUT'), 'exhausted')
   assert.equal(absorbTransientFailure({}, 'TIMEOUT'), 'retry')
   resetTransientFailures(agent)
@@ -52,19 +53,26 @@ test('普通临时故障共享三次预算，窗口限流和传输错误不消�
 test('真实插件注册的预算处理器尊重提供商、取消以及每个步骤的重置', async () => {
   const { apply } = await import('../src/index.ts')
   const listeners = new Map<string, (...args: any[]) => any>()
+  const requestErrorListeners: ((...args: any[]) => any)[] = []
   const context = {
     llm: { registerConfigurableProviders: () => undefined, registerAdapter: () => undefined },
     inject: () => undefined,
-    on: (name: string, listener: (...args: any[]) => any) => { listeners.set(name, listener) },
+    on: (name: string, listener: (...args: any[]) => any, options?: { prepend?: boolean }) => {
+      if (name !== 'agent/request-error') listeners.set(name, listener)
+      else if (options?.prepend) requestErrorListeners.unshift(listener)
+      else requestErrorListeners.push(listener)
+    },
     effect: () => undefined,
     logger: { warn: () => undefined },
   } as unknown as Parameters<typeof apply>[0]
   apply(context, {} as Parameters<typeof apply>[1])
-  const handler = listeners.get('agent/request-error')!
+  const handler = (payload: object, next: () => Promise<{ kind: string }>) => requestErrorListeners
+    .reduceRight((downstream, listener) => () => listener(payload, downstream), next)()
   const session = {}, agent = { session }
   let delegated = 0
   const next = async () => { delegated++; return { kind: 'retry' } }
-  const payload = { agent, provider: 'commandcode', failure: { code: 'SERVER', message: 'test' }, signal: new AbortController().signal }
+  const failure = { code: 'REASONING_LIMIT', message: 'max_tokens=131072, outputTokens=65536, reasoningTokens=65536' }
+  const payload = { agent, provider: 'commandcode', failure, signal: new AbortController().signal }
   const aborted = new AbortController(); aborted.abort()
   for (let i = 0; i < 5; i++) {
     await handler({ ...payload, provider: 'other' }, next)
@@ -72,7 +80,7 @@ test('真实插件注册的预算处理器尊重提供商、取消以及每个�
   }
   for (let i = 0; i < 3; i++) await handler(payload, next)
   assert.equal(delegated, 13)
-  await assert.rejects(handler(payload, next), /3 次自动重试/)
+  await assert.rejects(handler(payload, next), /3 次自动重试.*REASONING_LIMIT.*reasoningTokens=65536/)
   listeners.get('session/event')!(session, { type: 'assistant/attempt' })
   await assert.rejects(handler(payload, next), /3 次自动重试/)
   listeners.get('session/event')!(session, { type: 'step/start' })

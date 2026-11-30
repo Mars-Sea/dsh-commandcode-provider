@@ -462,8 +462,8 @@ declare class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Comman
   /**
    * The official executor owns backoff and provider reset waits. Its high
    * route-wide cap lets a confirmed `RATE_LIMIT` window recover in-session;
-   * our request-error listener limits `SERVER`/`TIMEOUT`/`EMPTY_RESPONSE`/
-   * `THROTTLED` to three retries and `TRANSPORT` to its separate budget.
+   * our request-error listeners limit `SERVER`/`TIMEOUT`/`EMPTY_RESPONSE`/
+   * `REASONING_LIMIT`/`THROTTLED` to three retries and `TRANSPORT` to its separate budget.
    * Waits double from 500 ms and cap at 15 minutes (±10% jitter). Permanent failures
    * (an invalid key's `INVALID_CREDENTIAL`, `UNSUPPORTED_CONTENT`, plan
    * rejections) are absent from the whitelist and surface immediately instead
