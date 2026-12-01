@@ -640,12 +640,19 @@ declare class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Comman
   private cachedProtocol;
   private rememberProtocol;
   /**
-   * True when the catalog routes `model` to `/provider/v1/messages`.
+   * True when the catalog serves `model` ONLY through `/provider/v1/messages`.
    *
-   * The catalog's own `supported_endpoints` is authoritative (it is what
-   * upstream publishes per model); `requiresMessagesEndpoint()` — the
-   * `claude-*` prefix rule — is the fallback for a catalog entry that carries
-   * no route list, which is the shape every pre-1.55 cache file has.
+   * The catalog's `supported_endpoints` is authoritative (it is what upstream
+   * publishes per model); `requiresMessagesEndpoint()` — the `claude-*` prefix
+   * rule — is the fallback for a catalog entry that carries no route list,
+   * which is the shape every pre-1.55 cache file has.
+   *
+   * A list that also carries `/chat/completions` is a capability set, not a
+   * preference: the gateway documents Chat Completions as the route for OpenAI
+   * and OSS models, and reading a bare `/messages` as "messages-only" put every
+   * OSS model whose entry grew that endpoint on the Anthropic translation
+   * layer, where DeepSeek's native DSML tool-call markup intermittently leaks
+   * into the assistant TEXT as a turn that completes with no tool call (#139).
    */
   private routesToMessages;
   /**
