@@ -10,6 +10,9 @@
 
 import pkg from '../../package.json'
 
+/** The manifest identity used by DSH's plugin manager. */
+export const PLUGIN_PACKAGE_NAME: string = pkg.name
+
 /** The published package version. */
 export const PLUGIN_VERSION: string = pkg.version
 

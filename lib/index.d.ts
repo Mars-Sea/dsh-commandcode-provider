@@ -55,7 +55,7 @@ declare const DEFAULT_MAX_OUTPUT_TOKENS = 131072;
 type GenerateOptions$1 = Omit<GenerateOptions, 'purpose'> & {
   purpose?: string;
 };
-declare const COMMAND_CODE_CLI_VERSION = "1.89.3";
+declare const COMMAND_CODE_CLI_VERSION = "1.93.5";
 declare const DEFAULT_API_BASE = "https://api.commandcode.ai";
 /**
  * The output budget this bundle asks for, and the ceiling it will never exceed.
@@ -624,6 +624,11 @@ declare class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Comman
    * would only slow the model list down.
    */
   private accountJsonGet;
+  /**
+   * 401 二次核实：在把账户永久标为 `invalid-credential` 之前直连查一次 `/alpha/whoami`（不走共享缓存）。
+   * 仅当 whoami 明确返回 2xx 时判定密钥仍然有效，避免偶发网关 401 误伤正常账号。
+   */
+  private isAccountKeyAlive;
   /**
    * The billing facts behind the picker's plan filter, mirroring the CLI's
    * `createBilling` flow: whoami yields the org id, then the subscriptions

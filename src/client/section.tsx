@@ -67,6 +67,7 @@ import {
 } from '../display-format.ts'
 import { PLUGIN_RELEASES_URL, PLUGIN_VERSION } from './version.ts'
 import { checkForUpdate, localStorageUpdateStore } from './update.ts'
+import type { PluginUpdateState, PluginUpdateTarget } from './plugin-upgrade.ts'
 import { expandGroups, localStorageFoldStore, type FoldGroup, type FoldState } from './group-fold.ts'
 
 type NoticeTone = 'neutral' | 'success' | 'warn' | 'error'
@@ -133,6 +134,12 @@ export interface CommandCodeSettingsProps {
   refreshUsage(): void
   refreshUsageAuto(): void
   openAnalytics?(): boolean
+  useCommandCodePluginNavigation<T>(selector: (available: boolean) => T): T
+  useCommandCodePluginUpdate<T>(selector: (update: PluginUpdateState) => T): T
+  useRemoteAccess?(action: 'pluginManager/updateBundle'): boolean
+  openPluginDetails(): boolean
+  findPluginUpdate(signal: AbortSignal): Promise<PluginUpdateTarget | undefined>
+  applyPluginUpdate(target: PluginUpdateTarget): boolean
   refreshCredentials(): void
   beginLogin(targetRef?: string): void
   cancelLogin(): void
@@ -2147,22 +2154,57 @@ function useSavedFlash(tick: number): boolean {
   return visible
 }
 
-function usePluginUpdate(): string | undefined {
-  const [available, setAvailable] = useState<string | undefined>(undefined)
+type PluginUpdateOffer = { kind: 'native'; target: PluginUpdateTarget } | { kind: 'release'; version: string }
+
+function usePluginUpdateOffer(
+  native: boolean, allowed: boolean, update: PluginUpdateState, findPluginUpdate: CommandCodeSettingsProps['findPluginUpdate'],
+): PluginUpdateOffer | undefined {
+  const [offer, setOffer] = useState<PluginUpdateOffer>()
+  const running = update.phase === 'running'
   useEffect(() => {
-    let cancelled = false
-    void checkForUpdate({
-      currentVersion: PLUGIN_VERSION,
-      now: Date.now(),
-      store: localStorageUpdateStore(),
-    }).then((version) => {
-      if (!cancelled) setAvailable(version)
-    }, () => {})
-    return () => {
-      cancelled = true
+    setOffer(undefined)
+    if (running || (native && !allowed)) return
+    const request = new AbortController()
+    const lookup = async (): Promise<PluginUpdateOffer | undefined> => {
+      if (native) {
+        const target = await findPluginUpdate(request.signal)
+        return target === undefined ? undefined : { kind: 'native', target }
+      }
+      const version = await checkForUpdate({ currentVersion: PLUGIN_VERSION, now: Date.now(), store: localStorageUpdateStore() })
+      return version === undefined ? undefined : { kind: 'release', version }
     }
-  }, [])
-  return available
+    void lookup().then((next) => {
+      if (!request.signal.aborted) setOffer(next)
+    }, () => {})
+    return () => request.abort()
+  }, [native, allowed, running, findPluginUpdate])
+  if (running || (native && !allowed)) return undefined
+  return offer?.kind === (native ? 'native' : 'release') ? offer : undefined
+}
+
+const PLUGIN_UPDATE_STEPS = {
+  checking: 'pluginUpdateChecking', removing: 'pluginUpdateRemoving',
+  installing: 'pluginUpdateInstalling', restoring: 'pluginUpdateRestoring',
+} as const
+
+const PLUGIN_UPDATE_OUTCOMES = {
+  applied: 'pluginUpdateApplied', 'restart-required': 'pluginUpdateRestart', overridden: 'pluginUpdateOverridden', restored: 'pluginUpdateRestored',
+  'restore-failed': 'pluginUpdateRestoreFailed', failed: 'pluginUpdateFailed', unknown: 'pluginUpdateUnknown',
+} as const
+
+function PluginUpdateNotice({ update, t }: { update: PluginUpdateState; t: Translate<SettingsCommandCodeKey> }) {
+  if (update.phase === 'idle') return null
+  if (update.phase === 'running') {
+    return <Notice>{t(PLUGIN_UPDATE_STEPS[update.step], { version: update.target.version })}</Notice>
+  }
+  const tone = update.outcome === 'applied' ? 'success' : update.outcome === 'restore-failed' || update.outcome === 'failed' ? 'error' : 'warn'
+  const { from, version } = update.target
+  return <Notice tone={tone}>{t(PLUGIN_UPDATE_OUTCOMES[update.outcome], { from, version })}</Notice>
+}
+
+function updateRegistryLabel(registry: string | null, t: Translate<SettingsCommandCodeKey>): string {
+  if (registry === null) return t('pluginUpdateDefaultRegistry')
+  try { return new URL(registry).host } catch { return t('pluginUpdateDefaultRegistry') }
 }
 
 function useGroupFold(): [FoldState, (next: FoldState) => void] {
@@ -2262,9 +2304,33 @@ export function CommandCodeSettingsPage(props: CommandCodeSettingsProps) {
   const state = props.useCommandCodeSettings((snapshot) => snapshot)
   const usage = props.useCommandCodeUsage((snapshot) => snapshot)
   const login = props.useCommandCodeLogin((snapshot) => snapshot)
-  const disabled = !state.writable
   const savedVisible = useSavedFlash(state.savedCount)
-  const updateVersion = usePluginUpdate()
+  const canOpenPlugin = props.useCommandCodePluginNavigation(available => available)
+  const update = props.useCommandCodePluginUpdate(current => current)
+  const disabled = !state.writable || update.phase === 'running'
+  const updateAllowed = props.useRemoteAccess?.('pluginManager/updateBundle') ?? true
+  const offer = usePluginUpdateOffer(canOpenPlugin, updateAllowed, update, props.findPluginUpdate)
+  const [updateConfirmation, setUpdateConfirmation] = useState<PluginUpdateTarget>()
+  const [pluginNavigationFailed, setPluginNavigationFailed] = useState(false)
+  const [updateStartFailed, setUpdateStartFailed] = useState(false)
+  const [enrollment] = useState(props.createEnrollment)
+  const enrollmentPhase = useSyncExternalStore(enrollment.store.subscribe, enrollment.store.getSnapshot).active?.phase
+  const accountBusy = state.accountBusy || login.phase === 'starting' || login.phase === 'waiting'
+    || enrollmentPhase === 'creating' || enrollmentPhase === 'waiting' || enrollmentPhase === 'writing'
+    || enrollmentPhase === 'naming' || enrollmentPhase === 'cancelling'
+  const saveBeforeUpdate = state.dirty || state.saving
+  const updateBlocked = saveBeforeUpdate || accountBusy
+  const confirmUpdate = () => {
+    if (updateConfirmation === undefined || !updateAllowed || updateBlocked) return
+    const started = props.applyPluginUpdate(updateConfirmation)
+    setUpdateStartFailed(!started)
+    setUpdateConfirmation(undefined)
+  }
+  const openPluginDetails = () => {
+    const opened = props.openPluginDetails()
+    setPluginNavigationFailed(!opened)
+    if (opened) props.close?.()
+  }
   const {
     renameAccount, removeAccount, retryCredentialCleanup, setAccountKey, clearAccountKey,
     setActiveAccount, setAccountModels, beginLogin, cancelLogin, refreshCredentials,
@@ -2303,21 +2369,46 @@ export function CommandCodeSettingsPage(props: CommandCodeSettingsProps) {
       <div className="cc-header">
         <div className="cc-titleRow">
           <h2 className="cc-title">{t('title')}</h2>
-          {updateVersion !== undefined ? (
-            <a
-              className="cc-versionLink"
-              href={PLUGIN_RELEASES_URL}
-              target="_blank"
-              rel="noreferrer"
-              title={t('updateHint')}
-            >
-              <Tag tone="warning">v{updateVersion} {t('updateAvailable')}</Tag>
-            </a>
-          ) : (
+          <div className="cc-pluginActions">
             <Tag tone="neutral">v{PLUGIN_VERSION}</Tag>
-          )}
+            {canOpenPlugin ? (
+              <Button variant="ghost" size="sm" className="cc-press" onClick={openPluginDetails}>{t('pluginDetails')}</Button>
+            ) : null}
+            {offer?.kind === 'native' ? (
+              <Button variant="outline" size="sm" className="cc-press" disabled={updateBlocked} onClick={() => setUpdateConfirmation(offer.target)}>
+                {t('pluginUpdateTo', { version: offer.target.version })}
+              </Button>
+            ) : offer?.kind === 'release' ? (
+              <a className="cc-versionLink" href={PLUGIN_RELEASES_URL} target="_blank" rel="noreferrer">
+                <Tag tone="warning">{t('pluginReleaseNotes', { version: offer.version })}</Tag>
+              </a>
+            ) : null}
+          </div>
         </div>
       </div>
+      {offer?.kind === 'native' && updateBlocked ? (
+        <Notice>{t(saveBeforeUpdate ? 'pluginSaveBeforeUpdate' : 'pluginAccountBusyBeforeUpdate')}</Notice>
+      ) : null}
+      <PluginUpdateNotice update={update} t={t} />
+      {updateStartFailed ? <Notice tone="error" role="alert">{t('pluginUpdateStartFailed')}</Notice> : null}
+      {pluginNavigationFailed ? <Notice tone="error" role="alert">{t('pluginNavigationFailed')}</Notice> : null}
+      {updateConfirmation === undefined ? null : (
+        <Modal
+          open
+          title={t('pluginUpdateTitle', { from: updateConfirmation.from, version: updateConfirmation.version })}
+          description={t('pluginUpdateDescription', { registry: updateRegistryLabel(updateConfirmation.registry, t) })}
+          onClose={() => setUpdateConfirmation(undefined)}
+          closeLabel={t('cancel')}
+          footer={(
+            <div className="cc-modalActions">
+              <Button variant="outline" size="md" onClick={() => setUpdateConfirmation(undefined)}>{t('cancel')}</Button>
+              <Button variant="primary" size="md" disabled={updateBlocked || !updateAllowed || update.phase === 'running'} onClick={confirmUpdate}>
+                {t('pluginUpdateConfirm')}
+              </Button>
+            </div>
+          )}
+        />
+      )}
       {!state.writable ? <Notice icon="lock"><p>{t('readOnly')}</p></Notice> : null}
       <AccountsCard
         t={t}
@@ -2331,7 +2422,7 @@ export function CommandCodeSettingsPage(props: CommandCodeSettingsProps) {
         openAnalytics={props.openAnalytics === undefined ? undefined : () => {
           if (props.openAnalytics?.()) props.close?.()
         }}
-        createEnrollment={props.createEnrollment}
+        createEnrollment={() => enrollment}
         {...foldProps('accounts')}
       />
       <ModelsCard

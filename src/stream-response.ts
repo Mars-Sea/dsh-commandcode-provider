@@ -7,6 +7,7 @@ import { providerError } from './llm-error.ts'
 import { isRecord, numberValue, stringValue, recordOrEmpty } from './wire-guards.ts'
 import { boundTraceText, STREAM_TRACE_ENV, type StreamTrace } from './stream-trace.ts'
 import type { RequestTiming } from './request-timing.ts'
+import { createReasoningStallDetector } from './reasoning-stall.ts'
 
 /** 仅供本次消费生命周期使用，不作为服务商错误或用户取消向外传播。 */
 class ConsumerStreamClosed extends Error {}
@@ -141,6 +142,7 @@ async function* readResponse(response: Response, context: StreamResponseContext)
   )
 
   const asm = createBlockAssembler()
+  const reasoningStall = createReasoningStallDetector()
   let finish: Extract<StreamChunk, { type: 'finish' }> | undefined
   let usage: TokenUsage | undefined
   let usageEmitted = false
@@ -173,6 +175,23 @@ async function* readResponse(response: Response, context: StreamResponseContext)
     for (const chunk of chunks) {
       if (chunk.type === 'finish' || chunk.type === 'usage') continue
       signal?.throwIfAborted()
+      if (chunk.type === 'reasoning-delta' && !asm.sawContent) {
+        const stall = reasoningStall.push(chunk.text)
+        if (stall !== undefined) {
+          trace.record('reasoning-stall', {
+            ...stall,
+            chunks: chunkCount,
+            bytes: totalBytes,
+            totalMs: Date.now() - streamStartedAt,
+          })
+          const pct = Math.round(stall.coverage * 100)
+          throw bilingual(
+            'REASONING_LIMIT',
+            `Command Code reasoning entered a repetition loop (${stall.kind}, ${stall.reasoningChars} reasoning chars, ${pct}% repeated over ${stall.windowChars} chars; trace: ${STREAM_TRACE_ENV}). Stopping early to retry`,
+            `模型思考陷入重复循环（${stall.reasoningChars} 字符，尾部重复占比 ${pct}%；排查抓包：${STREAM_TRACE_ENV}），已提前中止以便重试`,
+          )
+        }
+      }
       yield chunk
     }
   }

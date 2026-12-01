@@ -47,40 +47,57 @@ export const PANEL_CSS = `
    appearing between the two, so a restructured shell degrades to its own row
    rather than losing the fix. tests/styles.test.ts pins both halves. */
 [class*="_footArea"] [class*="_footerActions"]{flex-direction:column}
-.ccp-foot{box-sizing:border-box;flex:0 0 auto;width:100%;min-width:0;font:inherit;color:var(--dsw-alias-label-secondary);text-align:left;cursor:pointer;background:0 0;border:1px solid transparent;border-radius:10px;flex-direction:column;gap:6px;margin:0 0 4px;padding:8px;display:flex}
-.ccp-foot:hover{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l2)}
+.ccp-foot{box-sizing:border-box;flex:0 0 auto;width:100%;min-width:0;font:inherit;color:var(--dsw-alias-label-secondary);text-align:left;cursor:pointer;background:0 0;border:1px solid transparent;border-radius:10px;flex-direction:column;gap:8px;margin:0 0 4px;padding:9px;display:flex;transition:background-color 160ms cubic-bezier(0.23,1,0.32,1),border-color 160ms cubic-bezier(0.23,1,0.32,1),transform 160ms cubic-bezier(0.23,1,0.32,1)}
+.ccp-foot:active{transform:scale(0.985)}
+.ccp-footCaution{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#d97706) 6%,transparent);border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#d97706) 24%,transparent)}
+.ccp-footError{background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 7%,transparent);border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 24%,transparent)}
+.ccp-footUnconfigured{border-style:dashed;border-color:var(--dsw-alias-border-l2)}
 .ccp-foot:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}
-.ccp-footTop{align-items:center;gap:8px;min-width:0;display:flex}
-.ccp-footName{white-space:nowrap;text-overflow:ellipsis;color:var(--dsw-alias-label-primary);min-width:0;overflow:hidden;font-size:13px;font-weight:500;line-height:20px}
-/* One block per quota window: a head line carrying the window's own spend and
-   limit, then the FULL-WIDTH bar under it. Stacking the two lets the card show
-   the dollar figures — the reason this surface exists — without squeezing the
-   bar into what is left beside them. Mirrors the dashboard's window block. */
-.ccp-footRow{flex-direction:column;gap:4px;min-width:0;display:flex}
-.ccp-footHead{align-items:baseline;gap:8px;min-width:0;display:flex}
-.ccp-footLabel{flex:1;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:16px}
-.ccp-footAmount{flex:none;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:16px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ccp-footTop{align-items:center;gap:5px;min-width:0;display:flex}
+.ccp-footName{white-space:nowrap;text-overflow:ellipsis;color:var(--dsw-alias-label-primary);min-width:0;overflow:hidden;font-size:12.5px;font-weight:600;line-height:18px;letter-spacing:-0.01em}
+.ccp-footPlan{flex:none;white-space:nowrap;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary);border-radius:999px;padding:0 6px;font-size:10.5px;font-weight:600;line-height:16px}
+.ccp-footStatus{flex:none;white-space:nowrap;color:var(--dsw-alias-label-tertiary);font-size:10.5px;font-weight:600;line-height:16px}
+.ccp-footStatusWarn{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary,#d97706))}
+.ccp-footStatusError{color:var(--dsw-alias-state-error-primary)}
+/* Option B compact 2-column meter grid: keeps the footer around ~84px tall so
+   the session list above keeps breathing room; a 3rd window (monthly) or sole
+   window spans both columns cleanly. */
+.ccp-footGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 10px;min-width:0}
+.ccp-footCell{flex-direction:column;gap:4px;min-width:0;display:flex}
+.ccp-footCellSpan{grid-column:1 / -1}
+.ccp-footHead{align-items:baseline;gap:6px;min-width:0;display:flex;font-variant-numeric:tabular-nums}
+.ccp-footLabel{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:15px}
+.ccp-footAmount{color:var(--dsw-alias-label-tertiary);font-size:10.5px;line-height:14px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ccp-footAmountInline{flex:none}
 /* The card's markup must stay PHRASING content — it renders inside the shell's
    own button — so these bars are spans, which makes display:block load-bearing:
    an inline box ignores width outright, so the fill would collapse to 0x0 and
-   the bar would show no usage. */
-.ccp-footBar{display:block;background:var(--dsw-alias-bg-layer-2);border-radius:999px;height:5px;overflow:hidden}
-.ccp-footFill{display:block;background:var(--dsw-alias-brand-primary);border-radius:999px;height:100%;transition:width .3s ease}
+   the bar would show no usage. Track uses interactive-bg-hover so it stays
+   visible on Light Mode's #F9FAFB sidebar (bg-layer-2 is pure white there). */
+.ccp-footBar{display:block;background:var(--dsw-alias-interactive-bg-hover);border-radius:999px;height:4px;overflow:hidden}
+.ccp-footFill{display:block;width:100%;height:100%;background:var(--dsw-alias-brand-primary);border-radius:999px;transform-origin:left center;transition:transform 220ms cubic-bezier(0.23,1,0.32,1)}
+.ccp-footFillCaution{background:var(--dsw-alias-state-warn-primary,#d97706)}
 .ccp-footFillWarn{background:var(--dsw-alias-state-error-primary)}
-.ccp-footPct{flex:none;width:34px;color:var(--dsw-alias-label-secondary);text-align:right;font-size:12px;line-height:16px;font-variant-numeric:tabular-nums}
-.ccp-footRate{--ccp-rate-color:var(--dsw-alias-brand-primary);display:flex;flex-direction:column;gap:4px;min-width:0;border-top:1px solid var(--dsw-alias-border-l2);padding-top:5px}
-.ccp-footRatePeak{--ccp-rate-color:var(--dsw-alias-state-warn-primary,var(--dsw-alias-brand-primary))}
-.ccp-footRateHead{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;column-gap:8px;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:15px;font-variant-numeric:tabular-nums}
-.ccp-footRateLabel{color:var(--dsw-alias-label-primary);font-weight:500}
-.ccp-footRateFill{display:block;height:100%;background:var(--ccp-rate-color);border-radius:999px}
+.ccp-footPct{flex:none;color:var(--dsw-alias-label-primary);text-align:right;font-size:11px;font-weight:600;line-height:15px;font-variant-numeric:tabular-nums}
+.ccp-footPctCaution{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary,#d97706))}
+.ccp-footPctWarn{color:var(--dsw-alias-state-error-primary)}
+.ccp-footRate{flex:none;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;font-size:11px;font-weight:600;line-height:16px;color:color-mix(in srgb,var(--dsw-alias-state-success-primary,#16a34a) 72%,var(--dsw-alias-label-primary,#0f1115))}
+.ccp-footRatePeak{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary,#d97706))}
+.ccp-footRateDot{flex:none;width:5px;height:5px;border-radius:50%;background:currentColor;display:inline-block}
+.ccp-footRateLabel{color:inherit;font-weight:600}
+.ccp-footSrOnly{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .ccp-turnCost{position:relative;display:inline-flex;align-items:center;white-space:nowrap;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:16px;font-variant-numeric:tabular-nums}
 .ccp-turnCostAccessible{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 
 /* The 56px rail: one icon button on the shell's own 36px rail cell, so the
    collapsed column keeps a single 18px glyph like its siblings. */
-.ccp-railButton{box-sizing:border-box;width:36px;height:36px;color:var(--dsw-alias-label-secondary);cursor:pointer;background:0 0;border:1px solid transparent;border-radius:8px;flex:none;justify-content:center;align-items:center;margin:0 0 4px;padding:0;display:inline-flex}
-.ccp-railButton:hover{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}
+.ccp-railButton{position:relative;box-sizing:border-box;width:36px;height:36px;color:var(--dsw-alias-label-secondary);cursor:pointer;background:0 0;border:1px solid transparent;border-radius:9px;flex:none;justify-content:center;align-items:center;margin:0 0 4px;padding:0;display:inline-flex;transition:background-color 150ms cubic-bezier(0.23,1,0.32,1),border-color 150ms cubic-bezier(0.23,1,0.32,1),transform 150ms cubic-bezier(0.23,1,0.32,1)}
+.ccp-railButton:active{transform:scale(0.95)}
 .ccp-railButton:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}
+.ccp-railDot{position:absolute;right:5px;bottom:5px;width:6px;height:6px;border-radius:50%;border:1.5px solid var(--dsw-specific-sidebar-fill,var(--dsw-alias-bg-base));display:block}
+.ccp-railDotOffPeak{background:var(--dsw-alias-state-success-primary,#16a34a)}
+.ccp-railDotPeak{background:var(--dsw-alias-state-warn-primary,#d97706)}
+.ccp-railDotError{background:var(--dsw-alias-state-error-primary)}
 
 /* The ring glyph, sized entirely by its own width/height attribute, so the
    footer row, the rail button and the dashboard can each ask for their own. */
@@ -184,10 +201,12 @@ export const PANEL_CSS = `
 .ccp-tabActive{color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-brand-primary)}
 
 @media (hover:hover) and (pointer:fine){
+.ccp-foot:hover{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l2)}
+.ccp-railButton:hover{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l2)}
 .ccp-statusOpen:hover{background:var(--dsw-alias-interactive-bg-hover)}
 .ccp-statusAction:hover{text-decoration:underline;text-underline-position:under}
 }
-@media (prefers-reduced-motion:reduce){.ccp-footFill,.ccp-barFill{transition:none}}
+@media (prefers-reduced-motion:reduce){.ccp-foot,.ccp-railButton,.ccp-footFill,.ccp-barFill{transition:none}.ccp-foot:active,.ccp-railButton:active{transform:none}}
 /* 分析页继承设置页和宿主控件的语义变量；独立选择器不影响账号额度页面。 */
 .ccp-mainInnerAnalysis{max-width:1040px;box-sizing:border-box}
 /* 宿主侧栏会缩窄中心面板，按实际可用宽度切换列数，而不是仅看浏览器宽度。 */

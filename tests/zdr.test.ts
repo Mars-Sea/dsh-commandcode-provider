@@ -17,7 +17,7 @@ import {
   supportsZeroDataRetention,
 } from '../src/capabilities.ts'
 
-test('the ZDR exception list is the live catalog zdr verdict (command-code@1.89.3)', () => {
+test('the ZDR exception list is the live catalog zdr verdict (command-code@1.93.5)', () => {
   // command-code@1.82.4 moved the authority for this verdict out of the CLI
   // artifact: `knownModelSupportsZdr` no longer negates a bundled Set, it reads
   // `resolveKnownCatalogModel({model,catalog})?.zdr ?? false`. So this list is
@@ -136,7 +136,8 @@ test('the ZDR exception list is the live catalog zdr verdict (command-code@1.89.
     'stepfun/Step-5-Preview',
     'thinkingmachines/inkling-2-small:free',
     'xiaomi/mimo-v2.6-pro-ultraspeed',
-    'z-ai/glm-5.3-flashx',
+    // 2026-11-25: `z-ai/glm-5.3-flashx` LEFT the set — the catalog serves
+    // `zdr:true` and the 1.93.3 artifact dropped it from its negated set.
   ])
 })
 
@@ -182,6 +183,10 @@ test('supportsZeroDataRetention answers false for every listed model and true ot
     'tencent/hy4',
     'tencent/hy4-flash',
     'tencent/hy4-preview',
+    // 2026-11-25: the catalog and the 1.93.3 artifact agree on coverage.
+    'z-ai/glm-5.3-flashx',
+    'google/gemini-4-neon',
+    'thinkingmachines/inkling-2-mini',
     'MiniMaxAI/MiniMax-M2.5',
     'a-model-from-the-future',
   ]) {

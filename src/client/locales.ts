@@ -176,8 +176,28 @@ export type SettingsCommandCodeKey =
   | 'usageCooldown'
   | 'usageInvalidKey'
   | 'usageUnconfigured'
-  | 'updateAvailable'
-  | 'updateHint'
+  | 'pluginDetails'
+  | 'pluginUpdateTo'
+  | 'pluginReleaseNotes'
+  | 'pluginSaveBeforeUpdate'
+  | 'pluginAccountBusyBeforeUpdate'
+  | 'pluginNavigationFailed'
+  | 'pluginUpdateTitle'
+  | 'pluginUpdateDescription'
+  | 'pluginUpdateDefaultRegistry'
+  | 'pluginUpdateConfirm'
+  | 'pluginUpdateChecking'
+  | 'pluginUpdateRemoving'
+  | 'pluginUpdateInstalling'
+  | 'pluginUpdateRestoring'
+  | 'pluginUpdateApplied'
+  | 'pluginUpdateRestart'
+  | 'pluginUpdateOverridden'
+  | 'pluginUpdateRestored'
+  | 'pluginUpdateRestoreFailed'
+  | 'pluginUpdateFailed'
+  | 'pluginUpdateUnknown'
+  | 'pluginUpdateStartFailed'
   | 'loginTitle'
   | 'loginHintIdle'
   | 'loginButton'
@@ -412,8 +432,28 @@ export const zh: Record<SettingsCommandCodeKey, string> = {
   usageCooldown: '限额冷却中',
   usageInvalidKey: '密钥无效',
   usageUnconfigured: '该账户尚未配置 API 密钥。',
-  updateAvailable: '可更新',
-  updateHint: '已发布新版本，点击查看发布说明；更新插件后刷新本页，提示会自动消失。',
+  pluginDetails: '插件详情',
+  pluginUpdateTo: '更新到 v{version}',
+  pluginReleaseNotes: '查看 v{version} 发布说明',
+  pluginSaveBeforeUpdate: '更新前请先保存或放弃设置修改。',
+  pluginAccountBusyBeforeUpdate: '请先完成或取消正在进行的账号操作。',
+  pluginNavigationFailed: '暂时无法打开插件详情，请重试。',
+  pluginUpdateTitle: '将 Command Code 从 v{from} 更新到 v{version}',
+  pluginUpdateDescription: 'DSH 将优先使用 {registry}。更新期间此设置页可能暂时消失；若未恢复，可从侧栏「插件」重新安装。',
+  pluginUpdateDefaultRegistry: '默认 npm 源',
+  pluginUpdateConfirm: '确认更新',
+  pluginUpdateChecking: '正在检查 v{version}…',
+  pluginUpdateRemoving: '正在卸载当前版本…',
+  pluginUpdateInstalling: '正在安装 v{version}…',
+  pluginUpdateRestoring: '更新失败，正在恢复原版本…',
+  pluginUpdateApplied: '已更新到 v{version}。',
+  pluginUpdateRestart: '已安装 v{version}，重启 DSH 后生效。',
+  pluginUpdateOverridden: '已安装 v{version}。运行状态受更高优先级配置控制，请查看插件详情。',
+  pluginUpdateRestored: '更新失败，已重新安装 v{from}。',
+  pluginUpdateRestoreFailed: '更新和恢复均失败，请在侧栏「插件」核对安装状态。',
+  pluginUpdateFailed: '未能更新到 v{version}，请在插件详情查看可用版本。',
+  pluginUpdateUnknown: '更新结果未确认，请先在插件详情核对已安装版本。',
+  pluginUpdateStartFailed: '未能开始更新，请核对插件详情后重试。',
   loginTitle: '通过官方登录获取密钥',
   loginHintIdle: '也可通过网页授权自动获取并保存密钥。',
   loginButton: '登录 Command Code',
@@ -666,8 +706,28 @@ export const en: Record<SettingsCommandCodeKey, string> = {
   usageCooldown: 'Cooling down',
   usageInvalidKey: 'Invalid key',
   usageUnconfigured: 'No API key configured for this account yet.',
-  updateAvailable: 'update available',
-  updateHint: 'A newer version has been published; click for release notes. The notice disappears once the plugin is updated.',
+  pluginDetails: 'Plugin details',
+  pluginUpdateTo: 'Update to v{version}',
+  pluginReleaseNotes: 'See v{version} release notes',
+  pluginSaveBeforeUpdate: 'Save or discard your settings changes before updating.',
+  pluginAccountBusyBeforeUpdate: 'Finish or cancel the current account operation before updating.',
+  pluginNavigationFailed: 'Could not open plugin details. Try again.',
+  pluginUpdateTitle: 'Update Command Code from v{from} to v{version}',
+  pluginUpdateDescription: 'DSH will try {registry} first. This settings page may disappear during the update. If the plugin does not return, reinstall it from Plugins in the sidebar.',
+  pluginUpdateDefaultRegistry: 'the default npm registry',
+  pluginUpdateConfirm: 'Confirm update',
+  pluginUpdateChecking: 'Checking v{version}…',
+  pluginUpdateRemoving: 'Removing the current version…',
+  pluginUpdateInstalling: 'Installing v{version}…',
+  pluginUpdateRestoring: 'The update failed. Restoring the previous version…',
+  pluginUpdateApplied: 'Updated to v{version}.',
+  pluginUpdateRestart: 'Installed v{version}. Restart DSH to apply the update.',
+  pluginUpdateOverridden: 'Installed v{version}. Higher-priority settings control its activation. See plugin details.',
+  pluginUpdateRestored: 'The update failed and v{from} was reinstalled.',
+  pluginUpdateRestoreFailed: 'The update and restore both failed. Check the installation in Plugins in the sidebar.',
+  pluginUpdateFailed: 'Could not update to v{version}. See plugin details for available versions.',
+  pluginUpdateUnknown: 'The update result is unknown. Check the installed version in plugin details before trying again.',
+  pluginUpdateStartFailed: 'Could not start the update. Check plugin details and try again.',
   loginTitle: 'Sign in to fetch a key',
   loginHintIdle: 'Alternatively, sign in to fetch and store a key automatically.',
   loginButton: 'Sign in to Command Code',

@@ -395,3 +395,24 @@ test('PAGE_CSS: the settings switch takes its box from the primitive, never from
   )
   assert.deepEqual(boxed.map((rule) => rule.selector), [])
 })
+
+const PANEL_RULES = parseRules(PANEL_CSS)
+
+test('PANEL_CSS: sidebar footer hover stays inside the fine-pointer block and press scale resets under reduced motion', () => {
+  const footHovers = PANEL_RULES.filter((rule) => /(?:ccp-foot|ccp-railButton):hover/.test(rule.selector))
+  assert.ok(footHovers.length >= 2)
+  for (const rule of footHovers) assert.equal(rule.media, HOVER_MEDIA, rule.selector)
+
+  const pressed = PANEL_RULES.filter((rule) => /(?:ccp-foot|ccp-railButton):active/.test(rule.selector) && /transform:scale\(/.test(rule.body))
+  assert.equal(pressed.length, 2)
+  for (const rule of pressed) assert.equal(rule.media, null, rule.selector)
+
+  const undone = PANEL_RULES.filter((rule) => rule.media === REDUCED_MEDIA && /transform:none/.test(rule.body))
+    .flatMap((rule) => rule.selector.split(',').map((selector) => selector.trim()))
+  for (const selector of pressed.map((rule) => rule.selector)) {
+    assert.ok(undone.includes(selector), `${selector} still scales under prefers-reduced-motion`)
+  }
+
+  const footFill = PANEL_RULES.find((rule) => rule.selector === '.ccp-footFill')
+  assert.ok(footFill && /transition:transform /.test(footFill.body), '.ccp-footFill should animate transform rather than width')
+})

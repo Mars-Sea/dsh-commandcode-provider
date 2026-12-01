@@ -26,7 +26,8 @@ export const PAGE_CSS = `
  * padding on this section does NOT move a sticky box past the scrollport. */
 .cc-section{max-width:720px;margin-bottom:-24px;color:var(--dsw-alias-label-primary);flex-direction:column;gap:14px;display:flex;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;--cc-ease-out:cubic-bezier(.23,1,.32,1)}
 .cc-header{padding-top:2px;display:flex}
-.cc-titleRow{flex:1;justify-content:space-between;align-items:center;gap:8px;display:flex}
+.cc-titleRow{flex:1;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;display:flex}
+.cc-pluginActions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .cc-title{margin:0;color:var(--dsw-alias-label-primary);font-size:16px;font-weight:500;line-height:24px;letter-spacing:-.01em}
 .cc-versionLink{text-decoration:none;display:inline-flex}
 .cc-spacer{flex:1}

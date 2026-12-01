@@ -77,6 +77,8 @@ The supported DSH release lines require Node.js 24.9 or newer.
 
 > **pnpm 11 holds back new releases.** `minimumReleaseAge` defaults to 1440 minutes, so a version published less than a day ago is skipped and `@latest` resolves to the *previous* release — silently, with a success exit code. To install a release from the last 24 hours, name it exactly: `@mars-sea/dsh-commandcode-provider@0.11.15`. This applies to every profile, including the terminal UI below.
 
+> **DSH Desktop 0.2.2-rc.5 (`pnpm 11.28.5`) with other plugins installed.** Older plugin releases (`<=0.19.2`) declared inequality peer ranges (`>=0.2.2-rc.1 <0.2.3-0`), which `pnpm 11.28.5` rewrites without prerelease tags when merging peers with other plugins, failing with `ERR_PNPM_NO_MATCHING_VERSION`. Install a newer release (which uses exact-version peer disjunctions), or as a workaround install with `pnpm@12` in `~/.dsh/profiles/desktop`.
+
 ### Updating
 
 **Prefer the Web plugin page.** A profile that installed this plugin from the npm registry is marked updatable by dsh: sidebar **Plugins** → open this plugin → the **Versions** section below its rows lists newer releases, and **Update** replaces the installed one. An available update also shows an **Updatable** badge on the card and **Update to** in the detail header. The host checks the target first, then removes the old version and installs the target, rolling back to the previous version if that install fails. With HMR the new version starts immediately; without HMR dsh reports that a restart is required. API keys live in the dsh credential store and settings in the profile's `cordis.patch.yml`, so neither is lost when the package is replaced.
@@ -243,6 +245,7 @@ Command Code can serve a request only through upstreams that retain no prompts o
 - **No `stop` sequences** — requests carrying one fail.
 - **Historical reasoning is replayed on both transports** so a tool-calling loop keeps its chain of thought: `/provider/v1/chat/completions` passes it back as `reasoning_content`, `/alpha/generate` carries it as a `reasoning` block inside the rebuilt assistant turn. Only tool calls with a paired tool result are replayed.
 - **Tool parameter schemas are normalized** to the object root the provider requires, so a tool declared without one (a third-party plugin's hand-written schema, an MCP server's `inputSchema`, a generated root `$ref`) no longer fails the turn with `schema must be a JSON Schema of 'type: "object"'`.
+- **Automatic retries apply to the direct `commandcode` route** — bounded retries (including `REASONING_LIMIT`) and per-step budgets are scoped to `provider === 'commandcode'`. Wrapper providers (such as a custom hedging adapter delegating to `commandcode`) must declare their own `providerRetryPolicy()` if they want the same retry coverage.
 - The model catalog is browsable without a key; chat requests need one.
 
 ## Permissions & privacy

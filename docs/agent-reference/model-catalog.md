@@ -493,6 +493,55 @@ Task-specific reference moved from the former root `AGENTS.md`. All source and t
   both generator `--check`s exit 0; no authenticated, paid-generation, protocol or browser-render
   check. Evidence in `/tmp/cc-check-20261118-082743/`.
 
+  **Follow-up check (2026-11-25, CLI 1.89.3 → 1.93.3):** npm `latest` advances to `1.93.3`. The
+  website changelog lists CLI 1.90.0–1.93.2 (GTA VI intro and `/gta`, `/goal` auto-continuation,
+  `/design` style/variants/design-system capabilities, grouped `cmd --help` with slash commands
+  moved to `/help`, a reduced-motion setting, and a bundled contrast check for open models);
+  `1.93.3` is not listed there. Static artifact comparison finds no added/removed provider route,
+  commandcode.ai URL or provider header and no change to `x-command-code-version`, `x-cmd-zdr`,
+  `promptCache`, `reasoning_effort` or `cache_control`. The only new path literals are `/gta` and
+  `/v1/telemetry/traces`; `x-cmd-span-receipt` / `x-cmd-telemetry-identity` replace the removed
+  `X-Axiom-Dataset` telemetry header, and the new `CMD_RESIZE_REFLOW_MAX_ROWS` env var plus one
+  extra `max_tokens` occurrence belong to terminal reflow and sub-agent turn-limit classification,
+  not the chat wire. The catalog moves to 105 served rows (17 client-only ids) with two new picker
+  rows: `google/gemini-4-neon` (Pro, 1M, text+image, four efforts, `$3/$15/$0.15`, 65,536 output
+  ceiling) and `thinkingmachines/inkling-2-mini` (Go, 1,048,576, text+image, five efforts including
+  `off`, `$0.075/$0.30/$0.015`, 65,536 ceiling). The free `thinkingmachines/inkling-2-small:free`
+  row is `hidden`, gone from the default view, pricing/models docs and all plan pages, so it leaves
+  plans/efforts/image/deals and the generated output-limit table, but stays in the ZDR set because
+  its `zdr:false` verdict is still served. The artifact's four new registry rows include the GPT-6.2
+  pair already present here since 1.89.3 and the two new rows above. `z-ai/glm-5.3-flashx` is
+  `zdr:true` in `?view=client` AND leaves the artifact's negated set — two agreeing sources, so it
+  leaves `KNOWN_NON_ZDR_MODELS` (21 → 20). The two pricing slugs (`gemini-4-neon`, `inkling-2-mini`)
+  were verified against the docs IDs, catalog rows and artifact registry, then stored as explicit
+  aliases outside the repo at `/tmp/commandcode-aliases-20261125.json`; the re-audit has 0 errors and
+  all seven `candidateDiffs` maps empty. Snapshots: plans 104 → 105 (Go 58 paid + 2 free, Pro 17),
+  efforts 77 → 79, image 83 → 84, deals 4 → 3, output-limit rows 91 → 92, vendored price rows
+  103 → 105. Peak membership, subscription map and plan monotonicity are unchanged. Protocol remains
+  `not-verified`: no authenticated or paid-generation probe was run; evidence in
+  `/tmp/commandcode-check-20261125-0823/`.
+
+  **Follow-up check (2026-11-30, CLI 1.93.3 → 1.93.5):** npm `latest` advances to `1.93.5`.
+  The website changelog lists CLI 1.93.4 (project `effort` in `.commandcode/settings.json`
+  overrides saved `/effort`; queued prompts sent one at a time; recalling a queued prompt
+  preserves the draft and pastes; plan mode denies an open permission prompt instead of
+  hanging; `Shift+Up` pulls a queued prompt into the input) and 1.93.5 (Deny-and-steer on
+  permission prompts; denying one call no longer discards approved calls in the same batch;
+  OSC 52 / `tmux load-buffer -w` copy over SSH, mosh, tmux, screen and containers;
+  narrow-terminal table layout; `cmd login` hint for unauthenticated users). Desktop 0.1.64
+  adds Mac dictation and keeps `/goal` alive across turns and compaction, but is outside this
+  CLI adapter's scope. All 13 public sources fetched with 0 errors. A static diff of the
+  1.93.3 and 1.93.5 CLI artifacts finds no added/removed provider route, header or chat-wire
+  literal and no change to `cliDiff`'s efforts, subscriptions, ZDR exceptions or models.
+  Catalog counts are unchanged (105 served rows, 17 client-only ids, 20 ZDR exceptions); all
+  seven `candidateDiffs` maps against the local snapshots are empty, so no capability, plan,
+  image, thinking, peak-pricing or ZDR membership edit is needed. The 98 review items are the
+  standing set (76 alias candidates, 5 peak schedules, 4 dynamic-visibility rows, 4 deal-term
+  checks, 2 unrepresented plans, plus catalog/pricing-vs-Go and manual-check notes), not new
+  upstream removals. Only `COMMAND_CODE_CLI_VERSION` and evidence notes move; runtime
+  behavior is unchanged. Protocol remains `not-verified`: no authenticated, paid-generation
+  or browser-render probe was run. Evidence in `/tmp/commandcode-check-20261130/`.
+
   - `KNOWN_EFFORTS` — model → selectable reasoning-effort levels. Authoritative source is the live
     `?view=client` catalog's `reasoningEfforts` (since command-code@1.82.4 the CLI no longer keeps this map
     bundled — `getSupportedEfforts()` resolves it through the catalog, whose embedded bootstrap snapshot

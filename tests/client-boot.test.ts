@@ -27,6 +27,7 @@ import assert from 'node:assert/strict'
 
 import { Context, Service } from '@deepseek-ai/cordis'
 import { buildAnalytics } from '../src/analytics.ts'
+import type { PluginUpdateReply, PluginUpdateState, PluginUpdateTarget } from '../src/client/plugin-upgrade.ts'
 // `apply`/`inject` pull in the React tree, which imports `*.module.css`; static
 // imports hoist above the `register()` above, so this must stay dynamic.
 const { apply, inject } = await import('../src/client/index.ts')
@@ -88,9 +89,9 @@ async function boot(
   const ctx = new Context()
   const selectedPanels: Array<string | null> = []
   /** Listeners the plugin registered through the forwarded-event face. */
-  const remoteListeners = new Map<string, Set<() => void>>()
-  const fireRemoteEvent = (event: string): void => {
-    for (const listener of remoteListeners.get(event) ?? []) listener()
+  const remoteListeners = new Map<string, Set<(payload?: unknown) => void>>()
+  const fireRemoteEvent = (event: string, payload?: unknown): void => {
+    for (const listener of remoteListeners.get(event) ?? []) listener(payload)
   }
   /** Calls the plugin's own Remote namespace received, by method. */
   const credentialCalls = { describe: 0, set: 0, unset: 0 }
@@ -172,8 +173,8 @@ async function boot(
       return async () => {}
     }
 
-    $on(event: string, listener: () => void) {
-      const listeners = remoteListeners.get(event) ?? new Set<() => void>()
+    $on(event: string, listener: (payload?: unknown) => void) {
+      const listeners = remoteListeners.get(event) ?? new Set<(payload?: unknown) => void>()
       listeners.add(listener)
       remoteListeners.set(event, listeners)
       return () => {
@@ -307,10 +308,94 @@ async function boot(
   // are timer rounds).
   for (let i = 0; i < 4; i += 1) await new Promise((resolve) => setTimeout(resolve, 0))
 
-  return { registered, selectedPanels, localeNamespaces, settingsCalls, settingsRow, fireRemoteEvent, commandCodeCalls, credentialCalls, credentialStore }
+  return { ctx, mountNamespace, registered, selectedPanels, localeNamespaces, settingsCalls, settingsRow, fireRemoteEvent, commandCodeCalls, credentialCalls, credentialStore }
 }
 
 // Client boot
+
+test('设置页使用宿主提供的可安装版本和源，在确认后调用宿主更新', async () => {
+  const { ctx, mountNamespace, registered, fireRemoteEvent } = await boot()
+  const face = registered.get('commandcode')![0]!.inject!() as {
+    openPluginDetails(): boolean
+    findPluginUpdate(signal: AbortSignal): Promise<PluginUpdateTarget | undefined>
+    applyPluginUpdate(target: PluginUpdateTarget): boolean
+    edit(field: string, text: string): void
+    discard(): void
+    hooks: {
+      commandCodePluginNavigation: { getSnapshot(): boolean }
+      commandCodePluginUpdate: { getSnapshot(): PluginUpdateState }
+    }
+  }
+  const { commandCodePluginNavigation, commandCodePluginUpdate } = face.hooks
+  const { signal } = new AbortController()
+  assert.equal(commandCodePluginNavigation.getSnapshot(), false)
+  assert.equal(face.openPluginDetails(), false)
+  assert.equal(await face.findPluginUpdate(signal), undefined)
+
+  const bundleName = '@mars-sea/dsh-commandcode-provider'
+  const opened: string[] = []
+  const mount = ctx.reflect.provide('pluginNavigation', { openBundle: (name: string) => { opened.push(name) } })
+  let listed = false
+  let finishUpdate!: (reply: PluginUpdateReply) => void
+  const reply = new Promise<PluginUpdateReply>(resolve => { finishUpdate = resolve })
+  const updateCalls: string[] = []
+  await mountNamespace('pluginManager', {
+    updateBundle: (name: string, version: string, options: { registry: string | null; requestId: string }) => {
+      assert.equal(name, bundleName)
+      assert.equal(version, '1.1.0')
+      assert.equal(options.registry, null)
+      updateCalls.push(options.requestId)
+      return reply
+    },
+    listVersions: async (name: string, options: object, requestSignal: AbortSignal) => {
+      assert.equal(name, bundleName)
+      assert.deepEqual(options, {})
+      assert.equal(requestSignal, signal)
+      return { ok: true, value: listed ? {
+        status: 'listed',
+        installed: '1.0.0',
+        registry: null,
+        versions: [
+          { version: '2.0.0', bundle: true, incompatible: {}, prerelease: false },
+          { version: '1.4.0', bundle: false, prerelease: false },
+          { version: '1.3.0', bundle: true, deprecated: 'withdrawn', prerelease: false },
+          { version: '1.2.0-rc.1', bundle: true, prerelease: true },
+          { version: '1.1.0', bundle: true, prerelease: false },
+        ],
+      } : { status: 'refused' } }
+    },
+  })
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(commandCodePluginNavigation.getSnapshot(), true)
+  assert.equal(face.openPluginDetails(), true)
+  assert.deepEqual(opened, [bundleName])
+  assert.equal(await face.findPluginUpdate(signal), undefined)
+  listed = true
+  const target = await face.findPluginUpdate(signal)
+  assert.deepEqual(target, { from: '1.0.0', version: '1.1.0', registry: null })
+  assert.ok(target)
+  assert.deepEqual(updateCalls, [])
+  face.edit('maxOutputTokens', '100')
+  assert.equal(face.applyPluginUpdate(target), false)
+  face.discard()
+  assert.equal(face.applyPluginUpdate(target), true)
+  assert.equal(face.applyPluginUpdate(target), false)
+  assert.equal(updateCalls.length, 1)
+  const requestId = updateCalls[0]!
+  assert.ok(requestId)
+  fireRemoteEvent('plugin-manager/update-state', { requestId: 'other-update', step: 'installing' })
+  assert.deepEqual(commandCodePluginUpdate.getSnapshot(), { phase: 'running', target, requestId, step: 'checking' })
+  fireRemoteEvent('plugin-manager/update-state', { requestId, step: 'restoring' })
+  assert.deepEqual(commandCodePluginUpdate.getSnapshot(), { phase: 'running', target, requestId, step: 'restoring' })
+  finishUpdate({ ok: true, value: { result: { application: 'failed' }, restore: { application: 'applied' } } })
+  await reply
+  assert.deepEqual(commandCodePluginUpdate.getSnapshot(), { phase: 'finished', target, outcome: 'restored' })
+
+  await mount()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(commandCodePluginNavigation.getSnapshot(), false)
+  assert.equal(face.openPluginDetails(), false)
+})
 
 test('设置页可直接打开模型分析，未打开时不扫描历史，钩子传递查询结果', async () => {
   const { registered, selectedPanels, commandCodeCalls } = await boot({ immediateUsageMount: false })

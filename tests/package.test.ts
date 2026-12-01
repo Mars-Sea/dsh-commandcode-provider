@@ -57,25 +57,35 @@ function releaseRank(version: string, channel: string): number | undefined {
   return order * 1000 + Number(serial)
 }
 
-test('every Harness peer and development package shares one supported release range', () => {
+test('every Harness peer uses the exact verified-release disjunction and dev matches engines.dsh', () => {
   const peers = pkg.peerDependencies ?? {}
   const dev = pkg.devDependencies ?? {}
   const harnessPeers = Object.keys(peers).filter((name) => name.startsWith('@deepseek-ai/dsh-'))
+  const engineRange = pkg.engines?.dsh
+  assert.ok(typeof engineRange === 'string' && engineRange.length > 0, 'engines.dsh must be declared')
 
   assert.ok(harnessPeers.length > 0)
-  const ranges = new Set(harnessPeers.map((name) => peers[name]))
-  assert.equal(ranges.size, 1, 'one range for every Harness package, never a per-package drift')
-  const range = [...ranges][0]!
+  // pnpm 11.28.5 (bundled in DSH Desktop 0.2.2-rc.5) strips prerelease tags when
+  // intersecting inequality peer ranges across multiple plugins in a non-empty
+  // profile (e.g. `>=0.2.2-rc.1 <0.2.3-0` -> `>=0.2.2 <0.2.3`, issue #138).
+  // Keeping peerDependencies as an exact-version disjunction of verified releases
+  // avoids that rewrite while engines.dsh continues to admit future same-channel
+  // prereleases.
+  const declared = Object.keys(pkg.dsh?.compatibility?.dshReleases ?? {})
+  const expectedPeerRange = [...declared].sort().join(' || ')
+  const peerRanges = new Set(harnessPeers.map((name) => peers[name]))
+  assert.equal(peerRanges.size, 1, 'one peer range for every Harness package, never a per-package drift')
+  assert.equal([...peerRanges][0], expectedPeerRange, 'Harness peerDependencies must list every verified release as an exact disjunction')
   for (const name of harnessPeers) {
-    assert.equal(dev[name], range, `${name} development range`)
+    assert.equal(dev[name], engineRange, `${name} development range`)
   }
 
   // 每个分支都必须是「>=<该线已验证的预发布> <<同一 major.minor 的下一个 patch>-0」。
-  const branches = range.split(' || ').map((branch) => {
+  const branches = engineRange.split(' || ').map((branch) => {
     const admitted = CHANNEL_BRANCH.exec(branch)
     assert.ok(
       admitted,
-      `peer range branch ${JSON.stringify(branch)} must be ">=<verified prerelease> <next patch>-0"`,
+      `engine range branch ${JSON.stringify(branch)} must be ">=<verified prerelease> <next patch>-0"`,
     )
     const [, major, minor, patch, prerelease, upperMajor, upperMinor, upperPatch] = admitted
     // 上界是同一个 major.minor 的下一个 patch 的 `-0`。
@@ -98,13 +108,12 @@ test('every Harness peer and development package shares one supported release ra
 
   // 记录是「实测过哪些版本」，区间是「放行哪些版本」：方向相反但必须相容——
   // 每条记录都要落在某个分支的通道内，且不得早于该分支已验证的下界。
-  const declared = Object.keys(pkg.dsh?.compatibility?.dshReleases ?? {})
   for (const version of declared) {
     assert.match(version, BARE_VERSION, `${version} must be a bare version`)
     const owners = branches
       .map((branch) => ({ branch, rank: releaseRank(version, branch.channel) }))
       .filter((entry): entry is { branch: { channel: string; lowerRank: number }; rank: number } => entry.rank !== undefined)
-    assert.ok(owners.length > 0, `${version} is not in any declared channel of ${JSON.stringify(range)}`)
+    assert.ok(owners.length > 0, `${version} is not in any declared channel of ${JSON.stringify(engineRange)}`)
     assert.ok(
       owners.some(({ branch, rank }) => rank >= branch.lowerRank),
       `${version} is older than the verified lower bound of its channel, so the range cannot admit it`,
@@ -152,15 +161,15 @@ test('the published Host bundle owns its cross-engine API key check', () => {
 })
 
 test('the manifest declares the same engine range it supports', () => {
-  // 三处必须逐字相同。**`engines.dsh` 不是装饰**：自 dsh `0.2.1-alpha.4` 起，
+  // **`engines.dsh` 不是装饰**：自 dsh `0.2.1-alpha.4` 起，
   // 宿主 `evaluatePluginCompatibility` 在包自带 `engines.dsh` 时**只**看它，
   // 完全忽略 `@deepseek-ai/dsh*` peer（`app-boot/src/plugin-compatibility.ts`）；
   // 判定不通过时插件行被禁用、bundle 层被静默跳过、安装被拒绝。
   // `compatibility.dsh` 仍是我们自己的声明面（宿主不读它），由外部目录消费；
-  // 三者分开维护必然漂移，故在此钉死相等。
-  const supported = pkg.peerDependencies?.['@deepseek-ai/dsh-llm']
+  // 两者必须逐字相等（peerDependencies 改为精确版本析取以规避 pnpm 11.28.5 的区间剥离 bug，见 #138）。
+  const supported = pkg.engines?.dsh
+  assert.ok(typeof supported === 'string' && supported.length > 0)
   assert.equal(pkg.dsh?.compatibility?.dsh, supported)
-  assert.equal(pkg.engines?.dsh, supported)
   // 两条受支持版本线都要求 Node 24.9。
   assert.equal(pkg.engines?.node, '>=24.9')
 })

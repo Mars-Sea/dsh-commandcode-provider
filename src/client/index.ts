@@ -35,6 +35,8 @@ import { ENROLLMENT_REMOTE_CONTRIBUTION } from '../enrollment-wire.ts'
 import { AccountEnrollmentController, type EnrollmentRemote } from './enrollment.ts'
 import type { TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
 import { CommandCodeSettingsPage } from './section.tsx'
+import { PLUGIN_PACKAGE_NAME } from './version.ts'
+import { pluginUpdateStore, reportPluginUpdateProgress, startPluginUpdate, type PluginUpdateReply, type PluginUpdateStep, type PluginUpdateTarget } from './plugin-upgrade.ts'
 import { CommandCodeProviderCard } from './card.tsx'
 import { CommandCodePanel, CommandCodeFooterEntry } from './panel-view.tsx'
 import type { PanelInjected } from './panel-view.tsx'
@@ -98,6 +100,20 @@ const TURN_COST_ID = 'commandcode-turn-cost'
 interface LayoutSelectionSeam {
   /** `null` shows the Conversation again; a string selects that registered `main` key. */
   selectPanel(id: string | null): void
+}
+
+/** Optional DSH plugin-manager methods used by Command Code settings. */
+interface PluginManagerRemote {
+  listVersions?(name: string, options: { registry?: string | null }, signal: AbortSignal): Promise<
+    | { ok: false }
+    | { ok: true; value: { status: 'refused' } | {
+      status: 'listed'
+      installed: string
+      registry: string | null
+      versions: readonly { version: string; bundle: boolean; incompatible?: unknown; deprecated?: string; prerelease: boolean }[]
+    } }
+  >
+  updateBundle?(name: string, version: string, options: { requestId: string; registry: string | null }): Promise<PluginUpdateReply>
 }
 
 /**
@@ -398,12 +414,69 @@ function applyClientSurfaces(
     }
     return namespace.probe()
   }
+  // DSH provides navigation only while the current peer can use the Plugins panel.
+  // Observe it without making it a dependency of the rest of the settings page.
+  const pluginNavigation = createSnapshotStore(false)
+  ctx.inject(['pluginNavigation'], (navCtx) => {
+    navCtx.effect(() => {
+      pluginNavigation.set(true)
+      return () => { pluginNavigation.set(false) }
+    }, 'dsh-commandcode-provider: plugin navigation')
+  })
+  const openPluginDetails = (): boolean => {
+    const navigation = ctx.get('pluginNavigation') as { openBundle(name: string): void } | undefined
+    if (navigation === undefined) return false
+    try {
+      navigation.openBundle(PLUGIN_PACKAGE_NAME)
+      return true
+    } catch {
+      return false
+    }
+  }
+  const pluginUpdate = pluginUpdateStore(typeof window === 'undefined' ? undefined : window)
+  const getPluginManager = () => ctx.get('remote.pluginManager') as PluginManagerRemote | undefined
+  ctx.effect(() => {
+    const remote = ctx.remote as unknown as {
+      $on(event: 'plugin-manager/update-state', listener: (progress: { requestId: string; step: PluginUpdateStep }) => void): () => void
+    }
+    return remote.$on('plugin-manager/update-state', progress => reportPluginUpdateProgress(pluginUpdate, progress))
+  }, 'dsh-commandcode-provider: plugin update progress')
+  const findPluginUpdate = async (signal: AbortSignal): Promise<PluginUpdateTarget | undefined> => {
+    const manager = getPluginManager()
+    if (manager?.updateBundle === undefined) return undefined
+    const result = await manager.listVersions?.(PLUGIN_PACKAGE_NAME, {}, signal)
+    if (!result?.ok || result.value.status !== 'listed') return undefined
+    // Newest first, matching the default recommendation on DSH's detail page.
+    const candidate = result.value.versions.find(version =>
+      version.bundle && version.incompatible === undefined && version.deprecated === undefined && !version.prerelease,
+    )
+    return candidate === undefined ? undefined : { from: result.value.installed, version: candidate.version, registry: result.value.registry }
+  }
+  const applyPluginUpdate = (target: PluginUpdateTarget): boolean => {
+    const { dirty, saving, accountBusy } = controller.state()
+    const loginPhase = loginController.state().phase
+    const manager = getPluginManager()
+    const updateBundle = manager?.updateBundle
+    if (dirty || saving || accountBusy || loginPhase === 'starting' || loginPhase === 'waiting' || updateBundle === undefined) return false
+    return startPluginUpdate(pluginUpdate, target, requestId =>
+      updateBundle.call(manager, PLUGIN_PACKAGE_NAME, target.version, { registry: target.registry, requestId }),
+    )
+  }
   const injected = () => ({
+    openPluginDetails,
+    findPluginUpdate,
+    applyPluginUpdate,
     createEnrollment: () => new AccountEnrollmentController(() => {
       if (!usageNamespace?.enrollmentBegin) throw new Error('宿主不支持账号开通，请更新插件')
       return usageNamespace as EnrollmentRemote
     }, () => { scope.refresh(); controller.refreshCredentials(); void usageController.refresh() }),
-    hooks: { commandCodeSettings: store, commandCodeUsage: usageStore, commandCodeLogin: loginStore },
+    hooks: {
+      commandCodeSettings: store,
+      commandCodeUsage: usageStore,
+      commandCodeLogin: loginStore,
+      commandCodePluginNavigation: pluginNavigation,
+      commandCodePluginUpdate: pluginUpdate,
+    },
     edit: (field: string, text: string) => controller.edit(field, text),
     resetField: (field: string) => controller.resetField(field),
     // 部分完成也可能改变凭据或连接配置，用本次确认结果刷新用量。

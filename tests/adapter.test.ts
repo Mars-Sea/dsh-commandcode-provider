@@ -2672,7 +2672,7 @@ test('listModels() annotates catalog models with plan, deal, Image, context', as
       { id: 'claude-sonnet-5', name: 'Claude Sonnet 5', context_length: 1_000_000 },
       { id: 'deepseek/deepseek-v4-pro', name: 'DeepSeek V4 Pro', context_length: 1_000_000 },
       { id: 'deepseek/deepseek-v4-flash', name: 'DeepSeek V4 Flash', context_length: 1_000_000 },
-      { id: 'thinkingmachines/inkling-2-small:free', name: 'Inkling 2 Small', context_length: 1_048_576 },
+      { id: 'recursive/flint-v1.0:free', name: 'Flint v1.0', context_length: 262_144 },
     ],
   }
   const adapter = makeAdapter({ fetchImpl: fetchReturning(200, JSON.stringify(catalog)) })
@@ -2690,17 +2690,16 @@ test('listModels() annotates catalog models with plan, deal, Image, context', as
   assert.deepEqual(v4Flash.inputModalities, ['text'])
   assert.ok(v4Flash.description !== undefined)
   assert.match(v4Flash.description, /^Go · (?:Peak|Half) · 1M$/)
-  // The free Inkling 2 Small launch row is Go-tier, image-capable and 1M: the
-  // FREE deal leads the picker and the Image marker rides along. (Crouton Alpha
-  // held this case until its 2026-11-13 retirement, and `reflection/beam:free`
-  // before that.)
-  assert.equal(byId.get('thinkingmachines/inkling-2-small:free')!.description, 'Go · FREE · Image · 1M')
+  // The free Flint row is Go-tier and 262K: the FREE deal leads the picker.
+  // (Inkling 2 Small held this case until its 2026-11-25 retirement; the
+  // text-only row carries no Image marker.)
+  assert.equal(byId.get('recursive/flint-v1.0:free')!.description, 'Go · FREE · 262K')
   // Picker order: free models, then Go, then Pro, alphabetically within a tier
   // (the fixture's input order is deliberately shuffled).
   assert.deepEqual(
     models.map((m) => m.id),
     [
-      'thinkingmachines/inkling-2-small:free',
+      'recursive/flint-v1.0:free',
       'deepseek/deepseek-v4-flash',
       'deepseek/deepseek-v4-pro',
       'claude-sonnet-5',
@@ -2714,7 +2713,7 @@ test('listModels() advertises active deal badges and leaves paid models unbadged
     const catalog = {
       object: 'list',
       data: [
-        { id: 'thinkingmachines/inkling-2-small:free', name: 'Inkling 2 Small', context_length: 1_048_576 },
+        { id: 'recursive/flint-v1.0:free', name: 'Flint v1.0', context_length: 262_144 },
         { id: 'MiniMaxAI/MiniMax-M3', name: 'MiniMax M3', context_length: 1_000_000 },
         { id: 'deepseek/deepseek-v4-pro', name: 'DeepSeek V4 Pro', context_length: 1_000_000 },
       ],
@@ -2734,7 +2733,7 @@ test('listModels() advertises active deal badges and leaves paid models unbadged
     const badgeOf = (id: string): unknown => (byId.get(id) as { badge?: unknown }).badge
     // A free promo: the selector renders a `success`-toned FREE Tag and the host
     // resolves the localized text through its own locale service.
-    assert.deepEqual(badgeOf('thinkingmachines/inkling-2-small:free'), {
+    assert.deepEqual(badgeOf('recursive/flint-v1.0:free'), {
       text: { en: 'FREE', zh: '免费' },
       tone: 'success',
     })
@@ -3471,7 +3470,7 @@ test('modelVisibleInPlan() fails open on every uncertainty', async () => {
 test('compareByPlan() sorts free models first, then plan tier, then name', () => {
   // Free models (KNOWN_DEALS free: true) lead the list regardless of tier.
   assert.ok(compareByPlan(
-    { id: 'thinkingmachines/inkling-2-small:free', name: 'Inkling 2 Small (CC)' },
+    { id: 'recursive/flint-v1.0:free', name: 'Flint v1.0 (CC)' },
     { id: 'claude-opus-5', name: 'Claude Opus 5 (CC)' },
   ) < 0)
   // A paid Go model sorts before a higher tier, but after every free model.
@@ -3480,17 +3479,15 @@ test('compareByPlan() sorts free models first, then plan tier, then name', () =>
     { id: 'claude-sonnet-5', name: 'Claude Sonnet 5 (CC)' },
   ) < 0)
   assert.ok(compareByPlan(
-    { id: 'thinkingmachines/inkling-2-small:free', name: 'Inkling 2 Small (CC)' },
+    { id: 'recursive/flint-v1.0:free', name: 'Flint v1.0 (CC)' },
     { id: 'zai-org/GLM-5.2', name: 'GLM-5.2 (CC)' },
   ) < 0)
-  // Both are Go-tier free models, so the tie falls through to the name: Glyph
-  // Cluster leads Inkling 2 Small. (Crouton Alpha covered this tie until its
-  // 2026-11-13 retirement took it out of `KNOWN_DEALS`; `reflection/beam:free`
-  // before that on 2026-11-10, and the 2026-10-20 catalog sync had already
-  // dropped the `stealth/cat-jam:free` deal.)
+  // Both are Go-tier free models, so the tie falls through to the name: Flint
+  // leads Glyph Cluster. (Inkling 2 Small covered this tie until its 2026-11-25
+  // retirement took it out of `KNOWN_DEALS`; Crouton Alpha and Beam left earlier.)
   assert.ok(compareByPlan(
+    { id: 'recursive/flint-v1.0:free', name: 'Flint v1.0 (CC)' },
     { id: 'stealth/glyph-cluster:free', name: 'Glyph Cluster (CC)' },
-    { id: 'thinkingmachines/inkling-2-small:free', name: 'Inkling 2 Small (CC)' },
   ) < 0)
   assert.ok(compareByPlan(
     { id: 'deepseek/deepseek-v4-pro', name: 'DeepSeek V4 Pro (CC)' },
@@ -6864,6 +6861,10 @@ test('known efforts snapshot covers the models the catalog advertises', () => {
   assert.deepEqual(KNOWN_EFFORTS['tencent/hy4'], ['low', 'medium', 'high'])
   assert.deepEqual(KNOWN_EFFORTS['gpt-6.2-astra'], ['low', 'medium', 'high', 'xhigh', 'max'])
   assert.deepEqual(KNOWN_EFFORTS['gpt-6.2-sol'], ['low', 'medium', 'high', 'xhigh', 'max'])
+  // 2026-11-25: Gemini 4 Neon has four levels; Inkling 2 Mini has five
+  // including `off`, and both are named in the 1.93.3 artifact registry.
+  assert.deepEqual(KNOWN_EFFORTS['google/gemini-4-neon'], ['low', 'medium', 'high', 'xhigh'])
+  assert.deepEqual(KNOWN_EFFORTS['thinkingmachines/inkling-2-mini'], ['off', 'low', 'medium', 'high', 'max'])
   // 2026-11-17: Flint thinks automatically with no selectable levels — the
   // catalog's `efforts: null` and the 1.89.2 registry row both agree.
   assert.ok(!KNOWN_EFFORTS['recursive/flint-v1.0:free'])
@@ -6972,11 +6973,9 @@ test('known thinking snapshot covers reasoning models without effort levels', ()
   assert.equal(KNOWN_EFFORTS['inclusionai/ling-3.1-flash-1019:free'], undefined)
   assert.equal(KNOWN_THINKING_MODELS.has('inclusionai/ling-3.1-flash-1019'), false)
   assert.equal(KNOWN_THINKING_MODELS.has('inclusionai/ling-3.1-flash-1019:free'), false)
-  // 2026-11-13 (catalog-only sync): the free Inkling 2 Small launch row serves
-  // four levels (`?view=client` `reasoningEfforts`), so it is a
-  // selectable-effort row, not an automatic-reasoning one — unlike its paid
-  // `thinkingmachines/inkling` / `inkling-small` siblings, which serve none.
-  assert.deepEqual(KNOWN_EFFORTS['thinkingmachines/inkling-2-small:free'], ['low', 'medium', 'high', 'max'])
+  // 2026-11-25: the free Inkling 2 Small row retired with the rest of the
+  // picker-facing tables, but its `zdr:false` verdict is still served.
+  assert.equal(KNOWN_EFFORTS['thinkingmachines/inkling-2-small:free'], undefined)
   assert.equal(KNOWN_THINKING_MODELS.has('thinkingmachines/inkling-2-small:free'), false)
   assert.equal(KNOWN_EFFORTS['thinkingmachines/inkling'], undefined)
   assert.equal(KNOWN_EFFORTS['thinkingmachines/inkling-small'], undefined)
@@ -7068,10 +7067,12 @@ test('known image models snapshot has stable anchor entries', () => {
   // marker; its Crouton Alpha neighbour is the first stealth row that does.
   assert.ok(!KNOWN_IMAGE_MODELS.has('inclusionai/ling-3.1-flash-1019'))
   assert.ok(!KNOWN_IMAGE_MODELS.has('inclusionai/ling-3.1-flash-1019:free'))
-  // 2026-11-13: the free Inkling 2 Small row is image-capable; Crouton Alpha's
-  // Image marker left with its retirement.
-  assert.ok(KNOWN_IMAGE_MODELS.has('thinkingmachines/inkling-2-small:free'))
+  // 2026-11-25: Inkling 2 Mini and Gemini 4 Neon are image-capable; the
+  // retired free Inkling 2 Small and Crouton Alpha rows are not listed.
+  assert.ok(!KNOWN_IMAGE_MODELS.has('thinkingmachines/inkling-2-small:free'))
+  assert.ok(KNOWN_IMAGE_MODELS.has('thinkingmachines/inkling-2-mini'))
   assert.ok(KNOWN_IMAGE_MODELS.has('google/gemini-4-carbon'))
+  assert.ok(KNOWN_IMAGE_MODELS.has('google/gemini-4-neon'))
   assert.ok(!KNOWN_IMAGE_MODELS.has('stealth/crouton-alpha'))
   assert.ok(KNOWN_IMAGE_MODELS.has('xai/grok-4.6'))
   assert.ok(KNOWN_IMAGE_MODELS.has('deepseek/deepseek-v4.1-flash'))
@@ -7225,14 +7226,17 @@ test('known plan snapshot tiers models by the official plan pages', () => {
   assert.equal(KNOWN_PLANS['inclusionai/ling-3.1-flash-1019'], 'go')
   assert.equal(planLabel('inclusionai/ling-3.1-flash-1019'), 'Go')
   assert.equal(KNOWN_PLANS['inclusionai/ling-3.1-flash-1019:free'], undefined)
-  // 2026-11-13 (catalog-only sync): the free Inkling 2 Small row is Go on every
-  // source (`minimumPlan: "individual-go"` plus `"all": true`), and Gemini 4
-  // Carbon is Pro-only like its Argon sibling. Crouton Alpha left the map with
-  // its retirement.
-  assert.equal(KNOWN_PLANS['thinkingmachines/inkling-2-small:free'], 'go')
-  assert.equal(planLabel('thinkingmachines/inkling-2-small:free'), 'Go')
+  // 2026-11-25: Inkling 2 Mini is Go on every source and Gemini 4 Neon is
+  // Pro-only like its Argon/Carbon siblings. The retired free Inkling 2 Small
+  // and Crouton Alpha rows are absent from the picker-facing map.
+  assert.equal(KNOWN_PLANS['thinkingmachines/inkling-2-small:free'], undefined)
+  assert.equal(planLabel('thinkingmachines/inkling-2-small:free'), undefined)
+  assert.equal(KNOWN_PLANS['thinkingmachines/inkling-2-mini'], 'go')
+  assert.equal(planLabel('thinkingmachines/inkling-2-mini'), 'Go')
   assert.equal(KNOWN_PLANS['google/gemini-4-carbon'], 'pro')
   assert.equal(planLabel('google/gemini-4-carbon'), 'Pro')
+  assert.equal(KNOWN_PLANS['google/gemini-4-neon'], 'pro')
+  assert.equal(planLabel('google/gemini-4-neon'), 'Pro')
   assert.equal(KNOWN_PLANS['stealth/crouton-alpha'], undefined)
   // 2026-10-24: Kimi K3.1 Pro is Go on every source — `minimumPlan:
   // "individual-go"` in the live catalog and `"all": true` in the pricing page's
@@ -7321,14 +7325,8 @@ test('known deals snapshot has anchors and expiry-aware labels', () => {
   assert.equal(isFreeModel('inclusionai/ling-3.1-flash-1019:free'), false)
   // The paid graduation is priced normally and carries no deal.
   assert.equal(KNOWN_DEALS['inclusionai/ling-3.1-flash-1019'], undefined)
-  // 2026-11-13 (catalog-only sync): the free Inkling 2 Small launch row carries
-  // the undated "while the free tier lasts" terms — no `expiresAt`, so the badge
-  // never lapses on a clock. Crouton Alpha's FREE entry left with its
-  // retirement.
-  assert.equal(KNOWN_DEALS['thinkingmachines/inkling-2-small:free']?.label, 'FREE')
-  assert.equal(KNOWN_DEALS['thinkingmachines/inkling-2-small:free']?.free, true)
-  assert.equal(KNOWN_DEALS['thinkingmachines/inkling-2-small:free']?.expiresAt, undefined)
-  assert.equal(isFreeModel('thinkingmachines/inkling-2-small:free'), true)
+  // 2026-11-25: the retired free Inkling 2 Small row has no badge left; its
+  // ZDR verdict is unchanged, but it no longer leads the free-model sort.
   // 2026-11-17 (1.89.2 sync): Flint carries the same undated 100%-off FREE
   // terms ("while the free tier lasts", 1,000 requests/day), no end instant.
   assert.equal(KNOWN_DEALS['recursive/flint-v1.0:free']?.label, 'FREE')
@@ -7577,7 +7575,7 @@ test('CLI version and API base constants are stable', () => {
   // record — what each upstream version added and what was re-verified unchanged — lives
   // in CHANGELOG.md (whose newest published entry may lag the pinned constant); this
   // assertion pins the constant only.
-  assert.equal(COMMAND_CODE_CLI_VERSION, '1.89.3')
+  assert.equal(COMMAND_CODE_CLI_VERSION, '1.93.5')
   assert.equal(DEFAULT_API_BASE, 'https://api.commandcode.ai')
 })
 
@@ -7712,8 +7710,67 @@ test('stream() rotates past an invalid-credential account (401)', async () => {
     },
   })
   await collect(adapter.stream({ provider: 'commandcode', model: 'm', messages: [userMessage('hi')] }))
-  assert.deepEqual(calls.map((call) => call.key), ['key-1', 'key-2'])
+  // key-1 gets a 401 on chat, is confirmed revoked via /alpha/whoami, then rotates to key-2.
+  assert.deepEqual(calls.map((call) => call.key), ['key-1', 'key-1', 'key-2'])
   assert.deepEqual(rotated, [['key-1', 'invalid-credential']])
+})
+
+test('stream() downgrades transient 401 to unavailable when /alpha/whoami confirms key is still alive', async () => {
+  const calls: Array<{ url: string; key: string }> = []
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+    const auth = new Headers(init?.headers).get('authorization') ?? ''
+    const key = auth.replace(/^Bearer\s+/i, '')
+    calls.push({ url, key })
+    if (url.endsWith('/alpha/whoami') && key === 'key-1') {
+      return new Response(JSON.stringify({ user: { id: 'u1' } }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    if (key === 'key-1') {
+      return new Response(JSON.stringify({ error: { code: 'UNAUTHORIZED' } }), { status: 401 })
+    }
+    return new Response(FINISH_STREAM, { status: 200 })
+  }
+  const rotated: Array<[string, string]> = []
+  const adapter = makeAdapter({
+    fetchImpl,
+    resolveApiKey: async () => 'key-1',
+    rotateApiKey: async (rejected, rejection) => {
+      rotated.push([rejected, rejection])
+      return 'key-2'
+    },
+  })
+  await collect(adapter.stream({ provider: 'commandcode', model: 'm', messages: [userMessage('hi')] }))
+  assert.deepEqual(rotated, [['key-1', 'unavailable']])
+  assert.equal(calls.some((call) => call.url.endsWith('/alpha/whoami') && call.key === 'key-1'), true)
+})
+
+test('stream() strips surrogate tool patterns on all models and inlines non-root $ref only for Google models', async () => {
+  const bodies: Array<Record<string, unknown>> = []
+  const okOpenAi = 'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+  const fetchImpl: typeof fetch = async (_input, init) => {
+    if (typeof init?.body === 'string') bodies.push(JSON.parse(init.body) as Record<string, unknown>)
+    return new Response(okOpenAi, { status: 200 })
+  }
+  const toolSchema = {
+    type: 'object',
+    properties: {
+      path: { type: 'string', pattern: '^[^\\uD800-\\uDFFF]*$' },
+      base: { type: 'object', properties: { x: { type: 'number' } } },
+      copy: { $ref: '#/properties/base' },
+    },
+  }
+  const adapter = makeAdapter({ options: OPENAI_OPTIONS, fetchImpl })
+  const tool = { name: 'demo', description: 'demo', parameters: toolSchema }
+  await collect(adapter.stream({ provider: 'commandcode', model: 'deepseek/deepseek-v4.1-flash', messages: [userMessage('hi')], tools: [tool] }))
+  await collect(adapter.stream({ provider: 'commandcode', model: 'google/gemini-3.8-flash', messages: [userMessage('hi')], tools: [tool] }))
+  const nonGoogleParams = ((bodies[0]!.tools as Array<{ function: { parameters: Record<string, unknown> } }>)[0]!).function.parameters
+  const googleParams = ((bodies[1]!.tools as Array<{ function: { parameters: Record<string, unknown> } }>)[0]!).function.parameters
+  const nonGoogleProps = nonGoogleParams.properties as Record<string, Record<string, unknown>>
+  const googleProps = googleParams.properties as Record<string, Record<string, unknown>>
+  assert.equal(nonGoogleProps.path!.pattern, undefined, 'surrogate pattern must be stripped on non-Google models too')
+  assert.equal(nonGoogleProps.copy!.$ref, '#/properties/base', 'non-Google models keep non-root $ref untouched')
+  assert.equal(googleProps.path!.pattern, undefined, 'surrogate pattern must be stripped on Google models')
+  assert.deepEqual(googleProps.copy, { type: 'object', properties: { x: { type: 'number' } } })
 })
 
 test('stream() surfaces the 429 when rotation offers no other account', async () => {
@@ -8145,7 +8202,7 @@ test('账号轮换后的错误不继承上一账号的权限拒绝注记', async
     assert.doesNotMatch(actual.message, /已回退 CLI 直连/u)
     return true
   })
-  assert.deepEqual(paths, ['/provider/v1/messages:key-1', '/alpha/generate:key-1', '/provider/v1/messages:key-2'])
+  assert.deepEqual(paths, ['/provider/v1/messages:key-1', '/alpha/generate:key-1', '/alpha/whoami:key-1', '/provider/v1/messages:key-2'])
 })
 
 test('stream() does not blame an account for a 5xx that carries no window-limit code', async () => {
@@ -9579,7 +9636,11 @@ test('every new-arrival model carries an output ceiling or is left to runtime le
   // for both Carbon and Argon), and the free Inkling 2 Small row resolves on a
   // two-provider unanimous vote (openrouter and opencode both file 131 072).
   assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('google/gemini-4-carbon'), 32_768)
-  assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('thinkingmachines/inkling-2-small:free'), 131_072)
+  // 2026-11-25: models.dev files 65,536 for both new rows; the retired free
+  // Inkling 2 Small id left this generated table with `KNOWN_PLANS`.
+  assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('google/gemini-4-neon'), 65_536)
+  assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('thinkingmachines/inkling-2-mini'), 65_536)
+  assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('thinkingmachines/inkling-2-small:free'), undefined)
   // 2026-11-17 (1.89.2 sync): models.dev now files single unanimous rows for
   // Qwen 4 Max (262144) and the free Flint row (235929), so both got a ceiling
   // on this run; Hy4 Flash still has only conflicting values and stays out.

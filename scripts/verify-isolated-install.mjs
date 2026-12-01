@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { packedEntry } from './npm-pack-json.mjs'
 
 const PNPM_VERSION = '10.34.5'
+const DESKTOP_PNPM_VERSION = '11.28.5'
 const repositoryDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const npmCache = join(repositoryDir, '.npm-cache')
 const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
@@ -38,10 +39,21 @@ const requiredHarnessPeers = Object.keys(manifest.peerDependencies ?? {})
  * 声明与兼容记录的相容性由 `tests/package.test.ts` 守；这里再做一次轻量自检，
  * 避免插件清单改了一处、隔离安装却在验证另一处。
  */
+const declaredEngineRange = manifest.engines?.dsh
+if (typeof declaredEngineRange !== 'string') throw new Error('manifest declares no engines.dsh')
+if (manifest.dsh?.compatibility?.dsh !== declaredEngineRange) {
+  throw new Error('dsh.compatibility.dsh must match engines.dsh')
+}
 const declaredPeerRange = manifest.peerDependencies['@deepseek-ai/dsh-llm']
 if (typeof declaredPeerRange !== 'string') throw new Error('manifest declares no @deepseek-ai/dsh-llm peer')
 const declaredVersions = Object.keys(manifest.dsh?.compatibility?.dshReleases ?? {}).sort()
 if (declaredVersions.length === 0) throw new Error('package.json declares no dsh.compatibility.dshReleases')
+const expectedPeerRange = declaredVersions.join(' || ')
+if (declaredPeerRange !== expectedPeerRange) {
+  throw new Error(
+    `@deepseek-ai/dsh-llm peer range must be exact disjunction ${JSON.stringify(expectedPeerRange)}, got ${JSON.stringify(declaredPeerRange)}`,
+  )
+}
 
 /** 一个通道分支：">=<下界预发布> <<同一 major.minor 的下一个 patch>-0"。 */
 const CHANNEL_BRANCH = /^>=(\d+\.\d+\.\d+)-([0-9A-Za-z.-]+) <(\d+\.\d+\.\d+)-0$/
@@ -61,13 +73,13 @@ function releaseRank(version, channel) {
 }
 
 // 每条记录须落在某个分支的版本线内，且不早于该分支已验证的下界。
-const branches = declaredPeerRange.split(' || ').map((branch) => {
+const branches = declaredEngineRange.split(' || ').map((branch) => {
   const admitted = CHANNEL_BRANCH.exec(branch)
   if (admitted === null) {
     throw new Error(
-      'each @deepseek-ai/dsh-llm peer range branch must be a same-channel range '
+      'each engines.dsh range branch must be a same-channel range '
       + `">=<newest verified prerelease> <next patch>-0", got ${JSON.stringify(branch)} `
-      + `in ${JSON.stringify(declaredPeerRange)}`,
+      + `in ${JSON.stringify(declaredEngineRange)}`,
     )
   }
   const [, channel, prerelease] = admitted
@@ -84,13 +96,13 @@ for (const version of declaredVersions) {
     .filter((entry) => entry.rank !== undefined)
   if (owners.length === 0) {
     throw new Error(
-      `dsh.compatibility.dshReleases lists ${version}, which ${JSON.stringify(declaredPeerRange)} does not admit`,
+      `dsh.compatibility.dshReleases lists ${version}, which ${JSON.stringify(declaredEngineRange)} does not admit`,
     )
   }
   if (!owners.some(({ branch, rank }) => rank >= branch.lowerRank)) {
     throw new Error(
       `dsh.compatibility.dshReleases lists ${version}, which is older than the verified lower bound `
-      + `of its channel in ${JSON.stringify(declaredPeerRange)}`,
+      + `of its channel in ${JSON.stringify(declaredEngineRange)}`,
     )
   }
 }
@@ -181,9 +193,49 @@ function verifyIsolatedInstall(tarball, version) {
   }
 }
 
+/**
+ * Non-empty profile regression with DSH Desktop's bundled pnpm 11.28.5 (#138).
+ *
+ * When a profile already contains other plugins declaring overlapping
+ * `@deepseek-ai/dsh-*` peers (for example `dsh-claude-style@0.19.9` and
+ * `@jiesou/dsh-commandcode-go-provider@0.1.15`), pnpm 11.28.5 intersects the peer
+ * ranges during auto-install-peers and strips prerelease tags from inequality
+ * bounds (`>=0.2.2-rc.1 <0.2.3-0` -> `>=0.2.2 <0.2.3`), causing
+ * `ERR_PNPM_NO_MATCHING_VERSION`. Exact-version disjunctions avoid that rewrite.
+ */
+function verifyNonEmptyDesktopProfileInstall(tarball) {
+  const consumerDir = mkdtempSync(join(tmpdir(), 'dsh-commandcode-desktop-pnpm11-'))
+  try {
+    writeFileSync(join(consumerDir, 'package.json'), `${JSON.stringify({
+      name: 'dsh-commandcode-desktop-profile-smoke',
+      private: true,
+      version: '0.0.0',
+      dependencies: {
+        'dsh-claude-style': '0.19.9',
+        '@jiesou/dsh-commandcode-go-provider': '0.1.15',
+        [manifest.name]: `file:${tarball}`,
+      },
+    }, null, 2)}\n`)
+    writeFileSync(join(consumerDir, '.npmrc'), 'node-linker=hoisted\nside-effects-cache=false\n')
+    run(npx, [
+      '--yes',
+      `pnpm@${DESKTOP_PNPM_VERSION}`,
+      'install',
+      '--lockfile-only',
+      '--ignore-scripts',
+    ], consumerDir)
+    process.stdout.write(
+      `non-empty Desktop profile resolution passed with pnpm ${DESKTOP_PNPM_VERSION}\n`,
+    )
+  } finally {
+    rmSync(consumerDir, { recursive: true, force: true })
+  }
+}
+
 const packed = packOnce()
 try {
   for (const version of declaredVersions) verifyIsolatedInstall(packed.tarball, version)
+  verifyNonEmptyDesktopProfileInstall(packed.tarball)
   process.stdout.write(`engine matrix verified: ${declaredVersions.join(', ')}\n`)
 } finally {
   rmSync(packed.root, { recursive: true, force: true })

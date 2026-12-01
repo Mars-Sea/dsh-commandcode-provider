@@ -77,6 +77,8 @@ dsh plugin --profile web add @mars-sea/dsh-commandcode-provider@latest
 
 > **pnpm 11 会拦下刚发布的新版本。** 它的 `minimumReleaseAge` 默认为 1440 分钟，发布不足一天的版本会被跳过，`@latest` 解析到**上一个**版本 —— 而且是静默的，命令照样以成功退出。想装 24 小时内发布的版本，必须写精确版本号：`@mars-sea/dsh-commandcode-provider@0.11.15`。这一点对每个 profile 都成立，包括下面的终端界面。
 
+> **DSH Desktop 0.2.2-rc.5（内置 `pnpm 11.28.5`）在非空 profile 下安装报错。** `0.19.2` 及更早版本的 peer 区间写法在与其他插件（如 `dsh-claude-style`）共存时，会被 `pnpm 11.28.5` 抹掉预发布标记并报 `ERR_PNPM_NO_MATCHING_VERSION`。请安装包含精确版本析取的新版本，或临时在 `~/.dsh/profiles/desktop` 下用 `pnpm@12` 安装。
+
 ### 更新
 
 **推荐在 Web 插件页更新。** 从 npm 注册表安装的本插件会被 dsh 标为「可更新」：侧栏 **插件** → 打开本插件 → 页面下方的 **版本** 区块列出比当前版本新的版本，点 **更新** 即可；有更新时卡片显示 **可更新**、详情页显示 **更新到**。宿主先检查目标版本，再移除旧版、安装目标版本，失败会自动回滚到原版本；有 HMR（热模块替换）时新版本立即生效，没有 HMR 时提示重启。API key 存在 dsh 凭据库、配置存在 profile 的 `cordis.patch.yml`，都不随包卸载丢失。
@@ -243,6 +245,7 @@ Command Code 可以让请求只经由「不留存提示词与回复、也不用�
 - **不支持 `stop` 序列**：携带它的请求会报错。
 - **两条传输都会重放历史推理内容**，使工具调用循环保留思维链：`/provider/v1/chat/completions` 以 `reasoning_content` 回传，`/alpha/generate` 则在重建的 assistant 轮次里带上 `reasoning` 块。两种传输都只重放带配对工具结果的工具调用。
 - **工具参数 schema 会被归一化**到服务端要求的对象根上，因此未声明对象根的工具（第三方插件手写的 schema、MCP 服务自己的 `inputSchema`、生成的根 `$ref`）不再会让整个回合以 `schema must be a JSON Schema of 'type: "object"'` 失败。
+- **自动重试与预算仅作用于直连 `commandcode` 路由**：包括 `REASONING_LIMIT` 在内的有界重试和按步预算仅对 `provider === 'commandcode'` 生效；若通过自定义包装型 provider（例如并行备援 / hedge 适配器）代理调用，需在包装层自行声明 `providerRetryPolicy()`。
 - 模型目录无需 key 即可浏览；对话请求需要 key。
 
 ## 权限与隐私

@@ -1430,6 +1430,7 @@ async function checkGatewayRequestFacts(staged, engineModules) {
     await rotating
     assert.deepEqual(calls.slice(beforeRotation), [
       { url: `${d}/provider/v1/chat/completions`, key: 'Bearer synthetic-extra' },
+      { url: `${d}/alpha/whoami`, key: 'Bearer synthetic-extra' },
       { url: `${d}/provider/v1/chat/completions`, key: 'Bearer synthetic-default' },
     ], '真实轮换回调必须沿用原连接及账号定义')
     await generate()

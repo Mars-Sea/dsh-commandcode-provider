@@ -2,6 +2,8 @@
 
 Task-specific reference moved from the former root `AGENTS.md`. All source and test paths are relative to the repository root. Consult the relevant source and tests before changing behavior.
 
+- **2026-11-30 规避 DSH Desktop 内置 `pnpm 11.28.5` 非空 profile 安装失败（#138）。** DSH Desktop `0.2.2-rc.5` 内置 `pnpm 11.28.5`，当 profile 中已有其他共享 `@deepseek-ai/dsh-*` peer 的插件（如 `dsh-claude-style@0.19.9`、`@jiesou/dsh-commandcode-go-provider@0.1.15`）时，pnpm 11 在自动安装 peer 合并区间时会把不等式边界的预发布标签剥掉（例如 `>=0.2.2-rc.1 <0.2.3-0` 变成 `>=0.2.2 <0.2.3`），导致 `ERR_PNPM_NO_MATCHING_VERSION`（即使改单段区间、标 `optional: true` 或通配符 `*` 仍会触发）。因此把 `peerDependencies` 中的 `@deepseek-ai/dsh-*` 改为与 `dsh.compatibility.dshReleases` 同步的精确版本析取，同时保持 `engines.dsh` 与 `dsh.compatibility.dsh` 为同通道区间（DSH 宿主准入只读 `engines.dsh`）；`tests/package.test.ts` 与 `scripts/verify-isolated-install.mjs` 同步守住这一契约并补入 `pnpm 11.28.5` 非空 profile 回归用例。
+
 - **2026-11-29 验证 `0.2.3-alpha.3`。** 宿主准入范围保持两条版本线。新增 Cordis `4.2.0-alpha.2`、Schemastery `3.20.0-alpha.2` 的精确配对，以及 React 19 可选 peer。默认 Web 仍提供既有设置、额度卡和聊天插槽。验证边界见[对接说明](../对接说明.md)。
 
 - **2026-11-22 适配 `0.2.3-alpha.2`。** 当前源码准入 `>=0.2.2-rc.1 <0.2.3-0 || >=0.2.3-alpha.2 <0.2.4-0`。前一分支配 Cordis `~4.1.0` 和 Schemastery `~3.19.0`，Alpha 分支配 `4.2.0-alpha.1` 和 `3.20.0-alpha.1`，开发锁文件使用 Alpha 配对。历史轮次里的开发底座、准入范围和记录数均按当时状态保留。见[对接说明](../对接说明.md)。
@@ -249,4 +251,3 @@ Task-specific reference moved from the former root `AGENTS.md`. All source and t
 
 1. `checkContextWindowBudget()` 在每个已声明引擎上通过发布产物与真实 `LlmRuntime` 验证三协议的 12 个场景：调大、调小、保留公布输出上限、程序化小数回落；同时核对模型元数据、默认及显式请求的实际输出数和成功终态。全局与按模型小数均须由真实配置结构拒绝。
 2. 网络响应与凭据仍为合成依赖；此检查不证明真实模型容量或浏览器交互质量。
-

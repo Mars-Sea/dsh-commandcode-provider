@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.19.3] - 2026-12-01
+
+### Added
+
+- Sync the model catalog with `command-code@1.93.5`: add `google/gemini-4-neon` and `thinkingmachines/inkling-2-mini`, update ZDR coverage for `z-ai/glm-5.3-flashx`, and retire `thinkingmachines/inkling-2-small:free`.
+- Redesign the sidebar quota card and add an in-panel plugin upgrade flow that survives client module reload.
+- Add streaming reasoning repetition-loop early-stop detection: abort degenerate reasoning-only loops early with `REASONING_LIMIT` so DSH retries immediately instead of burning the full 65,536-token cutoff (#137).
+
+### Fixed
+
+- Route models that advertise both `/chat/completions` and `/messages` (such as `deepseek/deepseek-v4.1-flash`, `deepseek/deepseek-v4-flash`, `moonshotai/Kimi-K3`, and `z-ai/glm-5.3-flash`) to Chat Completions instead of the Anthropic Messages translation layer, preventing DSML tool-call markup from leaking as plain text (#139, #140).
+- Declare `@deepseek-ai/dsh-*` `peerDependencies` as an exact-version disjunction of verified releases while keeping `engines.dsh` as a channel range, avoiding `pnpm 11.28.5` (DSH Desktop `0.2.2-rc.5`) stripping prerelease tags in non-empty profiles (#138).
+- Strip UTF-16 surrogate-range `pattern` regexes from tool parameter schemas on all transports and inline non-root local `$ref` pointers for Google/Gemini models.
+- Verify HTTP 401 rejections against `/alpha/whoami` before permanently marking an account key invalid, downgrading transient 401s on live keys to single-turn rotation.
+
 ## [0.19.2] - 2026-11-30
 
 ### Fixed

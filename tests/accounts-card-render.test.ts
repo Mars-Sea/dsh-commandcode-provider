@@ -31,6 +31,7 @@ import { USAGE_AUTO_RETRY_LIMIT, USAGE_AUTO_RETRY_MS, type UsagePageState } from
 import type { CommandCodeAccountsReport } from '../src/usage-wire.ts'
 import type { LoginPageState } from '../src/client/login.ts'
 import type { AccountEnrollmentController } from '../src/client/enrollment.ts'
+import type { PluginUpdateState, PluginUpdateTarget } from '../src/client/plugin-upgrade.ts'
 
 const { AccountsCard, CommandCodeSettingsPage } = await import('../src/client/section.tsx')
 
@@ -381,6 +382,11 @@ function makePageProps(current: () => SettingsPageState): ComponentProps<typeof 
     useCommandCodeSettings: <T,>(sel: (s: SettingsPageState) => T) => sel(current()),
     useCommandCodeUsage: <T,>(sel: (s: UsagePageState) => T) => sel(usageReady),
     useCommandCodeLogin: <T,>(sel: (s: LoginPageState) => T) => sel(loginIdle),
+    useCommandCodePluginNavigation: <T,>(select: (available: boolean) => T) => select(false),
+    useCommandCodePluginUpdate: <T,>(select: (update: PluginUpdateState) => T) => select({ phase: 'idle' }),
+    openPluginDetails: () => false,
+    findPluginUpdate: async () => undefined,
+    applyPluginUpdate: () => false,
     edit: () => {},
     resetField: () => {},
     save: () => {},
@@ -422,6 +428,71 @@ test('设置页只在成功打开用量分析后关闭宿主设置弹窗', () =>
   selected = true
   act(() => { action.props.onClick() })
   assert.deepEqual(calls, ['select', 'select', 'close'])
+  act(() => { root.unmount() })
+})
+
+test('插件详情独立跳转，设置内更新只有确认后才开始', async () => {
+  const calls: string[] = []
+  const target = { from: '1.0.0', version: '1.1.0', registry: 'https://registry.npmjs.org' }
+  let state = makeState()
+  let update: PluginUpdateState = { phase: 'idle' }
+  let allowed = true
+  const props = {
+    ...makePageProps(() => state),
+    useCommandCodePluginNavigation: <T,>(select: (available: boolean) => T) => select(true),
+    useCommandCodePluginUpdate: <T,>(select: (current: PluginUpdateState) => T) => select(update),
+    useRemoteAccess: () => allowed,
+    findPluginUpdate: async () => target,
+    applyPluginUpdate: (confirmed: PluginUpdateTarget) => {
+      assert.deepEqual(confirmed, target)
+      calls.push('update')
+      update = { phase: 'running', target, requestId: 'test', step: 'checking' }
+      return true
+    },
+    openPluginDetails: () => { calls.push('open'); return true },
+    close: () => { calls.push('close') },
+  }
+  let root!: ReactTestRenderer
+  const button = (key: string) => root.root.findAllByType('button').find(node => textOf(node.props.children) === key)
+  const showsStatus = (key: string) => root.root.findAllByProps({ role: 'status' }).some(node => textOf(node.props.children).includes(key))
+  await act(async () => { root = create(createElement(CommandCodeSettingsPage, props)) })
+  act(() => { button('pluginDetails')!.props.onClick() })
+  assert.deepEqual(calls, ['open', 'close'])
+
+  state = { ...state, dirty: true }
+  act(() => { root.update(createElement(CommandCodeSettingsPage, props)) })
+  assert.equal(button('pluginUpdateTo')!.props.disabled, true)
+  assert.equal(button('pluginDetails')!.props.disabled, false)
+  assert.ok(showsStatus('pluginSaveBeforeUpdate'))
+
+  state = { ...state, dirty: false, accountBusy: true }
+  act(() => { root.update(createElement(CommandCodeSettingsPage, props)) })
+  assert.equal(button('pluginUpdateTo')!.props.disabled, true)
+  assert.ok(showsStatus('pluginAccountBusyBeforeUpdate'))
+  state = { ...state, accountBusy: false }
+  act(() => { root.update(createElement(CommandCodeSettingsPage, props)) })
+
+  act(() => { button('pluginUpdateTo')!.props.onClick() })
+  assert.ok(button('pluginUpdateConfirm'))
+  act(() => { button('cancel')!.props.onClick() })
+  assert.equal(button('pluginUpdateConfirm'), undefined)
+  assert.deepEqual(calls, ['open', 'close'])
+
+  act(() => { button('pluginUpdateTo')!.props.onClick() })
+  allowed = false
+  act(() => { root.update(createElement(CommandCodeSettingsPage, props)) })
+  assert.equal(button('pluginUpdateConfirm')!.props.disabled, true)
+  assert.deepEqual(calls, ['open', 'close'])
+  allowed = true
+  await act(async () => { root.update(createElement(CommandCodeSettingsPage, props)) })
+  act(() => { button('pluginUpdateConfirm')!.props.onClick() })
+  assert.deepEqual(calls, ['open', 'close', 'update'])
+  assert.equal(button('pluginUpdateTo'), undefined)
+  assert.ok(showsStatus('pluginUpdateChecking'))
+
+  update = { phase: 'finished', target, outcome: 'restart-required' }
+  await act(async () => { root.update(createElement(CommandCodeSettingsPage, props)) })
+  assert.ok(showsStatus('pluginUpdateRestart'))
   act(() => { root.unmount() })
 })
 

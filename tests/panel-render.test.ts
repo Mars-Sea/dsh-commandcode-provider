@@ -54,6 +54,63 @@ test('the wide quota card exposes the current rate and switch while the rail sta
   act(() => { footer.update(createElement(CommandCodeFooterEntry, { ...footerProps, wide: false })) })
   assert.equal(footer.root.findByType('button').props['aria-describedby'], undefined)
   assert.equal(footer.root.findAllByProps({ id: description }).length, 0)
+  assert.equal(footer.root.findAllByProps({ className: 'ccp-railDot ccp-railDotPeak' }).length, 1)
+})
+
+test('the compact 2-col footer card places the plan badge after Command Code, tracks monthly in the ring, and keeps only 5h + weekly bars', t => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-11-27T08:30:00Z'))
+  const report = {
+    accounts: [{
+      id: 'acc-1',
+      label: 'Default',
+      configured: true,
+      active: true,
+      mark: '',
+      cooldownUntil: 0,
+      report: {
+        failures: [],
+        plan: { planId: 'pro', name: 'Pro', status: 'active', monthlyCredits: 50, currentPeriodStart: 0, currentPeriodEnd: 0 },
+        credits: {
+          monthlyCredits: 31.6,
+          purchasedCredits: 0,
+          freeCredits: 0,
+          fiveHour: { used: 2.52, cap: 3, exceeded: false, resetAt: 0 },
+          weekly: { used: 2.88, cap: 6, exceeded: false, resetAt: 0 },
+        },
+      },
+    }],
+  }
+  const footerProps = {
+    ...props(() => {}),
+    useCommandCodeUsage: <T,>(select: (state: import('../src/client/usage.ts').UsagePageState) => T) =>
+      select({ status: 'ready', report, error: undefined, fetchedAt: Date.now() }),
+    useCommandCodeSettings: <T,>(select: (state: SettingsPageState) => T) =>
+      select({ sidebarQuota: true, anyAccountConfigured: true } as SettingsPageState),
+    useCommandCodePrices: <T,>(select: (state: import('../src/client/prices.ts').SessionCostPricesState) => T) =>
+      select({ status: 'ready', table: { models: [], peakHours: [[1, 4]] }, error: undefined }),
+  }
+  let footer!: ReactTestRenderer
+  act(() => { footer = create(createElement(CommandCodeFooterEntry, { ...footerProps, wide: true })) })
+  t.after(() => act(() => { footer.unmount() }))
+
+  const button = footer.root.findByType('button')
+  assert.equal(button.props.className, 'ccp-foot ccp-footCaution')
+  const top = footer.root.findByProps({ className: 'ccp-footTop' })
+  const topClasses = top.children
+    .filter((child): child is import('react-test-renderer').ReactTestInstance => typeof child !== 'string')
+    .map(child => child.props.className)
+  const nameIdx = topClasses.indexOf('ccp-footName')
+  const planIdx = topClasses.indexOf('ccp-footPlan')
+  assert.ok(nameIdx >= 0 && planIdx === nameIdx + 1, 'plan badge must appear immediately after Command Code')
+  assert.deepEqual(footer.root.findByProps({ className: 'ccp-footPlan' }).children, ['Pro'])
+  assert.equal(footer.root.findAllByProps({ className: 'ccp-footCell' }).length, 2)
+  assert.equal(footer.root.findAllByProps({ className: 'ccp-footCell ccp-footCellSpan' }).length, 0)
+  // Ring tracks monthly credits (37% → dashoffset 45.55 * 0.63 = 28.697), not 5-hour (84%)
+  const circles = footer.root.findByProps({ className: 'ccp-glyph' }).findAllByType('circle')
+  assert.equal(circles.length, 2)
+  assert.equal(circles[1]!.props.strokeDashoffset, '28.696')
+  const cautionFill = footer.root.findByProps({ className: 'ccp-footFill ccp-footFillCaution' })
+  assert.equal(cautionFill.props.style.transform, 'scaleX(0.84)')
 })
 
 test('用量分析和返回按钮在宿主未提供浮层定位 Hook 时仍能渲染', async t => {

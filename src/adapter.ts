@@ -33,6 +33,7 @@ import { httpOrigin, transportFailureReason } from './transport-failure.ts'
 import { bilingual, MAX_TRUSTED_RESET_MS, parseProviderError, generateHttpError, parseRetryAfterMs, classifyAccountRejection, isUpgradeRequiredError, isMessagesPermissionRejection, type AccountRotationReason } from './provider-errors.ts'
 export type { AccountRotationReason } from './provider-errors.ts'
 import { ownedResponseStream, settleStreamResponse, responseIdentifiers, failureWithRequestId, type CommandCodeProtocol, type ResponseMetadata } from './stream-response.ts'
+import { inlineGoogleSchemaRefs, isGoogleModel, stripSurrogatePatterns } from './tool-schema.ts'
 
 import type { AttachmentStore, ImageAttachmentRef, RequestImageAttachment } from '@deepseek-ai/dsh-attachment'
 
@@ -146,7 +147,7 @@ type GenerateOptions = Omit<HarnessGenerateOptions, 'purpose'> & { purpose?: str
 // `tencent/hy4-preview` from its negated ZDR set, matching the catalog's flip to
 // `zdr:true`; that pair is the only snapshot movement on the wire side and is
 // recorded in `./capabilities.ts`.
-export const COMMAND_CODE_CLI_VERSION = '1.89.3'
+export const COMMAND_CODE_CLI_VERSION = '1.93.5'
 export const DEFAULT_API_BASE = 'https://api.commandcode.ai'
 
 /**
@@ -479,6 +480,7 @@ const SCHEMA_NORMALIZE_MAX_DEPTH = 4
  * stay identical for the life of a turn: identity is an exact key.
  */
 const TOOL_SCHEMA_CACHE = new WeakMap<object, Record<string, unknown>>()
+const GOOGLE_TOOL_SCHEMA_CACHE = new WeakMap<object, Record<string, unknown>>()
 
 /**
  * Whether a type-less node is object-shaped enough to be one with the type
@@ -593,12 +595,16 @@ function mergeCombinatorBranches(
  * `$ref`/combinator branches are reached through {@link normalizeToolParameters}
  * and are not memoized; only the root is asked for on a hot path.
  */
-function toolParametersSchema(parameters: unknown): Record<string, unknown> {
-  if (!isRecord(parameters)) return normalizeToolParameters(parameters, 0)
-  const cached = TOOL_SCHEMA_CACHE.get(parameters)
+function toolParametersSchema(parameters: unknown, model?: string): Record<string, unknown> {
+  const google = isGoogleModel(model)
+  const sanitize = (root: Record<string, unknown>): Record<string, unknown> =>
+    stripSurrogatePatterns(google ? inlineGoogleSchemaRefs(root) : root)
+  if (!isRecord(parameters)) return sanitize(normalizeToolParameters(parameters, 0))
+  const cache = google ? GOOGLE_TOOL_SCHEMA_CACHE : TOOL_SCHEMA_CACHE
+  const cached = cache.get(parameters)
   if (cached !== undefined) return cached
-  const normalized = normalizeToolParameters(parameters, 0)
-  TOOL_SCHEMA_CACHE.set(parameters, normalized)
+  const normalized = sanitize(normalizeToolParameters(parameters, 0))
+  cache.set(parameters, normalized)
   return normalized
 }
 
@@ -2321,7 +2327,7 @@ async function buildCliBody(
         type: 'function',
         name: tool.name,
         description: tool.description,
-        input_schema: toolParametersSchema(tool.parameters),
+        input_schema: toolParametersSchema(tool.parameters, options.model),
       })),
       system: cliSystem(facts.systemText),
       // Omitted entirely when the user asked for it (issue #74): an absent
@@ -2351,7 +2357,7 @@ async function buildOpenAIBody(
     function: {
       name: tool.name,
       description: tool.description,
-      parameters: toolParametersSchema(tool.parameters),
+      parameters: toolParametersSchema(tool.parameters, options.model),
     },
   }))
   return {
@@ -2438,7 +2444,7 @@ async function buildMessagesBody(
     // The gateway rejects a tool whose root schema is not `type: 'object'`
     // (`tools.0.custom.input_schema.type: Field required`), so the same
     // normalization the other transports use applies here.
-    input_schema: toolParametersSchema(tool.parameters),
+    input_schema: toolParametersSchema(tool.parameters, options.model),
   }))
   if (tools.length > 0) {
     // The last declaration is the one that closes the cached tools prefix;
@@ -3291,6 +3297,25 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
   }
 
   /**
+   * 401 二次核实：在把账户永久标为 `invalid-credential` 之前直连查一次 `/alpha/whoami`（不走共享缓存）。
+   * 仅当 whoami 明确返回 2xx 时判定密钥仍然有效，避免偶发网关 401 误伤正常账号。
+   */
+  private async isAccountKeyAlive(
+    apiBase: string,
+    apiKey: string,
+    timeoutMs: number,
+    signal: AbortSignal | undefined,
+  ): Promise<boolean> {
+    if (signal?.aborted) return false
+    try {
+      const answer = await this.accountJsonGet(apiBase, apiKey, '/alpha/whoami', Math.min(timeoutMs, 5_000), false)
+      return answer.status >= 200 && answer.status < 300 && answer.record !== undefined
+    } catch {
+      return false
+    }
+  }
+
+  /**
    * The billing facts behind the picker's plan filter, mirroring the CLI's
    * `createBilling` flow: whoami yields the org id, then the subscriptions
    * and credits endpoints answer in parallel. The plan id is honored only
@@ -3990,7 +4015,17 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
           && options.signal?.aborted !== true
           && tried.size < MAX_ACCOUNT_ROTATIONS
         ) {
-          const next = await rotate(apiKey, rejection.reason, connection, options.model, {
+          let rotationReason = rejection.reason
+          if (rotationReason === 'invalid-credential') {
+            const alive = await this.isAccountKeyAlive(
+              connection.apiBase,
+              apiKey,
+              connection.requestTimeoutMs,
+              options.signal,
+            )
+            if (alive) rotationReason = 'unavailable'
+          }
+          const next = await rotate(apiKey, rotationReason, connection, options.model, {
             tried: [...tried],
             ...(rejection.resetAtMs !== undefined && { resetAtMs: rejection.resetAtMs }),
           })
