@@ -62,6 +62,7 @@ export type SettingsCommandCodeKey =
   | 'accountDefault'
   | 'modelSearchPlaceholder'
   | 'modelSearchEmpty'
+  | 'modelSearchClear'
   | 'modelSelectAll'
   | 'modelDeselectAll'
   | 'modelInvertSelection'
@@ -319,6 +320,7 @@ export const zh: Record<SettingsCommandCodeKey, string> = {
   accountDefault: '默认账户',
   modelSearchPlaceholder: '搜索模型…',
   modelSearchEmpty: '没有匹配的模型。',
+  modelSearchClear: '清除搜索',
   modelSelectAll: '全选当前列表（{count}）',
   modelDeselectAll: '取消全选（{count}）',
   modelInvertSelection: '反选当前列表（{count}）',
@@ -599,6 +601,7 @@ export const en: Record<SettingsCommandCodeKey, string> = {
   accountDefault: 'Default account',
   modelSearchPlaceholder: 'Search models…',
   modelSearchEmpty: 'No matching models.',
+  modelSearchClear: 'Clear search',
   modelSelectAll: 'Select all ({count})',
   modelDeselectAll: 'Deselect all ({count})',
   modelInvertSelection: 'Invert selection ({count})',

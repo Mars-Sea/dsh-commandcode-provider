@@ -1028,6 +1028,58 @@ test('显示全部覆盖继承的隐藏开关，目录失败保留旧模型且�
   assert.equal(controller.state().visibleModelsAll, false)
 })
 
+test('显示全部下取消全选收敛为「一个都不显示」，保存写空白名单与全 false 开关', async () => {
+  // 自定义显示范围卡片的批量操作（取消全选、以及反选到空）此前都落进空白名单，
+  // 而空白名单的含义恰恰是「显示全部」：点击后复选框当场重新全选，范围反而从
+  // 「几个模型」放宽成「全部」，看起来像按钮没反应。
+  const scope = makeScope({})
+  const api = makeApi({ models: async () => ({ ok: true, value: { models: [
+    { id: 'a', name: 'A' }, { id: 'b', name: 'B' },
+  ] } }) })
+  const { controller } = makeController({ scope, api })
+  await flush()
+  assert.equal(controller.state().visibleModelsAll, true)
+  assert.deepEqual(controller.state().visibleModels, ['a', 'b'])
+
+  controller.hideAllVisibleModels()
+  assert.equal(controller.state().visibleModelsAll, false)
+  assert.deepEqual(controller.state().visibleModels, [])
+  assert.equal(controller.state().dirty, true)
+  await controller.save()
+  assert.equal(controller.state().failed, false)
+  assert.equal(controller.state().dirty, false)
+  // 白名单为空 + 逐模型 false：与终端设置页取消最后一个复选框写下的形态一致。
+  assert.deepEqual(scope.state.value.visibleModels, [])
+  assert.deepEqual(scope.state.value.modelVisibility, { a: false, b: false })
+  for (const id of ['a', 'b']) {
+    assert.equal(modelIsVisible(id, scope.state.value.visibleModels as string[], scope.state.value.modelVisibility), false)
+  }
+  // 这个形态只钉住目录里已有的 id：将来目录新增的模型没有 false 开关，会重新可见
+  // ——与终端设置页逐个取消复选框得到的状态完全相同（空白名单 + 已知 id 全 false），
+  // 设置里没有能表达「连将来的模型也不显示」的键。
+  assert.equal(modelIsVisible('later-model', scope.state.value.visibleModels as string[], scope.state.value.modelVisibility), true)
+  await scope.set('visibleModels', [])
+  assert.deepEqual(controller.state().visibleModels, [])
+  assert.equal(controller.state().visibleModelsAll, false)
+
+  // 「显示全部」一键恢复，并重新对将来的新模型生效。
+  controller.clearVisibleModels()
+  await controller.save()
+  assert.equal(controller.state().visibleModelsAll, true)
+  assert.deepEqual(scope.state.value.modelVisibility, { a: true, b: true })
+  assert.equal(modelIsVisible('later-model', scope.state.value.visibleModels as string[], scope.state.value.modelVisibility), true)
+})
+
+test('目录为空时拒绝收敛为「一个都不显示」', async () => {
+  // 没有目录就没有可写 false 的 id，空数组会保存成相反的「显示全部」。
+  const { controller } = makeController({ scope: makeScope({}), api: makeApi({ models: async () => ({ ok: false }) }) })
+  await flush()
+  assert.deepEqual(controller.state().catalogModels, [])
+  controller.hideAllVisibleModels()
+  assert.equal(controller.state().visibleModelsAll, true)
+  assert.equal(controller.state().dirty, false)
+})
+
 test('目录加载后显示全部实际勾选全部，保存冲突保留模型草稿', async () => {
   const scope = makeScope({})
   const api = makeApi({ models: async () => ({ ok: true, value: { models: [

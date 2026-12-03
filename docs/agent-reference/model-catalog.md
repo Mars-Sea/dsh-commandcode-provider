@@ -542,6 +542,57 @@ Task-specific reference moved from the former root `AGENTS.md`. All source and t
   behavior is unchanged. Protocol remains `not-verified`: no authenticated, paid-generation
   or browser-render probe was run. Evidence in `/tmp/commandcode-check-20261130/`.
 
+  **Follow-up check (2026-12-03, CLI 1.93.5 → 1.94.0):** npm `latest` advances to `1.94.0`.
+  The website changelog lists CLI 1.93.6 (`/autocompact`, a per-model or global
+  auto-compaction point; `cmd acp` reports each turn's own tokens and the usage-limit window
+  with `resetsAt`) and 1.94.0 (sessions on the same machine can find and message each other;
+  `ctrl+o` at sign-in starts the CLI without an account for BYOK providers; a fix for a
+  project folder steering the CLI before it is trusted). All 13 public sources fetched with
+  0 errors. The docs sidebar also gains Artifacts, MOAT membership, Studio, Cloud Beta,
+  `/design`, `/goal`, `/loop`, Remote control and Harness Engineering pages — navigation
+  only, no model, plan or pricing data behind them. A static diff of the two CLI artifacts
+  finds no added/removed provider route, header or chat-wire literal, no bundled effort map
+  (rows remain the artifact-side source) and no subscription movement, so the header bump is
+  bookkeeping.
+
+  The catalog moves 105 → 107 default rows and 112 → 125 `?view=client` rows (18 client-only
+  ids, the standing `:free`/stealth set plus `stepfun/Step-5-Preview`). Four rows change:
+  three enter the picker-facing tables and one is retired.
+
+  - `stepfun/Step-5` — GOAT, 1,000,000 context, `["text","image"]`, efforts
+    `low/medium/high/xhigh/max`, `zdr:false` (ZDR union 20 → 21).
+  - `zai-org/GLM-5.4` — GOAT, 1,000,000 context, `["text","image"]`, efforts `low/high/max`,
+    `zdr:true`.
+  - `amazon/ergo-1.0` — the first `amazon/` row: Go, 1,048,576 context, **text only**, efforts
+    `low/medium/high/xhigh/max`, `zdr:true`.
+  - `stepfun/Step-5-Preview` — RETIRED to `hidden:true` in `?view=client` and gone from the
+    default view, the pricing page, the models docs page and all four plan pages, so it leaves
+    `KNOWN_EFFORTS`, `KNOWN_IMAGE_MODELS` and `KNOWN_PLANS` (its paid graduation replaces it one
+    tier higher, at GOAT). It **keeps** its `KNOWN_NON_ZDR_MODELS` entry: both sources still
+    serve `zdr:false`, and retirement is not coverage evidence.
+
+  Subscription maps, deal membership (the Qwen 3.7 Max 50% deal is upstream but expired
+  2026-06-22) and peak-pricing membership with its 01–04 & 06–10 UTC windows are unchanged.
+  Both generated tables follow: `sync-model-prices.mjs` rewrites 107 rows (three additions, and
+  `step-5` replaces `step-5-preview` with cache read `$0.1`), and `sync-output-limits.mjs` writes
+  92 ceilings from 107 ids. That run also surfaced a pre-existing drift unrelated to this
+  release: `inclusionai/ling-3.1-flash-1019` lost its unanimous models.dev vote (two providers,
+  two values) and would have been dropped from the ceiling table while still live, so it is now
+  pinned in `MANUAL_CEILINGS` at 262144 — the `?view=client` catalog's own `maxOutputTokens` for
+  that id — per decision record chapter 7 item 4. The manual branch of that generator had never
+  been exercised and returned a bare number where `renderTable()` expects `{ value, via }`,
+  writing `['id', undefined]`; it now returns the documented shape.
+
+  The 100 review items are the standing set (78 alias candidates, 5 peak schedules, 4
+  dynamic-visibility rows, 4 deal-term checks, 2 unrepresented plans, plus
+  catalog/pricing-vs-Go and manual-check notes), not new upstream removals. The upstream
+  extractor needed one fix before this check could complete: 1.94.0 inlines a first-use enum
+  alias as `X_ = (Q_ = {…}).MEMBER`, which the parser reported as `Unsupported static member
+  access` and aborted the whole artifact read; `deref` now unwraps an assignment expression's
+  right side, with a fixture in `tests/extract-cli.test.mjs`. Protocol remains
+  `not-verified`: no authenticated, paid-generation or browser-render probe was run. Evidence in
+  `/tmp/cc-check-20261203-153538/`.
+
   - `KNOWN_EFFORTS` — model → selectable reasoning-effort levels. Authoritative source is the live
     `?view=client` catalog's `reasoningEfforts` (since command-code@1.82.4 the CLI no longer keeps this map
     bundled — `getSupportedEfforts()` resolves it through the catalog, whose embedded bootstrap snapshot

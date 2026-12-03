@@ -6931,7 +6931,12 @@ test('known efforts snapshot covers the models the catalog advertises', () => {
   assert.deepEqual(KNOWN_EFFORTS['MiniMaxAI/MiniMax-M3'], ['low', 'medium', 'high'])
   assert.ok(!KNOWN_EFFORTS['inclusionai/ling-3.0-flash-sante:free'])
   assert.deepEqual(KNOWN_EFFORTS['moonshotai/Kimi-K3'], ['low', 'high', 'max'])
-  assert.deepEqual(KNOWN_EFFORTS['stepfun/Step-5-Preview'], ['low', 'medium', 'high'])
+  assert.equal(KNOWN_EFFORTS['stepfun/Step-5-Preview'], undefined)
+  // 2026-12-03 (command-code@1.94.0): Ergo 1.0 and the paid Step 5 both take the
+  // full five-level set, while GLM-5.4 stops at low/high/max.
+  assert.deepEqual(KNOWN_EFFORTS['amazon/ergo-1.0'], ['low', 'medium', 'high', 'xhigh', 'max'])
+  assert.deepEqual(KNOWN_EFFORTS['stepfun/Step-5'], ['low', 'medium', 'high', 'xhigh', 'max'])
+  assert.deepEqual(KNOWN_EFFORTS['zai-org/GLM-5.4'], ['low', 'high', 'max'])
   assert.deepEqual(KNOWN_EFFORTS['xai/grok-4.7'], ['low', 'medium', 'high', 'xhigh'])
   assert.ok(!KNOWN_EFFORTS['xiaomi/mimo-v2.6-flash'])
   assert.ok(!KNOWN_EFFORTS['xiaomi/mimo-v2.6-pro'])
@@ -7142,7 +7147,12 @@ test('known image models snapshot has stable anchor entries', () => {
   assert.ok(KNOWN_IMAGE_MODELS.has('deepseek/deepseek-v4.1-flash-fast'))
   assert.ok(KNOWN_IMAGE_MODELS.has('gpt-6-astra'))
   assert.ok(KNOWN_IMAGE_MODELS.has('xai/grok-4.7'))
-  assert.ok(KNOWN_IMAGE_MODELS.has('stepfun/Step-5-Preview'))
+  assert.ok(!KNOWN_IMAGE_MODELS.has('stepfun/Step-5-Preview'))
+  // 2026-12-03 (command-code@1.94.0): the Step 5 graduation keeps image input,
+  // GLM-5.4 arrives with it, and Ergo 1.0 is the launch's one text-only row.
+  assert.ok(KNOWN_IMAGE_MODELS.has('stepfun/Step-5'))
+  assert.ok(KNOWN_IMAGE_MODELS.has('zai-org/GLM-5.4'))
+  assert.ok(!KNOWN_IMAGE_MODELS.has('amazon/ergo-1.0'))
   assert.ok(KNOWN_IMAGE_MODELS.has('xiaomi/mimo-v2.6-flash'))
   assert.ok(KNOWN_IMAGE_MODELS.has('xiaomi/mimo-v2.6-pro'))
   assert.ok(KNOWN_IMAGE_MODELS.has('xiaomi/mimo-v2.6-pro-ultraspeed'))
@@ -7218,7 +7228,12 @@ test('known plan snapshot tiers models by the official plan pages', () => {
   assert.equal(KNOWN_PLANS['mistral/mistral-large-4'], 'go')
   // command-code@1.79.0; the free Glyph Cluster preview is on every tier too.
   assert.equal(KNOWN_PLANS['stealth/glyph-cluster:free'], 'go')
-  assert.equal(KNOWN_PLANS['stepfun/Step-5-Preview'], 'go')
+  assert.equal(KNOWN_PLANS['stepfun/Step-5-Preview'], undefined)
+  // 2026-12-03 (command-code@1.94.0): Ergo 1.0 is Go, and both new Vision rows
+  // start one tier higher at GOAT.
+  assert.equal(KNOWN_PLANS['amazon/ergo-1.0'], 'go')
+  assert.equal(KNOWN_PLANS['stepfun/Step-5'], 'goat')
+  assert.equal(KNOWN_PLANS['zai-org/GLM-5.4'], 'goat')
   assert.equal(KNOWN_PLANS['xiaomi/mimo-v2.6-flash'], 'go')
   assert.equal(KNOWN_PLANS['xiaomi/mimo-v2.6-pro'], 'go')
   // Both retired stealth previews are out of the plan snapshot as well.
@@ -7635,7 +7650,7 @@ test('CLI version and API base constants are stable', () => {
   // record — what each upstream version added and what was re-verified unchanged — lives
   // in CHANGELOG.md (whose newest published entry may lag the pinned constant); this
   // assertion pins the constant only.
-  assert.equal(COMMAND_CODE_CLI_VERSION, '1.93.5')
+  assert.equal(COMMAND_CODE_CLI_VERSION, '1.94.0')
   assert.equal(DEFAULT_API_BASE, 'https://api.commandcode.ai')
 })
 
@@ -9714,6 +9729,14 @@ test('every new-arrival model carries an output ceiling or is left to runtime le
   assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('gpt-6.2-astra'), 128_000)
   assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('gpt-6.2-sol'), 128_000)
   assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('tencent/hy4'), undefined)
+  // 2026-12-03 (1.94.0 sync): all three new rows resolve from their vendor's own
+  // models.dev entry — 131 072 for Ergo 1.0 and GLM-5.4, 65 536 for Step 5 — and
+  // the retired `stepfun/Step-5-Preview` id left this generated table with
+  // `KNOWN_PLANS` (its 65 536 row moved to the paid graduation).
+  assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('amazon/ergo-1.0'), 131_072)
+  assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('stepfun/Step-5'), 65_536)
+  assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('zai-org/GLM-5.4'), 131_072)
+  assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('stepfun/Step-5-Preview'), undefined)
   // Crouton Alpha's 943 718 row did NOT survive the 2026-11-10 check: models.dev
   // renamed its entries to `crouton-alpha-free` and files 270 000, so the
   // generator found neither a vendor row nor a unanimous one and left the id to

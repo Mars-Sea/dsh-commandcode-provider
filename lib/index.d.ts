@@ -55,7 +55,7 @@ declare const DEFAULT_MAX_OUTPUT_TOKENS = 131072;
 type GenerateOptions$1 = Omit<GenerateOptions, 'purpose'> & {
   purpose?: string;
 };
-declare const COMMAND_CODE_CLI_VERSION = "1.93.5";
+declare const COMMAND_CODE_CLI_VERSION = "1.94.0";
 declare const DEFAULT_API_BASE = "https://api.commandcode.ai";
 /**
  * The output budget this bundle asks for, and the ceiling it will never exceed.
@@ -1322,7 +1322,12 @@ declare const KNOWN_THINKING_MODELS: ReadonlySet<string>;
  * tracks the default view's 96 ids, 58 of them Go. The only removals since
  * 1.49.0 are the two retired stealth previews (Pixel Canary at 1.73.1, Space
  * Bunny Alpha at 1.74.3), Ling 3.0 Flash Sante (2026-10-16), the retired Cat
- * Jam preview (2026-10-20) and the free Laguna S 2.1 row (2026-11-06).
+ * Jam preview (2026-10-20), the free Laguna S 2.1 row (2026-11-06) and the
+ * `stepfun/Step-5-Preview` row (2026-12-03, superseded by its paid GOAT-tier
+ * graduation). The 2026-12-03 check (command-code@1.94.0) adds three rows and
+ * retires one: `amazon/ergo-1.0` at Go (text only), `stepfun/Step-5` and
+ * `zai-org/GLM-5.4` at GOAT (both Vision) — so the map tracks the default
+ * view's 107 ids, 62 of them paid Go plus 2 free.
  * Per-entry tags below name the releases that added or moved each row.
  *
  * The Provider API exposes no plan metadata, so this snapshot is the source of

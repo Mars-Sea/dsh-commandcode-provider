@@ -511,6 +511,7 @@ function applyClientSurfaces(
     setAccountModels: (target: string, ids: string[]) => controller.setAccountModels(target, ids),
     editVisibleModels: (ids: string[]) => controller.editVisibleModels(ids),
     clearVisibleModels: () => controller.clearVisibleModels(),
+    hideAllVisibleModels: () => controller.hideAllVisibleModels(),
     editContextWindowOverrides: (next: Record<string, string>) => controller.editContextWindowOverrides(next),
     editModelNames: (next: Record<string, string>) => controller.editModelNames(next),
   })

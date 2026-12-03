@@ -477,8 +477,15 @@ export class CommandCodeSettingsController {
   private readonly writer: SettingsWriter
   private saveResult: SettingsWriteResult | undefined
   private accountResult: SettingsWriteResult | undefined
-  /** Staged visible-model allowlist (undefined = no draft). */
-  private visibleModelsDraft: string[] | undefined = undefined
+  /**
+   * Staged visible-model selection. Three states, because the persisted model
+   * has only two ways to say "everything": `undefined` = no draft; `null` =
+   * NOTHING visible (an empty allowlist would read as "show all", so this is
+   * written as per-model `modelVisibility` false flags instead); an array = the
+   * explicit allowlist, where `[]` is the "show all" state the card's own
+   * button stages.
+   */
+  private visibleModelsDraft: string[] | null | undefined = undefined
   /** Staged per-model context-length overrides as raw text (undefined = no draft, issue #86). */
   private contextWindowOverridesDraft: Record<string, string> | undefined = undefined
   /** Staged per-model display names as raw text (undefined = no draft, issue #121). */
@@ -581,7 +588,9 @@ export class CommandCodeSettingsController {
       pendingCredentialCleanup: this.cleanupRefs().filter((ref) => !this.enrollmentRefs(true).includes(ref)),
       accountEnrollmentRefs: this.enrollmentRefs(false),
       visibleModels: this.effectiveVisibleModels(),
-      visibleModelsAll: this.visibleModelsDraft === undefined ? this.storedShowsAll() : this.visibleModelsDraft.length === 0,
+      visibleModelsAll: this.visibleModelsDraft === undefined
+        ? this.storedShowsAll()
+        : Array.isArray(this.visibleModelsDraft) && this.visibleModelsDraft.length === 0,
       contextWindow: this.field('contextWindow'),
       maxOutputTokens: this.field('maxOutputTokens'),
       contextWindowOverrides: this.effectiveContextWindowOverrides(),
@@ -685,7 +694,7 @@ export class CommandCodeSettingsController {
     this.saveResult = undefined
     // 入队先于通知订阅者，避免通知回调发起的后续操作插队。
     const completion = this.writer.submit({ kind: 'save', ops,
-      ...(visibleDirty ? { visibleModels: submittedVisible ?? [] } : {}),
+      ...(visibleDirty ? { visibleModels: submittedVisible ?? [], ...(submittedVisible === null ? { visibleModelsHidden: this.catalogModels.map((model) => model.id) } : {}) } : {}),
       ...(contextOverridesDirty ? { contextWindowOverrides: contextOverrides.values } : {}),
       ...(modelNamesDirty ? { modelNames } : {}),
       ...(typeof key === 'string' ? { key } : {}),
@@ -710,7 +719,10 @@ export class CommandCodeSettingsController {
     return outcome
   }
 
-  /** Stage the visible-model allowlist (multi-select). */
+  /** Stage the visible-model allowlist (multi-select). An empty list is NOT
+   * "hide everything" — that is {@link hideAllVisibleModels}; `[]` here is the
+   * "show all" state the card's own button stages, and the stale-cleanup action
+   * legitimately lands on it when every selected id turned out to be retired. */
   editVisibleModels(models: string[]): void {
     this.visibleModelsDraft = [...models]
     this.failed = false
@@ -721,6 +733,24 @@ export class CommandCodeSettingsController {
   /** Stage "show all models" (clears the allowlist). */
   clearVisibleModels(): void {
     this.visibleModelsDraft = []
+    this.failed = false
+    this.saveResult = undefined
+    this.publish()
+  }
+
+  /**
+   * Stage "no model visible": the deselected end of the card's batch actions.
+   * The allowlist alone cannot say it (empty allowlist means the opposite), so
+   * the save writes every catalog id's `modelVisibility` false alongside it —
+   * the same representation the terminal settings page produces when its last
+   * checkbox is cleared.
+   */
+  hideAllVisibleModels(): void {
+    // Without a catalog there is no id to write false, and an empty allowlist
+    // would mean the opposite of what was asked; refusing beats staging a
+    // state that saves as "show all".
+    if (this.catalogModels.length === 0) return
+    this.visibleModelsDraft = null
     this.failed = false
     this.saveResult = undefined
     this.publish()
@@ -1088,6 +1118,7 @@ export class CommandCodeSettingsController {
 
   private effectiveVisibleModels(): string[] {
     if (this.visibleModelsDraft === undefined) return this.storedVisibleModels()
+    if (this.visibleModelsDraft === null) return []
     return this.visibleModelsDraft.length === 0
       ? this.catalogModels.map((model) => model.id)
       : this.visibleModelsDraft
@@ -1095,6 +1126,7 @@ export class CommandCodeSettingsController {
 
   private visibleModelsDirty(): boolean {
     if (this.visibleModelsDraft === undefined) return false
+    if (this.visibleModelsDraft === null) return this.storedShowsAll() || this.storedVisibleModels().length > 0
     if (this.visibleModelsDraft.length === 0) return !this.storedShowsAll()
     return this.storedShowsAll() || !sameModels(this.visibleModelsDraft, this.storedVisibleModels())
   }

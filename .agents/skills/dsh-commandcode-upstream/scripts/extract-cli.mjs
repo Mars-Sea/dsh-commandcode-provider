@@ -41,6 +41,11 @@ export function extract(file, repo, local = false) {
   }
   function deref(n, seen = new Set()) {
     if (ts.isAsExpression(n) || ts.isParenthesizedExpression(n) || ts.isSatisfiesExpression(n)) return deref(n.expression, seen);
+    // The bundler inlines a first-use enum alias as `X_ = (Q_ = {...}).MEMBER`
+    // (command-code@1.94.0). The object literal is the assignment's right side,
+    // so unwrap it here instead of failing on a container that is not an
+    // identifier — the value of an assignment expression IS its right side.
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken) return deref(n.right, seen);
     if (!ts.isIdentifier(n)) return n;
     const symbol = checker.getSymbolAtLocation(n), values = bindings.get(symbol);
     if (!values || values.length !== 1 || seen.has(symbol)) throw Error(`Unresolved/ambiguous binding: ${n.text}`);

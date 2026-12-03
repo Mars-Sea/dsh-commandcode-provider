@@ -128,14 +128,28 @@ const normalizeId = (id) => id.toLowerCase().replace(/[^a-z0-9]/g, '')
  *   so `OFFICIAL_PROVIDERS.inclusionai` resolves to nothing and the
  *   vendor-first rule falls through; (b) the third-party rows are no longer
  *   unanimous — `kilo`, `novita-ai` and `openrouter` file 32768 while `vercel`
- * The map is currently empty: its only entry, `inclusionai/ling-3.0-flash-sante:free`
- * (pinned at 32768 because it had lost both its vendor row and its unanimous
- * third-party vote), left the live catalog with the 1.82.4 catalog migration on
- * 2026-10-16 and is absent from the 1.82.4 artifact's embedded snapshot too. The
- * map stays because the rule it encodes is still needed — a live model whose
- * ceiling cannot be resolved must be pinned rather than defaulted.
+ * The map went empty on 2026-10-16: its only entry,
+ * `inclusionai/ling-3.0-flash-sante:free` (pinned at 32768 because it had lost
+ * both its vendor row and its unanimous third-party vote), left the live catalog
+ * with the 1.82.4 catalog migration and is absent from the 1.82.4 artifact's
+ * embedded snapshot too. The map stays because the rule it encodes is still
+ * needed — a live model whose ceiling cannot be resolved must be pinned rather
+ * than defaulted.
+ *
+ * - `inclusionai/ling-3.1-flash-1019` (2026-12-03 check) is the rule firing
+ *   again. The id resolved on its own as a unanimous 262144 until this run, when
+ *   models.dev's rows for it started disagreeing (two providers, two values), so
+ *   rule 3 abstains. The model is still live — Go-tier in `KNOWN_PLANS`, paid,
+ *   served in both catalog views — and the endpoint states its own ceiling: the
+ *   `?view=client` catalog publishes `maxOutputTokens: 262144` for this id. That
+ *   is the figure the vendor sells, so it is pinned rather than left to the
+ *   runtime default (131072), which would have silently halved this model's
+ *   answers. Re-check the catalog field, not models.dev, if this row needs
+ *   revisiting.
  */
-const MANUAL_CEILINGS = {}
+const MANUAL_CEILINGS = {
+  'inclusionai/ling-3.1-flash-1019': 262144,
+}
 
 /** The vendor namespace of a catalog id, or its family for a bare one. */
 function namespaceOf(id) {
@@ -214,7 +228,10 @@ function collectOutputs(catalog, id) {
  */
 function resolveCeiling(catalog, id) {
   const manual = MANUAL_CEILINGS[id]
-  if (manual !== undefined) return manual
+  // Same `{ value, via }` shape as every other rule: `renderTable` writes both
+  // halves of the row, so returning the bare number here silently printed
+  // `undefined` for the value AND the evidence comment.
+  if (manual !== undefined) return { value: manual, via: 'hand-recorded, see MANUAL_CEILINGS' }
   const official = officialCeiling(catalog, id)
   if (official !== undefined) return official
   const outputs = collectOutputs(catalog, id)

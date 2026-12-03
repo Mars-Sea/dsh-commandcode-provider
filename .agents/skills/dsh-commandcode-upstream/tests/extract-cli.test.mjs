@@ -78,6 +78,19 @@ test('a catalog-backed getSupportedEfforts yields the registry rows instead of f
   assert.match(result.effortError, /Missing\/ambiguous effort map/);
 });
 
+test('an inline enum alias `X = (E = {...}).MEMBER` resolves to the member value (command-code@1.94.0)', () => {
+  // 1.94.0 inlines the first-use enum alias as an assignment inside the member
+  // access's receiver — `provider: Q_.ANTHROPIC` in the registry rows, with
+  // `X_ = (Q_ = {ANTHROPIC: 'anthropic', ...}).VERCEL_AI_GATEWAY` alongside it.
+  // Failing to unwrap the assignment reported `Unsupported static member access`
+  // and lost the whole artifact, including the effort and ZDR evidence.
+  const aliasFixture = fixture
+    .replace("const sharedId = 'premium';", "const sharedId = 'premium';\nconst X_ = (E_ = {OPEN:'open', CLOSED:sharedId}).CLOSED;")
+    .replace("CLOSED: {id:sharedId, name:'Premium', inputModalities:['text','image'], provider:'other'", "CLOSED: {id:X_, name:'Premium', inputModalities:['text','image'], provider:'other'");
+  const result = run(aliasFixture);
+  assert.equal(result.models[1].id, 'premium');
+});
+
 test('unknown computed effort expressions fail and are never executed', () => {
   assert.throws(()=>run(fixture.replace("const levels = ['low', 'high']", "const levels = (()=>{throw Error('EXECUTED')})()")), /Unsupported static expression/);
 });

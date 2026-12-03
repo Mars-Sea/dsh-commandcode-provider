@@ -19,15 +19,46 @@ export const Button = forwardRef(function Button(
   )
 })
 
-/** Render the menu's item labels, plus whatever the caller anchors inside it. */
-export function Menu({ items = [], footer = [], anchor, children }) {
+/**
+ * Render the menu's item labels, plus whatever the caller anchors inside it.
+ * Items are clickable so a rendered tree can drive the real `onSelect` branch —
+ * the batch entries of the model multi-select live only there.
+ */
+export function Menu({ items = [], footer = [], anchor, children, onSelect, search }) {
   const labels = [...items, ...footer].map((item, index) =>
     createElement(
       'span',
-      { key: item?.id ?? String(index), 'data-cc-menu-item': true },
+      {
+        key: item?.id ?? String(index),
+        'data-cc-menu-item': true,
+        onClick: () => onSelect?.(item?.id),
+      },
       item?.text ?? item?.label ?? '',
     ))
-  return createElement('span', { 'data-cc-menu': true }, anchor ?? null, labels, children)
+  // The real panel owns its search field (value binding, clear button, empty
+  // state); mirror that contract so a rendered tree can drive it.
+  const searchField = search === undefined ? null : createElement(
+    'span',
+    { 'data-cc-menu-search': true },
+    createElement('input', {
+      type: 'search',
+      'data-cc-search-input': true,
+      'aria-label': search.label,
+      placeholder: search.label,
+      value: search.value,
+      onChange: (event) => search.onChange(event.target.value),
+    }),
+    search.clearLabel === undefined ? null : createElement('button', {
+      type: 'button',
+      'data-cc-search-clear': true,
+      'aria-label': search.clearLabel,
+      onClick: () => search.onChange(''),
+    }),
+    search.emptyMessage !== undefined && items.length === 0
+      ? createElement('span', { 'data-cc-search-empty': true }, search.emptyMessage)
+      : null,
+  )
+  return createElement('span', { 'data-cc-menu': true }, anchor ?? null, searchField, labels, children)
 }
 
 /** Render the semantic state so a rendered tree can assert the dot it got. */

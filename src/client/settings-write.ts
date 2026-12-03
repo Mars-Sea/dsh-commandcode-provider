@@ -36,7 +36,7 @@ export interface SettingsWriteResult {
 }
 
 export type SettingsWriteIntent =
-  | { kind: 'save'; ops: readonly SettingsPathOp[]; visibleModels?: readonly string[]; contextWindowOverrides?: Record<string, number>; modelNames?: Record<string, string>; key?: string }
+  | { kind: 'save'; ops: readonly SettingsPathOp[]; visibleModels?: readonly string[]; visibleModelsHidden?: readonly string[]; contextWindowOverrides?: Record<string, number>; modelNames?: Record<string, string>; key?: string }
   | { kind: 'rename'; ref: string; label: string }
   | { kind: 'remove' | 'cleanup'; ref: string }
   | { kind: 'key'; target: string; value?: string }
@@ -104,12 +104,17 @@ export class SettingsWriter {
     const ops = owned.kind === 'save' ? [...owned.ops] : []
     if (owned.kind === 'save' && owned.visibleModels !== undefined) {
       const list = [...owned.visibleModels]
+      // 白名单为空本身表示「显示全部」，所以「一个都不显示」只能由逐模型开关表达：
+      // `visibleModelsHidden` 给出要显式置 false 的模型（页面传当前目录），此时
+      // 白名单同样清空——两个字段一起写，单独写哪一个都会退化成「显示全部」。
+      const hidden = owned.visibleModelsHidden
       const keys = new Set<string>()
       for (const layer of [snapshot.base, snapshot.user, snapshot.value]) {
         for (const id of Object.keys(readVisibility(record(layer).modelVisibility))) keys.add(id)
       }
+      for (const id of hidden ?? []) keys.add(id)
       ops.push({ op: 'set', path: ['visibleModels'], value: list },
-        { op: 'set', path: ['modelVisibility'], value: Object.fromEntries([...keys].map(id => [id, list.length === 0 || list.includes(id)])) })
+        { op: 'set', path: ['modelVisibility'], value: Object.fromEntries([...keys].map(id => [id, hidden === undefined && (list.length === 0 || list.includes(id))])) })
     }
     // 自定义上下文长度（issue #86）：整表一次写入（含清空后的空表，写在
     // 用户层以遮蔽基础层，而不是 unset 让基础层重新露出）。

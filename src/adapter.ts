@@ -147,7 +147,15 @@ type GenerateOptions = Omit<HarnessGenerateOptions, 'purpose'> & { purpose?: str
 // `tencent/hy4-preview` from its negated ZDR set, matching the catalog's flip to
 // `zdr:true`; that pair is the only snapshot movement on the wire side and is
 // recorded in `./capabilities.ts`.
-export const COMMAND_CODE_CLI_VERSION = '1.93.5'
+//
+// The 2026-12-03 move to 1.94.0 is bookkeeping again. The release itself is
+// sessions-messaging between local CLI sessions, a no-account start for BYOK
+// providers (`ctrl+o` at sign-in) and a fix for a project folder steering the
+// CLI before it is trusted; 1.93.6 adds `/autocompact` and per-turn ACP usage.
+// None of it reaches this adapter's route, headers or chat body: the
+// `x-command-code-version` bump is the whole wire-side change. The three new
+// catalog rows and the one retirement are snapshot data in `./capabilities.ts`.
+export const COMMAND_CODE_CLI_VERSION = '1.94.0'
 export const DEFAULT_API_BASE = 'https://api.commandcode.ai'
 
 /**

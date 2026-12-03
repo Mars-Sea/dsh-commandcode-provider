@@ -17,7 +17,7 @@ import {
   supportsZeroDataRetention,
 } from '../src/capabilities.ts'
 
-test('the ZDR exception list is the live catalog zdr verdict (command-code@1.93.5)', () => {
+test('the ZDR exception list is the live catalog zdr verdict (command-code@1.94.0)', () => {
   // command-code@1.82.4 moved the authority for this verdict out of the CLI
   // artifact: `knownModelSupportsZdr` no longer negates a bundled Set, it reads
   // `resolveKnownCatalogModel({model,catalog})?.zdr ?? false`. So this list is
@@ -133,6 +133,11 @@ test('the ZDR exception list is the live catalog zdr verdict (command-code@1.93.
     'stealth/crouton-alpha',
     'stealth/glyph-cluster:free',
     'stepfun/Step-3.7-Flash',
+    // 2026-12-03 (command-code@1.94.0 sync) takes the set 20 -> 21: the paid
+    // `stepfun/Step-5` graduation serves `zdr:false` in `?view=client`, and the
+    // retired Preview beside it keeps its entry because retirement is not
+    // coverage evidence.
+    'stepfun/Step-5',
     'stepfun/Step-5-Preview',
     'thinkingmachines/inkling-2-small:free',
     'xiaomi/mimo-v2.6-pro-ultraspeed',

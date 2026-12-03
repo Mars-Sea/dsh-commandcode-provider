@@ -406,6 +406,7 @@ function makePageProps(current: () => SettingsPageState): ComponentProps<typeof 
     setAccountModels: async () => true,
     editVisibleModels: () => {},
     clearVisibleModels: () => {},
+    hideAllVisibleModels: () => {},
     editContextWindowOverrides: () => {},
     editModelNames: () => {},
   }
@@ -625,5 +626,73 @@ test('模型显示与上下文分组的顺序、表头与行内重置', () => {
     '标签行不再挂「已自定义」胶囊：状态由重置按钮本身表达',
   )
 
+  act(() => { root.unmount() })
+})
+
+test('自定义显示范围：取消全选收敛为「一个都不显示」，不是回到显示全部', () => {
+  // 空白名单的含义是「显示全部」，所以下拉把「一个都不选」当成 list=[] 提交时，
+  // 卡片会当场又全选回去：点「取消全选」看着毫无反应，而收窄到几个模型的范围
+  // 反而被放宽成全部。这里钉住真实点击路径：批量取消必须走 onEmpty（收敛为全不
+  // 显示），而不是 editVisibleModels([])（显示全部）。
+  const calls: string[] = []
+  const state = () => makeState({
+    catalogModels: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }],
+    visibleModels: ['a', 'b'],
+    visibleModelsAll: true,
+  })
+  const props = {
+    ...makePageProps(state),
+    editVisibleModels: (ids: string[]) => { calls.push(`list:${ids.join(',')}`) },
+    clearVisibleModels: () => { calls.push('all') },
+    hideAllVisibleModels: () => { calls.push('none') },
+  }
+  let root!: ReactTestRenderer
+  act(() => { root = create(createElement(CommandCodeSettingsPage, props)) })
+  const anchor = root.root.findAll((node) => node.type === 'button' && node.props.id === 'cc-visible-models')[0]
+  assert.ok(anchor, '可见范围下拉必须挂在固定 id 上')
+  act(() => { anchor.props.onClick() })
+  const entries = root.root.findAll((node) => node.props['data-cc-menu-item'] === true)
+  const deselectAll = entries.find((node) => textOf(node.props.children) === 'modelDeselectAll')
+  assert.ok(deselectAll, '全选状态下批量入口应当显示「取消全选」')
+  act(() => { deselectAll.props.onClick() })
+  assert.deepEqual(calls, ['none'])
+  act(() => { root.unmount() })
+})
+
+test('自定义显示范围：搜索框由弹层承载，输入可见、可清除，选中模型后自动清空', () => {
+  // 搜索框曾挂在 Menu 的 anchor（触发区）里：弹层是按锚点测量定位的，而输入框在
+  // open 之后才挂载，于是被弹层压住——输入的文字看不见，选中模型后也够不着去删。
+  // 现在改用宿主 Menu 自带的 search 契约（输入框在弹层内部），这里钉住三条：
+  // 输入立即可见、清除按钮真的清空、选中后搜索词自动归零。
+  const picked: string[][] = []
+  const state = () => makeState({
+    catalogModels: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }, { id: 'c', name: 'C' }],
+    visibleModels: ['a', 'b', 'c'],
+    visibleModelsAll: true,
+  })
+  const props = { ...makePageProps(state), editVisibleModels: (ids: string[]) => { picked.push(ids) } }
+  let root!: ReactTestRenderer
+  act(() => { root = create(createElement(CommandCodeSettingsPage, props)) })
+  act(() => { root.root.findAll((n) => n.type === 'button' && n.props.id === 'cc-visible-models')[0]!.props.onClick() })
+
+  const searchInput = () => root.root.findAll((n) => n.props['data-cc-search-input'] === true)[0]
+  assert.ok(searchInput(), '弹层里必须有一个受控搜索框')
+  assert.equal(searchInput()!.props.value, '')
+  act(() => { searchInput()!.props.onChange({ target: { value: 'glm' } }) })
+  assert.equal(searchInput()!.props.value, 'glm', '输入的文字必须回显在框里')
+  // 没有匹配时由弹层的空态行说明，而不是渲染我们自己的空行。
+  assert.equal(root.root.findAll((n) => n.props['data-cc-search-empty'] === true).length, 1)
+
+  act(() => { root.root.findAll((n) => n.props['data-cc-search-clear'] === true)[0]!.props.onClick() })
+  assert.equal(searchInput()!.props.value, '', '清除按钮必须真的清空搜索词')
+
+  // 选中一个模型后，搜索词跟着归零，下一次挑选不用先手动删字。
+  act(() => { searchInput()!.props.onChange({ target: { value: 'b' } }) })
+  const row = root.root.findAll((n) => n.props['data-cc-menu-item'] === true)
+    .find((node) => textOf(node.props.children) === 'B')
+  assert.ok(row, '搜索后必须只留下匹配的行')
+  act(() => { row!.props.onClick() })
+  assert.deepEqual(picked, [['a', 'c']], '点行是把该项从选择里移除')
+  assert.equal(searchInput()!.props.value, '', '选中后搜索词必须自动清空')
   act(() => { root.unmount() })
 })

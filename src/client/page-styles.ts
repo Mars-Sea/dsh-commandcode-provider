@@ -94,7 +94,6 @@ export const PAGE_CSS = `
 .cc-selector:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}
 .cc-selectorText{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
 .cc-selectorChevron{flex:none;color:var(--dsw-alias-label-tertiary)}
-.cc-modelSearch{width:100%}
 .cc-checkRow{align-items:center;gap:8px;min-width:0;display:inline-flex}
 .cc-checkRow:hover{cursor:pointer}
 .cc-check{box-sizing:border-box;appearance:none;flex-shrink:0;width:15px;height:15px;margin:0;border:1px solid var(--dsw-alias-border-l3);border-radius:4px;background:0 0;position:relative}

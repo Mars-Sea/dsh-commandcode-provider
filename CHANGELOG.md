@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.19.5] - 2026-12-03
+
+### Added
+
+- Sync the model catalog with `command-code@1.94.0`: add `amazon/ergo-1.0` (Go, text only), `stepfun/Step-5` and `zai-org/GLM-5.4` (both GOAT with image input), list `stepfun/Step-5` as having no ZDR-capable upstream, and retire the now-hidden `stepfun/Step-5-Preview` from the picker while keeping its ZDR verdict.
+
+### Fixed
+
+- Move the model dropdown's search box into the menu panel (the primitive's own `search` contract) instead of the trigger area: the panel is measured from the anchor, so the input mounted after opening ended up underneath it — typed text never appeared and could not be cleared afterwards. The field now also has a clear button, an empty-state row, and resets itself once a model is picked.
+- Make the custom display range's select-all / deselect-all batch actions reach the deselected end: "Deselect all" (and inverting a full selection) used to commit an empty allowlist, which *means* show-all — the checkboxes re-checked on the spot, the card fell back to "show all", and an already narrowed range silently widened to everything. "Nothing visible" is now staged as its own state and saved as an empty allowlist plus `modelVisibility` false for every catalog model, the same shape the terminal page writes.
+- Pin `inclusionai/ling-3.1-flash-1019` at 262144 output tokens in `MANUAL_CEILINGS` and fix the generator's manual branch, which wrote `undefined` for a hand-recorded ceiling.
+
 ## [0.19.4] - 2026-12-03
 
 ### Added

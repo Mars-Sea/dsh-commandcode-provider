@@ -20,7 +20,6 @@ import {
   IconPlusOutlineRegular,
   IconRefreshOutlineRegular,
   IconRightUpOutlineRegular,
-  IconSearchOutlineRegular,
   IconShieldOutlineRegular,
   IconTrashOutlineRegular,
   IconWarningOutlineRegular,
@@ -156,6 +155,7 @@ export interface CommandCodeSettingsProps {
   setAccountModels(target: string, ids: string[]): Promise<boolean>
   editVisibleModels(ids: string[]): void
   clearVisibleModels(): void
+  hideAllVisibleModels(): void
   editContextWindowOverrides(next: Record<string, string>): void
   editModelNames(next: Record<string, string>): void
 }
@@ -569,9 +569,10 @@ function blockedHint(reason: CommandCodeUsageReport['blocked'], t: Translate<Set
 }
 
 /**
- * Checkbox multi-select dropdown over `Menu` + `Input` + `Tag` primitives.
+ * Checkbox multi-select dropdown over `Menu` (with its own `search` field)
+ * plus `Tag` primitives.
  */
-function ModelMultiSelect({ id, selected: committed, catalog, disabled, deferCommit = false, ownerOf, t, onSelect }: {
+function ModelMultiSelect({ id, selected: committed, catalog, disabled, deferCommit = false, ownerOf, t, onSelect, onEmpty }: {
   id: string
   selected: string[]
   catalog: CatalogModelOption[]
@@ -580,6 +581,13 @@ function ModelMultiSelect({ id, selected: committed, catalog, disabled, deferCom
   ownerOf?: (modelId: string) => string | undefined
   t: Translate<SettingsCommandCodeKey>
   onSelect(ids: string[]): void
+  /**
+   * Called instead of `onSelect` when the last selected model is deselected by
+   * a row, group or batch action. Only the visible-models card passes it: there
+   * an empty allowlist means "show all", so "nothing selected" has to be staged
+   * as its own state or the dropdown would re-check everything on the spot.
+   */
+  onEmpty?: () => void
 }) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -588,12 +596,23 @@ function ModelMultiSelect({ id, selected: committed, catalog, disabled, deferCom
   useEffect(() => {
     if (open) setQuery('')
   }, [open])
+  /**
+   * Land a selection and drop the search text with it: the query is a way to
+   * find a row, not a filter the user has to clear by hand before the next
+   * pick. An empty result means the deselected end of the card (`onEmpty`),
+   * never an empty allowlist — see `hideAllVisibleModels`.
+   */
+  const commit = (ids: string[]) => {
+    setQuery('')
+    if (ids.length === 0 && onEmpty !== undefined) onEmpty()
+    else onSelect(ids)
+  }
   const close = () => {
     setOpen(false)
     if (draft !== undefined) {
       setDraft(undefined)
       const changed = draft.length !== committed.length || draft.some((modelId) => !committed.includes(modelId))
-      if (changed) onSelect(draft)
+      if (changed) commit(draft)
     }
   }
   const tiers = useMemo(
@@ -671,11 +690,7 @@ function ModelMultiSelect({ id, selected: committed, catalog, disabled, deferCom
     ]
   })
   const footer: MenuEntry[] = options.length === 0
-    ? [{
-        type: 'label' as const,
-        id: 'cc-model-search-empty',
-        text: t('modelSearchEmpty'),
-      }]
+    ? []
     : [
         {
           id: BATCH_TOGGLE_ALL_ID,
@@ -700,6 +715,13 @@ function ModelMultiSelect({ id, selected: committed, catalog, disabled, deferCom
     <Menu
       open={open}
       onClose={close}
+      search={{
+        label: t('modelSearchPlaceholder'),
+        clearLabel: t('modelSearchClear'),
+        value: query,
+        onChange: setQuery,
+        emptyMessage: t('modelSearchEmpty'),
+      }}
       onSelect={(entryId) => {
         const next = entryId === BATCH_TOGGLE_ALL_ID
           ? toggleModelGroupSelection(selected, visibleOptionIds)
@@ -709,7 +731,7 @@ function ModelMultiSelect({ id, selected: committed, catalog, disabled, deferCom
               ? toggleModelGroupSelection(selected, groupIdsByEntryId.get(entryId)!)
               : toggleModelSelection(selected, entryId)
         if (deferCommit) setDraft(next)
-        else onSelect(next)
+        else commit(next)
       }}
       selectedIds={selected}
       items={items}
@@ -729,19 +751,6 @@ function ModelMultiSelect({ id, selected: committed, catalog, disabled, deferCom
             </span>
             <IconChevronDownOutlineRegular size={12} className="cc-selectorChevron" />
           </button>
-          {open ? (
-            <Input
-              type="search"
-              className="cc-modelSearch"
-              icon={<IconSearchOutlineRegular size={14} />}
-              placeholder={t('modelSearchPlaceholder')}
-              aria-label={t('modelSearchPlaceholder')}
-              value={query}
-              disabled={disabled}
-              autoFocus
-              onChange={(event) => setQuery(event.target.value)}
-            />
-          ) : null}
         </span>
       }
     />
@@ -749,12 +758,13 @@ function ModelMultiSelect({ id, selected: committed, catalog, disabled, deferCom
 }
 
 /** Visible-model allowlist row. */
-function VisibleModelsRow({ t, state, disabled, onSelect, onClear }: {
+function VisibleModelsRow({ t, state, disabled, onSelect, onClear, onHideAll }: {
   t: Translate<SettingsCommandCodeKey>
   state: SettingsPageState
   disabled: boolean
   onSelect(ids: string[]): void
   onClear(): void
+  onHideAll(): void
 }) {
   const count = state.visibleModels.length
   const total = state.catalogModels.length
@@ -802,6 +812,7 @@ function VisibleModelsRow({ t, state, disabled, onSelect, onClear }: {
             disabled={disabled}
             t={pickT}
             onSelect={onSelect}
+            onEmpty={onHideAll}
           />
         </>
       }
@@ -879,9 +890,10 @@ export interface FoldProps {
 }
 
 /** 模型显示配置: the plan filter, the custom visible range and the custom display names. */
-function ModelsCard({ state, disabled, t, onEdit, onReset, onSelect, onClear, onNames, expanded, onToggle }: FormCardProps & FoldProps & {
+function ModelsCard({ state, disabled, t, onEdit, onReset, onSelect, onClear, onHideAll, onNames, expanded, onToggle }: FormCardProps & FoldProps & {
   onSelect(ids: string[]): void
   onClear(): void
+  onHideAll(): void
   onNames(next: Record<string, string>): void
 }) {
   return (
@@ -912,7 +924,7 @@ function ModelsCard({ state, disabled, t, onEdit, onReset, onSelect, onClear, on
           onReset={() => onReset('filterModelsByPlan')}
           t={t}
         />
-        <VisibleModelsRow t={t} state={state} disabled={disabled} onSelect={onSelect} onClear={onClear} />
+        <VisibleModelsRow t={t} state={state} disabled={disabled} onSelect={onSelect} onClear={onClear} onHideAll={onHideAll} />
       </div>
       <ModelNamesCard state={state} disabled={disabled} t={t} onNames={onNames} />
     </FoldableGroup>
@@ -2498,6 +2510,7 @@ export function CommandCodeSettingsPage(props: CommandCodeSettingsProps) {
         {...foldProps('models')}
         onSelect={props.editVisibleModels}
         onClear={props.clearVisibleModels}
+        onHideAll={props.hideAllVisibleModels}
         onNames={props.editModelNames}
       />
       <ContextSettingsCard
