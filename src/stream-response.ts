@@ -64,6 +64,8 @@ export interface StreamResponseContext {
   responseMetadata: ResponseMetadata
   trace: StreamTrace
   timing: RequestTiming
+  /** Whether the outgoing request declared tools (gates DSML tool-call leak detection). */
+  hasTools?: boolean
   /** 解除连接阶段转交的取消监听；任何退出路径均调用一次。 */
   cleanup(): void
 }
@@ -78,7 +80,7 @@ export async function* settleStreamResponse(response: Response, context: StreamR
 }
 
 async function* readResponse(response: Response, context: StreamResponseContext): AsyncIterable<StreamChunk> {
-  const { protocol, signal, maxTokens, apiBase, streamIdleTimeoutMs, responseMetadata, trace, timing } = context
+  const { protocol, signal, maxTokens, apiBase, streamIdleTimeoutMs, responseMetadata, trace, timing, hasTools = false } = context
   if (!response.body) {
     trace.record('end', { outcome: 'empty', code: 'PROVIDER_PROTOCOL_ERROR' })
     throw failureWithRequestId(providerError('Command Code API returned no response body', 'PROVIDER_PROTOCOL_ERROR'), responseMetadata)
@@ -146,6 +148,8 @@ async function* readResponse(response: Response, context: StreamResponseContext)
   let finish: Extract<StreamChunk, { type: 'finish' }> | undefined
   let usage: TokenUsage | undefined
   let usageEmitted = false
+  let sawToolCall = false
+  let assistantText = ''
   let endRecorded = false
   let protocolStopped = false
   /** 读循环收束（读到 EOF 或读取卡住）共用的诊断事实，两处记录字段保持一致。 */
@@ -175,6 +179,8 @@ async function* readResponse(response: Response, context: StreamResponseContext)
     for (const chunk of chunks) {
       if (chunk.type === 'finish' || chunk.type === 'usage') continue
       signal?.throwIfAborted()
+      if (chunk.type === 'tool-call-delta' || (chunk.type === 'block-end' && chunk.block.type === 'tool-call')) sawToolCall = true
+      else if (chunk.type === 'text-delta') assistantText += chunk.text
       if (chunk.type === 'reasoning-delta' && !asm.sawContent) {
         const stall = reasoningStall.push(chunk.text)
         if (stall !== undefined) {
@@ -295,12 +301,17 @@ async function* readResponse(response: Response, context: StreamResponseContext)
     }
     signal?.throwIfAborted()
     if (finish !== undefined) {
+      const leakedDsml = asm.sawContent && hasTools && !sawToolCall && containsLeakedDsmlToolCall(assistantText)
       const failure = asm.sawContent
-        ? undefined
+        ? leakedDsml
+          ? dsmlToolLeakError()
+          : undefined
         : emptyCompletionError(asm.finishReason, maxTokens, usage)
       trace.record('end', {
         outcome: failure === undefined
           ? 'finished'
+          : leakedDsml
+            ? 'dsml-tool-leak'
           : failure.code === 'OUTPUT_TOKEN_LIMIT'
             ? 'output-token-limit'
             : failure.code === 'REASONING_LIMIT'
@@ -1081,6 +1092,32 @@ function emptyCompletionError(
     'EMPTY_RESPONSE',
     `Command Code finished without producing answer text or a tool call (${detail})`,
     'Command Code 返回了空响应（可能只有思考内容），重试通常可恢复',
+  )
+}
+
+const FENCED_CODE_BLOCK_RE = /```[\s\S]*?```|~~~[\s\S]*?~~~/g
+const INLINE_CODE_SPAN_RE = /`[^`\n]+`/g
+const DSML_TOOL_TAG_RE = /<\/?\s*[|｜]+DSML[|｜]+\s*(?:function_calls|calls|invoke|parameter)\b/i
+
+/**
+ * Detect DeepSeek's native DSML tool-call markup leaking into plain assistant
+ * text when the upstream translation layer fails to emit a structured
+ * `tool_use` block (issues #139, #142).
+ *
+ * Strips Markdown fenced code blocks and inline code spans first so quoting
+ * DSML syntax in documentation or code explanations does not false-positive.
+ */
+export function containsLeakedDsmlToolCall(text: string): boolean {
+  if (!text.includes('DSML')) return false
+  const prose = text.replace(FENCED_CODE_BLOCK_RE, '').replace(INLINE_CODE_SPAN_RE, '')
+  return DSML_TOOL_TAG_RE.test(prose)
+}
+
+function dsmlToolLeakError(): LlmError {
+  return bilingual(
+    'EMPTY_RESPONSE',
+    `Command Code leaked raw DSML tool-call markup into assistant text instead of emitting a structured tool call (trace: ${STREAM_TRACE_ENV}). Rejecting turn to retry`,
+    `上游将原始 DSML 工具调用标记泄漏为纯文本而非结构化工具调用（排查抓包：${STREAM_TRACE_ENV}），已拒绝本轮以便自动重试`,
   )
 }
 

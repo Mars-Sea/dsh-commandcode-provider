@@ -3387,17 +3387,31 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
    * rule — is the fallback for a catalog entry that carries no route list,
    * which is the shape every pre-1.55 cache file has.
    *
-   * A list that also carries `/chat/completions` is a capability set, not a
-   * preference: the gateway documents Chat Completions as the route for OpenAI
-   * and OSS models, and reading a bare `/messages` as "messages-only" put every
-   * OSS model whose entry grew that endpoint on the Anthropic translation
-   * layer, where DeepSeek's native DSML tool-call markup intermittently leaks
-   * into the assistant TEXT as a turn that completes with no tool call (#139).
+   * Models whose catalog entry lists `/messages` WITHOUT `/chat/completions`
+   * are Messages-only (the Claude family): Chat Completions refuses them with
+   * HTTP 400, so they take `/provider/v1/messages` even when `protocol: 'openai'`
+   * is requested.
+   *
+   * Models that advertise BOTH `/messages` and `/chat/completions` (e.g.
+   * `deepseek/deepseek-v4.1-flash`) still prefer `/provider/v1/messages` under
+   * `auto` routing because `/provider/v1/chat/completions` does not populate or
+   * report prompt cache hits for them (0% hit rate vs ~98.5% on `/messages`,
+   * ~14x cost — issue #142). Rare DSML tool-call leaks on the Messages layer
+   * (#139) are instead caught and rejected for retry at the stream boundary in
+   * `src/stream-response.ts`, while an explicit `protocol: 'openai'` preference
+   * is still honoured for dual-endpoint models.
    */
-  private routesToMessages(model: string, entry?: CommandCodeModel): boolean {
+  private isMessagesOnly(model: string, entry?: CommandCodeModel): boolean {
     if (entry !== undefined && entry.supportedEndpoints.length > 0) {
       const endpoints = entry.supportedEndpoints
       return endpoints.includes('/messages') && !endpoints.includes('/chat/completions')
+    }
+    return requiresMessagesEndpoint(model)
+  }
+
+  private routesToMessages(model: string, entry?: CommandCodeModel): boolean {
+    if (entry !== undefined && entry.supportedEndpoints.length > 0) {
+      return entry.supportedEndpoints.includes('/messages')
     }
     return requiresMessagesEndpoint(model)
   }
@@ -3425,8 +3439,9 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
   private resolveProtocol(connection: C, apiKey: string, model: string, entry?: CommandCodeModel): CommandCodeProtocol {
     const { apiBase, protocol: forced } = connection
     if (forced === 'cli') return forced
+    if (this.isMessagesOnly(model, entry)) return 'messages'
+    if (forced === 'openai' || forced === 'messages') return forced
     if (this.routesToMessages(model, entry)) return 'messages'
-    if (forced === 'openai') return forced
     const cached = this.cachedProtocol(apiBase, apiKey)
     if (cached !== undefined) return cached
     if (this.cachedBillingTierWeight(apiBase, apiKey) === GO_TIER_WEIGHT) {
@@ -3809,7 +3824,11 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
 
     const provisionalProtocol: CommandCodeProtocol = connection.protocol === 'cli'
       ? 'cli'
-      : this.routesToMessages(options.model, modelEntry) ? 'messages' : 'openai'
+      : this.isMessagesOnly(options.model, modelEntry)
+        ? 'messages'
+        : connection.protocol === 'openai' || connection.protocol === 'messages'
+          ? connection.protocol
+          : this.routesToMessages(options.model, modelEntry) ? 'messages' : 'openai'
     const finishCredentials = timing.phase('credentials')
     const credentials = this.deps.resolveApiKey(connection, options.model)
     // 两条路径都可能在对方完成前失败；先挂处理器，避免其中一条的拒绝变成未处理
@@ -4107,6 +4126,7 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
     const { response, cleanup } = connected
     yield* settleStreamResponse(response, {
       protocol, signal: options.signal, maxTokens,
+      hasTools: (requestOptions.tools?.length ?? 0) > 0,
       apiBase: connection.apiBase, streamIdleTimeoutMs: connection.streamIdleTimeoutMs,
       cleanup, trace, timing, responseMetadata,
     })

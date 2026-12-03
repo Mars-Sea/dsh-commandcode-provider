@@ -4317,16 +4317,15 @@ test('the catalog supported_endpoints decides the route, and a missing list fall
   assert.ok((await routeOf('claude-anything-new')).includes('/provider/v1/messages'))
 })
 
-test('a route list carrying both /chat/completions and /messages stays on Chat Completions (issue #139)', async () => {
-  // `supported_endpoints` is a capability set, not a preference. Upstream began
-  // publishing `/messages` on OSS models — `deepseek/deepseek-v4.1-flash`,
-  // `deepseek/deepseek-v4-flash`, `moonshotai/Kimi-K3` and `z-ai/glm-5.3-flash`
-  // all carry it next to `/chat/completions` — and reading that as
-  // "messages-only" put them on the Anthropic translation layer, which
-  // intermittently leaks the provider's native DSML tool-call markup into the
-  // assistant TEXT: the turn completes with no tool call and the session stays
-  // broken once the markup is in the history. Messages-only entries keep it.
+test('dual-endpoint models prefer /messages for prompt caching and honour explicit openai override (issues #139, #142)', async () => {
+  // Models that advertise both `/chat/completions` and `/messages` (such as
+  // `deepseek/deepseek-v4.1-flash`) must prefer `/provider/v1/messages` under
+  // default `auto` routing: `/provider/v1/chat/completions` reports 0% prompt
+  // cache hits (~14x cost regression, issue #142) while `/messages` caches
+  // immediately. Explicit `protocol: 'openai'` is honoured for dual-endpoint
+  // models, while Messages-only models (Claude) still stay on `/messages`.
   const calls: string[] = []
+  let forcedProtocol: 'auto' | 'openai' | 'messages' | 'cli' | undefined
   const fetchImpl = (async (input: RequestInfo | URL) => {
     const url = String(input)
     calls.push(url)
@@ -4351,6 +4350,7 @@ test('a route list carrying both /chat/completions and /messages stays on Chat C
       modelsCachePath: '/tmp/cc-models-cache.json',
       requestTimeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
       streamIdleTimeoutMs: DEFAULT_STREAM_IDLE_TIMEOUT_MS,
+      ...(forcedProtocol === undefined ? {} : { protocol: forcedProtocol }),
     }),
     resolveApiKey: async () => 'k',
     fetchImpl,
@@ -4362,12 +4362,72 @@ test('a route list carrying both /chat/completions and /messages stays on Chat C
     await collect(adapter.stream({ provider: 'commandcode', model, messages: [userMessage('hi')] }))
     return calls[before]!
   }
-  assert.ok((await routeOf('deepseek/deepseek-v4.1-flash')).includes('/provider/v1/chat/completions'),
-    'a model that also offers Chat Completions must not ride the Messages translation layer')
-  assert.ok((await routeOf('z-ai/glm-5.3-flash')).includes('/provider/v1/chat/completions'),
-    'listing /messages next to a chat route does not make a model Messages-only')
+  assert.ok((await routeOf('deepseek/deepseek-v4.1-flash')).includes('/provider/v1/messages'),
+    'a dual-endpoint model must prefer /messages by default so prompt caching works (#142)')
+  assert.ok((await routeOf('z-ai/glm-5.3-flash')).includes('/provider/v1/messages'),
+    'a dual-endpoint model advertising /messages routes there under auto')
   assert.ok((await routeOf('claude-opus-4-8')).includes('/provider/v1/messages'),
     'a Messages-only model keeps its Messages route')
+
+  forcedProtocol = 'openai'
+  assert.ok((await routeOf('deepseek/deepseek-v4.1-flash')).includes('/provider/v1/chat/completions'),
+    'an explicit openai override is honoured for dual-endpoint models')
+  assert.ok((await routeOf('claude-opus-4-8')).includes('/provider/v1/messages'),
+    'a Messages-only model ignores forced openai because Chat Completions refuses it')
+})
+
+test('leaked DSML tool-call markup in plain text fails with retryable EMPTY_RESPONSE when tools are present (issue #139)', async () => {
+  const leaked = [
+    '</｜DSML｜ calls>',
+    '<｜DSML｜ invoke name="run_code">',
+    '<｜DSML｜ parameter name="code" string="true">inspect(1)</｜DSML｜ parameter>',
+    '</｜DSML｜ invoke>',
+    '</｜DSML｜ calls>',
+  ].join('\n')
+  const quoted = 'Example of a leak:\n```\n<｜DSML｜ invoke name="run_code">\n```\nAnd inline `<|DSML|calls>`.'
+  let responseText = leaked
+  const fetchImpl = (async () => messagesStream(responseText)) as unknown as typeof fetch
+  const adapter = new CommandCodeAdapter({
+    options: MESSAGES_OPTIONS(),
+    resolveApiKey: async () => 'k',
+    fetchImpl,
+  })
+  const sampleTools = [{ name: 'run_code', description: 'Run code', parameters: { type: 'object', properties: {} } }]
+
+  await assert.rejects(
+    () => collect(adapter.stream({ provider: 'commandcode', model: 'claude-sonnet-4-6', messages: [userMessage('hi')], tools: sampleTools })),
+    (err: unknown) => err instanceof LlmError && err.code === 'EMPTY_RESPONSE' && err.message.includes('DSML'),
+    'raw DSML markup on a tool-bearing turn with no tool_use must fail with retryable EMPTY_RESPONSE',
+  )
+
+  // Without tools declared, DSML text is not treated as a failed tool call.
+  const noTools = await collect(adapter.stream({ provider: 'commandcode', model: 'claude-sonnet-4-6', messages: [userMessage('hi')] }))
+  assert.ok(noTools.some((chunk) => chunk.type === 'finish'))
+
+  // Quoting DSML inside Markdown code blocks or inline code must not false-positive.
+  responseText = quoted
+  const quotedRun = await collect(adapter.stream({ provider: 'commandcode', model: 'claude-sonnet-4-6', messages: [userMessage('hi')], tools: sampleTools }))
+  assert.ok(quotedRun.some((chunk) => chunk.type === 'finish'))
+
+  // If the turn also emitted a real structured tool_use block, do not reject.
+  const withToolUseFetch = (async () => new Response([
+    'event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":10}}}\n\n',
+    'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\n',
+    'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"<｜DSML｜ invoke name=\"x\">"}}\n\n',
+    'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n',
+    'event: content_block_start\ndata: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_1","name":"run_code","input":{}}}\n\n',
+    'event: content_block_delta\ndata: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{}"}}\n\n',
+    'event: content_block_stop\ndata: {"type":"content_block_stop","index":1}\n\n',
+    'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":12}}\n\n',
+    'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+  ].join(''), { status: 200, headers: { 'content-type': 'text/event-stream' } })) as unknown as typeof fetch
+  const adapterWithTool = new CommandCodeAdapter({
+    options: MESSAGES_OPTIONS(),
+    resolveApiKey: async () => 'k',
+    fetchImpl: withToolUseFetch,
+  })
+  const realToolRun = await collect(adapterWithTool.stream({ provider: 'commandcode', model: 'claude-sonnet-4-6', messages: [userMessage('hi')], tools: sampleTools }))
+  assert.ok(realToolRun.some((chunk) => chunk.type === 'finish'))
 })
 
 // ---------------------------------------------------------------------------

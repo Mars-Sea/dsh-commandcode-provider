@@ -15,9 +15,12 @@ import {
   buildModelSelectOptions,
   catalogIsReady,
   groupModelSelectOptions,
+  groupSelectionState,
+  invertModelSelection,
   matchesModelQuery,
   staleModelIds,
   tierHeadingFor,
+  toggleModelGroupSelection,
   toggleModelSelection,
 } from '../src/client/model-select.ts'
 
@@ -226,4 +229,44 @@ test('a whitelist entry the catalog lacks adds no row on its own', () => {
     allowlistedModels(CATALOG, ['retired/model', 'tencent/hy4-preview'], false).map((model) => model.id),
     ['tencent/hy4-preview'],
   )
+})
+
+// Batch & per-tier group selection (issue #141)
+
+test('groupSelectionState distinguishes none, partial, and all', () => {
+  const group = ['a', 'b', 'c']
+  assert.equal(groupSelectionState([], group), 'none')
+  assert.equal(groupSelectionState(['x'], group), 'none')
+  assert.equal(groupSelectionState(['b'], group), 'partial')
+  assert.equal(groupSelectionState(['a', 'c', 'x'], group), 'partial')
+  assert.equal(groupSelectionState(['a', 'b', 'c'], group), 'all')
+  assert.equal(groupSelectionState(['x', 'c', 'a', 'b'], group), 'all')
+  assert.equal(groupSelectionState(['a'], []), 'none')
+})
+
+test('toggleModelGroupSelection selects missing ids or clears the whole group when already complete', () => {
+  const group = ['go/1', 'go/2']
+  // None selected -> selects whole group while preserving other tiers.
+  assert.deepEqual(toggleModelGroupSelection(['pro/1'], group), ['pro/1', 'go/1', 'go/2'])
+  // Partial -> fills in missing ids without duplicating existing ones.
+  assert.deepEqual(toggleModelGroupSelection(['pro/1', 'go/1'], group), ['pro/1', 'go/1', 'go/2'])
+  // All selected -> removes only that group, keeping other tiers intact.
+  assert.deepEqual(toggleModelGroupSelection(['pro/1', 'go/1', 'go/2', 'max/1'], group), ['pro/1', 'max/1'])
+  // Empty group is a no-op.
+  assert.deepEqual(toggleModelGroupSelection(['pro/1'], []), ['pro/1'])
+})
+
+test('invertModelSelection flips only targetIds and preserves selections outside the filter', () => {
+  // Full list inversion.
+  assert.deepEqual(
+    invertModelSelection(['a', 'c'], ['a', 'b', 'c', 'd']),
+    ['b', 'd'],
+  )
+  // Search-scoped inversion: `outside` stays selected while only matching rows flip.
+  assert.deepEqual(
+    invertModelSelection(['outside', 'match/1'], ['match/1', 'match/2']),
+    ['outside', 'match/2'],
+  )
+  // Empty target list preserves selection.
+  assert.deepEqual(invertModelSelection(['a'], []), ['a'])
 })

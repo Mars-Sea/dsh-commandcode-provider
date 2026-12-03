@@ -154,6 +154,70 @@ export function toggleModelSelection(
     : [...selected, modelId]
 }
 
+/** Aggregate selection state for a plan-tier group or filtered option list. */
+export type ModelGroupSelectionState = 'none' | 'partial' | 'all'
+
+/** Report whether none, some, or all `groupIds` are currently selected. */
+export function groupSelectionState(
+  selected: readonly string[],
+  groupIds: readonly string[],
+): ModelGroupSelectionState {
+  if (groupIds.length === 0) return 'none'
+  const chosen = new Set(selected)
+  let hit = 0
+  for (const id of groupIds) {
+    if (chosen.has(id)) hit += 1
+  }
+  if (hit === 0) return 'none'
+  return hit === groupIds.length ? 'all' : 'partial'
+}
+
+/**
+ * Toggle an entire group (one plan tier or the current filtered list): when
+ * every id in `groupIds` is already selected, remove all of them; otherwise
+ * add every missing id while preserving existing order and outside selections.
+ */
+export function toggleModelGroupSelection(
+  selected: readonly string[],
+  groupIds: readonly string[],
+): string[] {
+  if (groupIds.length === 0) return [...selected]
+  const targets = new Set(groupIds)
+  if (groupSelectionState(selected, groupIds) === 'all') {
+    return selected.filter((id) => !targets.has(id))
+  }
+  const seen = new Set(selected)
+  const next = [...selected]
+  for (const id of groupIds) {
+    if (seen.has(id)) continue
+    seen.add(id)
+    next.push(id)
+  }
+  return next
+}
+
+/**
+ * Invert selection over `targetIds` (the whole catalog or the current search
+ * results): selected ids in `targetIds` are removed, unselected ones are added,
+ * and selections outside `targetIds` are preserved untouched.
+ */
+export function invertModelSelection(
+  selected: readonly string[],
+  targetIds: readonly string[],
+): string[] {
+  if (targetIds.length === 0) return [...selected]
+  const targets = new Set(targetIds)
+  const chosen = new Set(selected)
+  const next = selected.filter((id) => !targets.has(id))
+  const added = new Set(next)
+  for (const id of targetIds) {
+    if (chosen.has(id) || added.has(id)) continue
+    added.add(id)
+    next.push(id)
+  }
+  return next
+}
+
 /**
  * The catalog rows a picker may offer under the visible-models allowlist, in
  * catalog order: the whole catalog while "show all" is active (the empty

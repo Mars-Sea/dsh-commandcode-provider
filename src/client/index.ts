@@ -61,7 +61,11 @@ import type { AnalyticsQuery } from '../analytics-wire.ts'
 /** Install one stylesheet by id and return a disposer for its owning effect. */
 function injectCss(id: string, css: string): () => void {
   if (typeof document === 'undefined') return () => {}
-  if (document.querySelector(`style[data-plugin-css="${id}"]`) !== null) return () => {}
+  const existing = document.querySelector(`style[data-plugin-css="${id}"]`)
+  if (existing !== null) {
+    if (existing.textContent !== css) existing.textContent = css
+    return () => {}
+  }
   const tag = document.createElement('style')
   tag.dataset.plugin = '@mars-sea/dsh-commandcode-provider'
   tag.dataset.pluginCss = id

@@ -652,13 +652,21 @@ declare class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Comman
    * rule — is the fallback for a catalog entry that carries no route list,
    * which is the shape every pre-1.55 cache file has.
    *
-   * A list that also carries `/chat/completions` is a capability set, not a
-   * preference: the gateway documents Chat Completions as the route for OpenAI
-   * and OSS models, and reading a bare `/messages` as "messages-only" put every
-   * OSS model whose entry grew that endpoint on the Anthropic translation
-   * layer, where DeepSeek's native DSML tool-call markup intermittently leaks
-   * into the assistant TEXT as a turn that completes with no tool call (#139).
+   * Models whose catalog entry lists `/messages` WITHOUT `/chat/completions`
+   * are Messages-only (the Claude family): Chat Completions refuses them with
+   * HTTP 400, so they take `/provider/v1/messages` even when `protocol: 'openai'`
+   * is requested.
+   *
+   * Models that advertise BOTH `/messages` and `/chat/completions` (e.g.
+   * `deepseek/deepseek-v4.1-flash`) still prefer `/provider/v1/messages` under
+   * `auto` routing because `/provider/v1/chat/completions` does not populate or
+   * report prompt cache hits for them (0% hit rate vs ~98.5% on `/messages`,
+   * ~14x cost — issue #142). Rare DSML tool-call leaks on the Messages layer
+   * (#139) are instead caught and rejected for retry at the stream boundary in
+   * `src/stream-response.ts`, while an explicit `protocol: 'openai'` preference
+   * is still honoured for dual-endpoint models.
    */
+  private isMessagesOnly;
   private routesToMessages;
   /**
    * Choose the initial protocol for one request.

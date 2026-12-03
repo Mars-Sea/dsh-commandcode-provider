@@ -48,8 +48,11 @@ import {
   buildModelSelectOptions,
   catalogIsReady,
   groupModelSelectOptions,
+  groupSelectionState,
+  invertModelSelection,
   staleModelIds,
   tierHeadingFor,
+  toggleModelGroupSelection,
   toggleModelSelection,
 } from './model-select.ts'
 import type { UsagePageState } from './usage.ts'
@@ -601,10 +604,46 @@ function ModelMultiSelect({ id, selected: committed, catalog, disabled, deferCom
   )
   const options = buildModelSelectOptions(catalog, selected, query)
   const groups = groupModelSelectOptions(options, (modelId) => tierHeadingFor(modelId, tiers))
-  const items: MenuEntry[] = groups.flatMap((group) => [
-    ...(group.heading === undefined
-      ? []
-      : [{ type: 'label' as const, id: `cc-tier-${group.heading}`, text: group.heading }]),
+  const GROUP_ENTRY_PREFIX = '__cc-group:'
+  const BATCH_TOGGLE_ALL_ID = '__cc-batch:toggle-all'
+  const BATCH_INVERT_ID = '__cc-batch:invert'
+  const groupIdsByEntryId = new Map<string, string[]>()
+  const visibleOptionIds = options.map((option) => option.value)
+  const visibleState = groupSelectionState(selected, visibleOptionIds)
+  const selectedSet = new Set(selected)
+  const items: MenuEntry[] = groups.flatMap((group) => {
+    const groupIds = group.options.map((option) => option.value)
+    const groupHeader: MenuEntry[] = []
+    if (group.heading !== undefined) {
+      const entryId = `${GROUP_ENTRY_PREFIX}${group.heading}`
+      groupIdsByEntryId.set(entryId, groupIds)
+      const state = groupSelectionState(selected, groupIds)
+      const selectedInGroup = groupIds.reduce((sum, id) => sum + (selectedSet.has(id) ? 1 : 0), 0)
+      groupHeader.push({
+        id: entryId,
+        label: (
+          <span className="cc-groupToggleRow">
+            <span className="cc-groupToggleMain">
+              <input
+                type="checkbox"
+                className="cc-check"
+                checked={state === 'all'}
+                data-indeterminate={state === 'partial' ? 'true' : undefined}
+                readOnly
+                tabIndex={-1}
+              />
+              <span>{group.heading}</span>
+            </span>
+            <span className="cc-groupToggleMeta">
+              <span>{selectedInGroup}/{groupIds.length}</span>
+              <span>{state === 'all' ? t('modelGroupToggleNone') : t('modelGroupToggleAll')}</span>
+            </span>
+          </span>
+        ),
+      })
+    }
+    return [
+      ...groupHeader,
     ...group.options.map((option) => ({
       id: option.value,
       label: (
@@ -629,23 +668,52 @@ function ModelMultiSelect({ id, selected: committed, catalog, disabled, deferCom
         </span>
       ),
     })),
-  ])
+    ]
+  })
+  const footer: MenuEntry[] = options.length === 0
+    ? [{
+        type: 'label' as const,
+        id: 'cc-model-search-empty',
+        text: t('modelSearchEmpty'),
+      }]
+    : [
+        {
+          id: BATCH_TOGGLE_ALL_ID,
+          label: (
+            <span className="cc-batchAction">
+              {visibleState === 'all'
+                ? t('modelDeselectAll', { count: visibleOptionIds.length })
+                : t('modelSelectAll', { count: visibleOptionIds.length })}
+            </span>
+          ),
+        },
+        {
+          id: BATCH_INVERT_ID,
+          label: (
+            <span className="cc-batchAction">
+              {t('modelInvertSelection', { count: visibleOptionIds.length })}
+            </span>
+          ),
+        },
+      ]
   return (
     <Menu
       open={open}
       onClose={close}
-      onSelect={(modelId) => {
-        const next = toggleModelSelection(selected, modelId)
+      onSelect={(entryId) => {
+        const next = entryId === BATCH_TOGGLE_ALL_ID
+          ? toggleModelGroupSelection(selected, visibleOptionIds)
+          : entryId === BATCH_INVERT_ID
+            ? invertModelSelection(selected, visibleOptionIds)
+            : groupIdsByEntryId.has(entryId)
+              ? toggleModelGroupSelection(selected, groupIdsByEntryId.get(entryId)!)
+              : toggleModelSelection(selected, entryId)
         if (deferCommit) setDraft(next)
         else onSelect(next)
       }}
       selectedIds={selected}
       items={items}
-      footer={options.length === 0 ? [{
-        type: 'label' as const,
-        id: 'cc-model-search-empty',
-        text: t('modelSearchEmpty'),
-      }] : []}
+      footer={footer}
       portal
       anchor={
         <span className="cc-modelSelectAnchor">

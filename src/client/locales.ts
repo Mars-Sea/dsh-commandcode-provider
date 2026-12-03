@@ -62,6 +62,11 @@ export type SettingsCommandCodeKey =
   | 'accountDefault'
   | 'modelSearchPlaceholder'
   | 'modelSearchEmpty'
+  | 'modelSelectAll'
+  | 'modelDeselectAll'
+  | 'modelInvertSelection'
+  | 'modelGroupToggleAll'
+  | 'modelGroupToggleNone'
   | 'modelStale'
   | 'visibleModelsTitle'
   | 'visibleModelsHint'
@@ -314,6 +319,11 @@ export const zh: Record<SettingsCommandCodeKey, string> = {
   accountDefault: '默认账户',
   modelSearchPlaceholder: '搜索模型…',
   modelSearchEmpty: '没有匹配的模型。',
+  modelSelectAll: '全选当前列表（{count}）',
+  modelDeselectAll: '取消全选（{count}）',
+  modelInvertSelection: '反选当前列表（{count}）',
+  modelGroupToggleAll: '全选',
+  modelGroupToggleNone: '取消',
   modelStale: '已下架',
   modelAllowance: '${amount}/月',
   modelAllowanceTitle: '该模型每月可用的额度（美元）。套餐内所有模型共用同一个月度额度池，这不是额外赠送的额度。',
@@ -589,6 +599,11 @@ export const en: Record<SettingsCommandCodeKey, string> = {
   accountDefault: 'Default account',
   modelSearchPlaceholder: 'Search models…',
   modelSearchEmpty: 'No matching models.',
+  modelSelectAll: 'Select all ({count})',
+  modelDeselectAll: 'Deselect all ({count})',
+  modelInvertSelection: 'Invert selection ({count})',
+  modelGroupToggleAll: 'Select all',
+  modelGroupToggleNone: 'Deselect',
   modelStale: 'Retired',
   modelAllowance: '${amount}/mo',
   modelAllowanceTitle: 'Monthly usage this model can draw, in USD. Every model shares one monthly pool — this is not extra credit on top of the plan.',

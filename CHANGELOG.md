@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.19.4] - 2026-12-03
+
+### Added
+
+- Support one-click per-tier group toggles (with tri-state checkboxes and selected counts) plus Select All / Deselect All / Invert batch actions (scoped to current search results when filtering) in the web settings page model multi-select dropdown (#141).
+
+### Fixed
+
+- Restore `/provider/v1/messages` routing under default `auto` protocol for dual-endpoint models (such as `deepseek/deepseek-v4.1-flash`) so prompt caching works instead of falling back to 0% cache hits, while honouring explicit `protocol: 'openai'` overrides for dual-endpoint models and keeping Messages-only models pinned to `/messages` (#142).
+- Detect raw DeepSeek DSML tool-call markup leaking into plain assistant text on tool-bearing turns with no structured `tool_use` block (outside Markdown code blocks and inline code) and reject the turn with retryable `EMPTY_RESPONSE` so DSH retries cleanly without polluting session history (#139, #142).
+- Refresh existing injected plugin `<style>` tags in `injectCss()` on client reload/update so newly added settings styles take effect without requiring a hard refresh (#141).
+
 ## [0.19.3] - 2026-12-01
 
 ### Added
