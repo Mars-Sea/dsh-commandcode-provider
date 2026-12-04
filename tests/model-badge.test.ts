@@ -15,11 +15,11 @@ import assert from 'node:assert/strict'
 import { KNOWN_DEALS, dealBadgeText, modelBadge } from '../src/capabilities.ts'
 
 test('a free promo advertises a localized FREE badge', () => {
-  // `recursive/flint-v1.0:free` is an undated free row in the snapshot (the
+  // `recursive/flint-v1.1:free` is an undated free row in the snapshot (the
   // free Inkling 2 Small row was retired on 2026-11-25, Crouton Alpha on
   // 2026-11-13, Beam 1.0 on 2026-11-10 and Laguna S 2.1 on 2026-11-06; they
   // all left `KNOWN_DEALS`).
-  assert.deepEqual(modelBadge('recursive/flint-v1.0:free'), {
+  assert.deepEqual(modelBadge('recursive/flint-v1.1:free'), {
     text: { en: 'FREE', zh: '免费' },
     tone: 'success',
   })

@@ -2672,7 +2672,7 @@ test('listModels() annotates catalog models with plan, deal, Image, context', as
       { id: 'claude-sonnet-5', name: 'Claude Sonnet 5', context_length: 1_000_000 },
       { id: 'deepseek/deepseek-v4-pro', name: 'DeepSeek V4 Pro', context_length: 1_000_000 },
       { id: 'deepseek/deepseek-v4-flash', name: 'DeepSeek V4 Flash', context_length: 1_000_000 },
-      { id: 'recursive/flint-v1.0:free', name: 'Flint v1.0', context_length: 262_144 },
+      { id: 'recursive/flint-v1.1:free', name: 'Flint 1.1', context_length: 262_144 },
     ],
   }
   const adapter = makeAdapter({ fetchImpl: fetchReturning(200, JSON.stringify(catalog)) })
@@ -2693,13 +2693,13 @@ test('listModels() annotates catalog models with plan, deal, Image, context', as
   // The free Flint row is Go-tier and 262K: the FREE deal leads the picker.
   // (Inkling 2 Small held this case until its 2026-11-25 retirement; the
   // text-only row carries no Image marker.)
-  assert.equal(byId.get('recursive/flint-v1.0:free')!.description, 'Go · FREE · 262K')
+  assert.equal(byId.get('recursive/flint-v1.1:free')!.description, 'Go · FREE · 262K')
   // Picker order: free models, then Go, then Pro, alphabetically within a tier
   // (the fixture's input order is deliberately shuffled).
   assert.deepEqual(
     models.map((m) => m.id),
     [
-      'recursive/flint-v1.0:free',
+      'recursive/flint-v1.1:free',
       'deepseek/deepseek-v4-flash',
       'deepseek/deepseek-v4-pro',
       'claude-sonnet-5',
@@ -2713,7 +2713,7 @@ test('listModels() advertises active deal badges and leaves paid models unbadged
     const catalog = {
       object: 'list',
       data: [
-        { id: 'recursive/flint-v1.0:free', name: 'Flint v1.0', context_length: 262_144 },
+        { id: 'recursive/flint-v1.1:free', name: 'Flint 1.1', context_length: 262_144 },
         { id: 'MiniMaxAI/MiniMax-M3', name: 'MiniMax M3', context_length: 1_000_000 },
         { id: 'deepseek/deepseek-v4-pro', name: 'DeepSeek V4 Pro', context_length: 1_000_000 },
       ],
@@ -2733,7 +2733,7 @@ test('listModels() advertises active deal badges and leaves paid models unbadged
     const badgeOf = (id: string): unknown => (byId.get(id) as { badge?: unknown }).badge
     // A free promo: the selector renders a `success`-toned FREE Tag and the host
     // resolves the localized text through its own locale service.
-    assert.deepEqual(badgeOf('recursive/flint-v1.0:free'), {
+    assert.deepEqual(badgeOf('recursive/flint-v1.1:free'), {
       text: { en: 'FREE', zh: '免费' },
       tone: 'success',
     })
@@ -3470,7 +3470,7 @@ test('modelVisibleInPlan() fails open on every uncertainty', async () => {
 test('compareByPlan() sorts free models first, then plan tier, then name', () => {
   // Free models (KNOWN_DEALS free: true) lead the list regardless of tier.
   assert.ok(compareByPlan(
-    { id: 'recursive/flint-v1.0:free', name: 'Flint v1.0 (CC)' },
+    { id: 'recursive/flint-v1.1:free', name: 'Flint 1.1 (CC)' },
     { id: 'claude-opus-5', name: 'Claude Opus 5 (CC)' },
   ) < 0)
   // A paid Go model sorts before a higher tier, but after every free model.
@@ -3479,14 +3479,14 @@ test('compareByPlan() sorts free models first, then plan tier, then name', () =>
     { id: 'claude-sonnet-5', name: 'Claude Sonnet 5 (CC)' },
   ) < 0)
   assert.ok(compareByPlan(
-    { id: 'recursive/flint-v1.0:free', name: 'Flint v1.0 (CC)' },
+    { id: 'recursive/flint-v1.1:free', name: 'Flint 1.1 (CC)' },
     { id: 'zai-org/GLM-5.2', name: 'GLM-5.2 (CC)' },
   ) < 0)
   // Both are Go-tier free models, so the tie falls through to the name: Flint
   // leads Glyph Cluster. (Inkling 2 Small covered this tie until its 2026-11-25
   // retirement took it out of `KNOWN_DEALS`; Crouton Alpha and Beam left earlier.)
   assert.ok(compareByPlan(
-    { id: 'recursive/flint-v1.0:free', name: 'Flint v1.0 (CC)' },
+    { id: 'recursive/flint-v1.1:free', name: 'Flint 1.1 (CC)' },
     { id: 'stealth/glyph-cluster:free', name: 'Glyph Cluster (CC)' },
   ) < 0)
   assert.ok(compareByPlan(
@@ -6937,6 +6937,14 @@ test('known efforts snapshot covers the models the catalog advertises', () => {
   assert.deepEqual(KNOWN_EFFORTS['amazon/ergo-1.0'], ['low', 'medium', 'high', 'xhigh', 'max'])
   assert.deepEqual(KNOWN_EFFORTS['stepfun/Step-5'], ['low', 'medium', 'high', 'xhigh', 'max'])
   assert.deepEqual(KNOWN_EFFORTS['zai-org/GLM-5.4'], ['low', 'high', 'max'])
+  // 2026-12-04 (catalog-only sync): MiniMax M4 and Beam 1.0 Contributor take
+  // all five levels, Inkling 2 Small takes four (no `xhigh`), SubQ Savant 1.4
+  // takes low/high/max, and Flint 1.1 reasons automatically without levels.
+  assert.deepEqual(KNOWN_EFFORTS['minimax/minimax-m4'], ['low', 'medium', 'high', 'xhigh', 'max'])
+  assert.deepEqual(KNOWN_EFFORTS['reflection/beam-contributor:free'], ['low', 'medium', 'high', 'xhigh', 'max'])
+  assert.deepEqual(KNOWN_EFFORTS['thinkingmachines/inkling-2-small'], ['low', 'medium', 'high', 'max'])
+  assert.deepEqual(KNOWN_EFFORTS['subquadratic/subq-savant-1.4'], ['low', 'high', 'max'])
+  assert.equal(KNOWN_EFFORTS['recursive/flint-v1.1:free'], undefined)
   assert.deepEqual(KNOWN_EFFORTS['xai/grok-4.7'], ['low', 'medium', 'high', 'xhigh'])
   assert.ok(!KNOWN_EFFORTS['xiaomi/mimo-v2.6-flash'])
   assert.ok(!KNOWN_EFFORTS['xiaomi/mimo-v2.6-pro'])
@@ -7044,10 +7052,11 @@ test('known thinking snapshot covers reasoning models without effort levels', ()
   assert.equal(KNOWN_THINKING_MODELS.has('thinkingmachines/inkling-2-small:free'), false)
   assert.equal(KNOWN_EFFORTS['thinkingmachines/inkling'], undefined)
   assert.equal(KNOWN_EFFORTS['thinkingmachines/inkling-small'], undefined)
-  // 2026-11-17 (1.89.2 sync): Flint is the automatic-reasoning mirror of the
-  // selectable-effort free rows above — `reasoning: true` with no efforts.
-  assert.equal(KNOWN_THINKING_MODELS.has('recursive/flint-v1.0:free'), true)
-  assert.equal(KNOWN_EFFORTS['recursive/flint-v1.0:free'], undefined)
+  // 2026-12-04 (catalog-only sync): Flint 1.1 replaces the retired v1.0 as
+  // the automatic-reasoning free row (`reasoning: true` with no efforts).
+  assert.equal(KNOWN_THINKING_MODELS.has('recursive/flint-v1.0:free'), false)
+  assert.equal(KNOWN_THINKING_MODELS.has('recursive/flint-v1.1:free'), true)
+  assert.equal(KNOWN_EFFORTS['recursive/flint-v1.1:free'], undefined)
   // Crouton Alpha's five-level set left with its 2026-11-13 retirement.
   assert.equal(KNOWN_EFFORTS['stealth/crouton-alpha'], undefined)
   assert.ok(!KNOWN_THINKING_MODELS.has('meta/muse-spark-1.3'))
@@ -7328,10 +7337,15 @@ test('known plan snapshot tiers models by the official plan pages', () => {
   assert.equal(planLabel('Qwen/Qwen4-Max'), 'Go')
   assert.equal(KNOWN_PLANS['tencent/hy4-flash'], 'go')
   assert.equal(planLabel('tencent/hy4-flash'), 'Go')
-  // 2026-11-17 (1.89.2 sync): Flint is Go on the pricing page and both model
-  // pages ("Go and above"), and leads the picker as a free row.
-  assert.equal(KNOWN_PLANS['recursive/flint-v1.0:free'], 'go')
-  assert.equal(planLabel('recursive/flint-v1.0:free'), 'Go')
+  // 2026-12-04 (catalog-only sync): Flint 1.1 replaces retired v1.0, and all
+  // five new catalog rows start at Go.
+  assert.equal(KNOWN_PLANS['recursive/flint-v1.0:free'], undefined)
+  assert.equal(KNOWN_PLANS['recursive/flint-v1.1:free'], 'go')
+  assert.equal(planLabel('recursive/flint-v1.1:free'), 'Go')
+  assert.equal(KNOWN_PLANS['minimax/minimax-m4'], 'go')
+  assert.equal(KNOWN_PLANS['thinkingmachines/inkling-2-small'], 'go')
+  assert.equal(KNOWN_PLANS['reflection/beam-contributor:free'], 'go')
+  assert.equal(KNOWN_PLANS['subquadratic/subq-savant-1.4'], 'go')
   // 2026-11-18 (1.89.3 sync): Hy4 is Go on catalog, artifact registry row and
   // pricing availability alike; the OpenAI 6.2 pair splits the tiers its
   // predecessors held — Sol at Pro, Astra at Provider.
@@ -7402,12 +7416,19 @@ test('known deals snapshot has anchors and expiry-aware labels', () => {
   assert.equal(KNOWN_DEALS['inclusionai/ling-3.1-flash-1019'], undefined)
   // 2026-11-25: the retired free Inkling 2 Small row has no badge left; its
   // ZDR verdict is unchanged, but it no longer leads the free-model sort.
-  // 2026-11-17 (1.89.2 sync): Flint carries the same undated 100%-off FREE
-  // terms ("while the free tier lasts", 1,000 requests/day), no end instant.
-  assert.equal(KNOWN_DEALS['recursive/flint-v1.0:free']?.label, 'FREE')
-  assert.equal(KNOWN_DEALS['recursive/flint-v1.0:free']?.free, true)
-  assert.equal(KNOWN_DEALS['recursive/flint-v1.0:free']?.expiresAt, undefined)
-  assert.equal(isFreeModel('recursive/flint-v1.0:free'), true)
+  // 2026-12-04 (catalog-only sync): Flint 1.1 replaces retired v1.0, and
+  // Beam 1.0 Contributor launches alongside it — both undated 100%-off FREE
+  // ("while the free tier lasts", 1,000 requests/day), no end instant.
+  assert.equal(KNOWN_DEALS['recursive/flint-v1.0:free'], undefined)
+  assert.equal(isFreeModel('recursive/flint-v1.0:free'), false)
+  assert.equal(KNOWN_DEALS['recursive/flint-v1.1:free']?.label, 'FREE')
+  assert.equal(KNOWN_DEALS['recursive/flint-v1.1:free']?.free, true)
+  assert.equal(KNOWN_DEALS['recursive/flint-v1.1:free']?.expiresAt, undefined)
+  assert.equal(isFreeModel('recursive/flint-v1.1:free'), true)
+  assert.equal(KNOWN_DEALS['reflection/beam-contributor:free']?.label, 'FREE')
+  assert.equal(KNOWN_DEALS['reflection/beam-contributor:free']?.free, true)
+  assert.equal(KNOWN_DEALS['reflection/beam-contributor:free']?.expiresAt, undefined)
+  assert.equal(isFreeModel('reflection/beam-contributor:free'), true)
   assert.equal(KNOWN_DEALS['stealth/crouton-alpha'], undefined)
   assert.equal(isFreeModel('stealth/crouton-alpha'), false)
   // command-code@1.79.0; the free Glyph Cluster preview carries the same
@@ -9720,7 +9741,8 @@ test('every new-arrival model carries an output ceiling or is left to runtime le
   // Qwen 4 Max (262144) and the free Flint row (235929), so both got a ceiling
   // on this run; Hy4 Flash still has only conflicting values and stays out.
   assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('Qwen/Qwen4-Max'), 262_144)
-  assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('recursive/flint-v1.0:free'), 235_929)
+  assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('recursive/flint-v1.0:free'), undefined)
+  assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('recursive/flint-v1.1:free'), 235_929)
   assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('tencent/hy4-flash'), undefined)
   // 2026-11-18 (1.89.3 sync): the OpenAI 6.2 pair resolves on OpenAI's own row
   // at 128 000 — the same ceiling models.dev files for every `gpt-6*`/`gpt-6.1*`
@@ -9737,6 +9759,14 @@ test('every new-arrival model carries an output ceiling or is left to runtime le
   assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('stepfun/Step-5'), 65_536)
   assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('zai-org/GLM-5.4'), 131_072)
   assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('stepfun/Step-5-Preview'), undefined)
+  // 2026-12-04 (catalog-only sync): MiniMax M4 (262 144), Inkling 2 Small
+  // (262 144), Flint 1.1 (235 929) and SubQ Savant 1.4 (4 194 304) all carry
+  // ceilings; Beam 1.0 Contributor is absent from models.dev and stays on
+  // runtime learning.
+  assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('minimax/minimax-m4'), 262_144)
+  assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('thinkingmachines/inkling-2-small'), 262_144)
+  assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('subquadratic/subq-savant-1.4'), 4_194_304)
+  assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('reflection/beam-contributor:free'), undefined)
   // Crouton Alpha's 943 718 row did NOT survive the 2026-11-10 check: models.dev
   // renamed its entries to `crouton-alpha-free` and files 270 000, so the
   // generator found neither a vendor row nor a unanimous one and left the id to

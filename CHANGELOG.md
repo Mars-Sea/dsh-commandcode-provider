@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.19.6] - 2026-12-04
+
+### Added
+
+- Sync the model catalog with Command Code's latest online catalog (CLI stays at `command-code@1.94.0`): add `minimax/minimax-m4` (Go, 1M context, image input, 5 effort levels), `thinkingmachines/inkling-2-small` (Go, 1M context, image input, 4 effort levels), `recursive/flint-v1.1:free` (Go, free, automatic reasoning, no ZDR), `reflection/beam-contributor:free` (Go, free, 5 effort levels, no ZDR), and `subquadratic/subq-savant-1.4` (Go, 4M context, image input, 3 effort levels, no ZDR), and retire `recursive/flint-v1.0:free` from the picker while keeping its ZDR verdict. Regenerate vendored model prices (110 rows) and output token ceilings (95 rows).
+
 ## [0.19.5] - 2026-12-03
 
 ### Added

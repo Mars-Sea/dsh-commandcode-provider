@@ -593,6 +593,23 @@ Task-specific reference moved from the former root `AGENTS.md`. All source and t
   `not-verified`: no authenticated, paid-generation or browser-render probe was run. Evidence in
   `/tmp/cc-check-20261203-153538/`.
 
+  **Follow-up check (2026-12-04, CLI stays 1.94.0):** npm `latest` and the website changelog
+  name no new CLI release. The server catalog moves 107 → 111 default rows and 125 → 130
+  `?view=client` rows (`catalogVersion` `7a342457…`, 19 client-only ids) with five new
+  Go-tier rows (all absent from the 1.94.0 CLI registry, so `audit.py` reports five
+  `absent from CLI registry` errors; capability fields come from `?view=client` and pricing):
+
+  - `minimax/minimax-m4` — Go, 1M context, `["text","image"]`, efforts `low/medium/high/xhigh/max`, `zdr:true`, `$0.80/$3.10/$0.05`.
+  - `thinkingmachines/inkling-2-small` — Go, 1M context (128K output), `["text","image"]`, efforts `low/medium/high/max`, `zdr:true`, `$0.30/$1.00/$0.03`.
+  - `recursive/flint-v1.1:free` — Go, 262,144 context, text-only, automatic reasoning (`reasoningEfforts: null`), `zdr:false`, undated FREE deal (1,000 req/day); replaces the now-hidden `recursive/flint-v1.0:free` in picker tables (`v1.0` keeps its `KNOWN_NON_ZDR_MODELS` entry).
+  - `reflection/beam-contributor:free` — Go, 1,048,576 context (131K output), text-only, efforts `low/medium/high/xhigh/max`, `zdr:false`, undated FREE deal (1,000 req/day).
+  - `subquadratic/subq-savant-1.4` — Go, 4,194,304 context, `["text","image"]`, efforts `low/high/max`, `zdr:false`, `$0.10/$0.50/$0.01`.
+
+  ZDR union goes 21 → 24 (`+flint-v1.1:free`, `+beam-contributor:free`, `+subq-savant-1.4`);
+  subscriptions and peak pricing are unchanged. Generated tables follow: `sync-model-prices.mjs`
+  rewrites 110 rows (`src/model-prices.ts`), and `sync-output-limits.mjs` writes 95 ceilings from
+  111 ids. Protocol remains `not-verified`.
+
   - `KNOWN_EFFORTS` — model → selectable reasoning-effort levels. Authoritative source is the live
     `?view=client` catalog's `reasoningEfforts` (since command-code@1.82.4 the CLI no longer keeps this map
     bundled — `getSupportedEfforts()` resolves it through the catalog, whose embedded bootstrap snapshot
