@@ -423,6 +423,36 @@ function checkClientRequires(engineModules) {
     if (existsSync(manifest) && JSON.parse(readFileSync(manifest, 'utf8')).dsh?.client !== undefined) continue
     fail(`lib/client.js requires "${specifier}", which is neither a platform seed nor a mounted dsh.client row`)
   }
+  // Verify every named symbol accessed on `@deepseek-ai/dsh-client-ui-primitives`
+  // actually exists in this engine's primitives bundle (catches cross-engine
+  // missing hooks such as `useAnchoredPosition` on older RCs).
+  const primitivesPath = join(engineModules, '@deepseek-ai', 'dsh-client-ui-primitives', 'lib', 'index.js')
+  const binding = /(?:const|let|var)\s+([A-Za-z0-9_$]+)\s*=\s*require\(\s*["']@deepseek-ai\/dsh-client-ui-primitives["']\s*\)/.exec(source)
+  if (binding !== null && existsSync(primitivesPath)) {
+    const primitivesSource = readFileSync(primitivesPath, 'utf8')
+    const exportMatch = /^export\s*\{([^}]+)\}/m.exec(primitivesSource)
+    if (exportMatch !== null) {
+      const exported = new Set(
+        exportMatch[1]
+          .split(',')
+          .map((item) => item.trim())
+          .filter(Boolean)
+          .map((item) => {
+            const parts = item.split(/\s+as\s+/)
+            return (parts[1] ?? parts[0]).trim()
+          }),
+      )
+      const alias = binding[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const used = new Set(
+        [...source.matchAll(new RegExp(`\\b${alias}\\.([A-Za-z0-9_$]+)\\b`, 'g'))].map((m) => m[1]),
+      )
+      for (const symbol of used) {
+        if (!exported.has(symbol)) {
+          fail(`lib/client.js accesses "${symbol}" on @deepseek-ai/dsh-client-ui-primitives, which this engine does not export`)
+        }
+      }
+    }
+  }
 }
 
 /**

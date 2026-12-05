@@ -16,5 +16,5 @@
 ## Notes
 
 - You need your own Command Code account, API key or subscription, and must follow its terms of service. This project is not affiliated with Command Code, Inc.
-- Requires Node.js **24.9+** and dsh `>=0.2.1-rc.2 <0.2.2-0` or `>=0.2.2-alpha.2 <0.2.3-0`.
+- Requires Node.js **24.9+** and dsh `>=0.2.2-rc.1 <0.2.3-0` or `>=0.2.3-alpha.2 <0.2.4-0`.
 - The plugin talks only to your Command Code account; no telemetry.

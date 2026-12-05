@@ -33,6 +33,8 @@ export interface BoundaryValidator {
   stringField(source: Record<string, unknown>, key: string, field: string): string
   /** Read one required finite number field (`field` is the dotted error label). */
   numberField(source: Record<string, unknown>, key: string, field: string): number
+  /** Read one required non-negative safe integer field (normalizing `-0` to `0`). */
+  nonNegativeIntField(source: Record<string, unknown>, key: string, field: string): number
   /** Read one required boolean field (`field` is the dotted error label). */
   booleanField(source: Record<string, unknown>, key: string, field: string): boolean
 }
@@ -63,9 +65,14 @@ export function makeBoundaryValidator(prefix: string): BoundaryValidator {
     typeof source[key] === 'number' && Number.isFinite(source[key] as number)
       ? source[key] as number
       : reject(field)
+  const nonNegativeIntField = (source: Record<string, unknown>, key: string, field: string): number => {
+    const raw = source[key]
+    if (typeof raw !== 'number' || !Number.isSafeInteger(raw) || raw < 0) return reject(field)
+    return raw === 0 ? 0 : raw
+  }
   const booleanField = (source: Record<string, unknown>, key: string, field: string): boolean =>
     typeof source[key] === 'boolean' ? source[key] as boolean : reject(field)
-  return { reject, record, stringField, numberField, booleanField }
+  return { reject, record, stringField, numberField, nonNegativeIntField, booleanField }
 }
 
 /**

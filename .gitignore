@@ -13,16 +13,11 @@ node_modules.bak/
 lib/
 *.tgz
 .DS_Store
-# 将可复用的 DSH 升级与 Command Code 上游审计技能纳入版本控制；
-# 其他本地代理临时文件仍忽略，Python 缓存继续由下方规则排除。
+# 本地代理临时文件忽略，Python 缓存继续由下方规则排除。
 .agents/*
-!.agents/
-!.agents/skills/
-.agents/skills/*
-!.agents/skills/dsh-release-upgrade/
-!.agents/skills/dsh-release-upgrade/**
-!.agents/skills/dsh-commandcode-upstream/
-!.agents/skills/dsh-commandcode-upstream/**
+
+# Open Artifact 本地工作区（设计稿画布与历史对象），生成物：不进版本库也不进发布包。
+artifacts/
 
 # The official Command Code CLI's per-project state (e.g. `taste/`), created by
 # running the CLI inside this checkout. Local-only: never commit, never publish.

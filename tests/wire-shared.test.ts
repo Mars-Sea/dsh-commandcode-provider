@@ -11,14 +11,16 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 
-import { makeRemoteDescriptor } from '../src/wire-shared.ts'
+import { makeBoundaryValidator, makeRemoteDescriptor } from '../src/wire-shared.ts'
 import {
   MODELS_REMOTE_CONTRIBUTION,
   PRICES_REMOTE_CONTRIBUTION,
   USAGE_HOST_CONTRIBUTION,
   USAGE_REMOTE_CONTRIBUTION,
 } from '../src/usage-wire.ts'
+import { PROBE_HOST_CONTRIBUTION, PROBE_REMOTE_CONTRIBUTION } from '../src/service-probe-wire.ts'
 import { LOGIN_HOST_CONTRIBUTION, LOGIN_REMOTE_CONTRIBUTION } from '../src/login-wire.ts'
 import { ENROLLMENT_REMOTE_CONTRIBUTION } from '../src/enrollment-wire.ts'
 import { ANALYTICS_REMOTE_CONTRIBUTION } from '../src/analytics-wire.ts'
@@ -52,15 +54,32 @@ const SHIPPED_DESCRIPTORS: readonly InvocationDescriptor[] = [
   ...USAGE_REMOTE_CONTRIBUTION.descriptors,
   ...MODELS_REMOTE_CONTRIBUTION.descriptors,
   ...PRICES_REMOTE_CONTRIBUTION.descriptors,
+  ...PROBE_HOST_CONTRIBUTION.invocations,
+  ...PROBE_REMOTE_CONTRIBUTION.descriptors,
   ...LOGIN_HOST_CONTRIBUTION.invocations,
   ...LOGIN_REMOTE_CONTRIBUTION.descriptors,
   ...ENROLLMENT_REMOTE_CONTRIBUTION.descriptors,
   ...ANALYTICS_REMOTE_CONTRIBUTION.descriptors,
 ]
 
+const COVERED_CLIENT_CONTRIBUTIONS = new Set([
+  'USAGE_REMOTE_CONTRIBUTION',
+  'MODELS_REMOTE_CONTRIBUTION',
+  'PRICES_REMOTE_CONTRIBUTION',
+  'PROBE_REMOTE_CONTRIBUTION',
+  'LOGIN_REMOTE_CONTRIBUTION',
+  'ENROLLMENT_REMOTE_CONTRIBUTION',
+  'ANALYTICS_REMOTE_CONTRIBUTION',
+])
+
 test('every shipped descriptor registers on the supported engine', () => {
+  const clientEntry = readFileSync(new URL('../src/client/index.ts', import.meta.url), 'utf8')
+  const mountedNames = [...new Set([...clientEntry.matchAll(/\b([A-Z0-9_]+_REMOTE_CONTRIBUTION)\.descriptors\b/g)].map((m) => m[1]!))]
+  for (const name of mountedNames) {
+    assert.ok(COVERED_CLIENT_CONTRIBUTIONS.has(name), `${name} is mounted by src/client/index.ts but missing from strict-codec tests`)
+  }
   const ids = new Set(SHIPPED_DESCRIPTORS.map(descriptor => descriptor.id))
-  assert.equal(ids.size, 14, `expected fourteen commandcode endpoints, saw ${[...ids].join(', ')}`)
+  assert.equal(ids.size, 15, `expected fifteen commandcode endpoints, saw ${[...ids].join(', ')}`)
   for (const [index, descriptor] of SHIPPED_DESCRIPTORS.entries()) {
     const subject = `${descriptor.id} result`
     assert.equal(descriptor.result.mode, 'strict')
@@ -94,4 +113,15 @@ test('a codec without create() is refused', () => {
   const schemaOnly: ResultCodec = { mode: 'strict', typeSymbol: 'probe#Result', schema: fakeSchema } as unknown as ResultCodec
   assert.throws(() => assertEngineAccepts(schemaOnly, 'probe result'))
   assertEngineAccepts(makeRemoteDescriptor('commandcode/probe', 'probe', 'probe#Result', fakeSchema).result, 'probe result')
+})
+
+test('makeBoundaryValidator.nonNegativeIntField enforces safe non-negative integers and normalizes -0', () => {
+  const { nonNegativeIntField } = makeBoundaryValidator('test:')
+  assert.equal(nonNegativeIntField({ count: 0 }, 'count', 'count'), 0)
+  assert.equal(Object.is(nonNegativeIntField({ count: -0 }, 'count', 'count'), 0), true)
+  assert.equal(nonNegativeIntField({ count: 42 }, 'count', 'count'), 42)
+  assert.equal(nonNegativeIntField({ count: Number.MAX_SAFE_INTEGER }, 'count', 'count'), Number.MAX_SAFE_INTEGER)
+  for (const bad of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1, '1', null, undefined]) {
+    assert.throws(() => nonNegativeIntField({ count: bad }, 'count', 'count'), TypeError)
+  }
 })

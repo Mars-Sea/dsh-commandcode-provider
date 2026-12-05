@@ -471,8 +471,7 @@ const SEARCH_ROUTE = '/alpha/web-search'
  * common transient cases. The budget deliberately brushes the web tool's
  * default 30 s cooperative deadline, so a slow connect-timeout failure can hit
  * that deadline mid-retry and surface as `WEB_ABORTED` instead of the terminal
- * diagnosis; the full arithmetic and the rejected alternatives live in
- * docs/agent-reference/accounts-and-retry.md.
+ * diagnosis (pinned in `tests/web-search.test.ts`).
  */
 export const SEARCH_MAX_ATTEMPTS = 3
 

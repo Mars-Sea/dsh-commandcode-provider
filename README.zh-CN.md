@@ -63,7 +63,7 @@
 dsh plugin --profile web add @mars-sea/dsh-commandcode-provider@latest
 ```
 
-当前源码准入 DSH **`>=0.2.2-rc.1 <0.2.3-0`** 和 **`>=0.2.3-alpha.2 <0.2.4-0`**。使用受支持的 `0.2.1` 或 `0.2.2` Alpha 时可使用 `0.18.4` 维护版。使用 `0.2.3-alpha.1` 时请先更新到 `0.2.3-alpha.2`。七个实测版本记录在 `dsh.compatibility.dshReleases`。[引擎兼容与验证](docs/agent-reference/engine-compatibility.md)
+当前源码准入 DSH **`>=0.2.2-rc.1 <0.2.3-0`** 和 **`>=0.2.3-alpha.2 <0.2.4-0`**。使用受支持的 `0.2.1` 或 `0.2.2` Alpha 时可使用 `0.18.4` 维护版。使用 `0.2.3-alpha.1` 时请先更新到 `0.2.3-alpha.2`。七个实测版本记录在 `dsh.compatibility.dshReleases`。
 
 ### 需要 Node.js 24.9 或更高版本
 
@@ -268,17 +268,6 @@ npm run build       # tsdown -> lib/
 在 profile 里试用本地构建：`dsh plugin --profile web add /path/to/dsh-commandcode-provider`。修改 `src/` 后需重新运行 `npm run build` 并重启应用。
 
 发布包提供插件根入口、`/client` 网页入口、`/locale/*.json` 语言包及 `/package.json` 元数据。源码只保存在仓库中；未发布的 `./src/*` 不再列入导出声明。`npm run test:pack` 根据实际打包文件核对入口。
-
-## 参考文档
-
-本 README 背后的工程细节在 [`docs/agent-reference/`](docs/agent-reference/) 下：
-
-- [适配器与线上协议](docs/agent-reference/adapter-protocol.md) —— 传输、流式、图片、工具调用、推理重放、输出预算、ZDR 请求头
-- [账号与重试](docs/agent-reference/accounts-and-retry.md) —— 凭据解析、账户轮换、限流、联网搜索的选择规则
-- [客户端与设置](docs/agent-reference/client-and-settings.md) —— 设置页、网页登录、终端设置、模型选择
-- [用量与成本](docs/agent-reference/usage-and-cost.md) —— 会话费用读数、价格快照、压缩计费
-- [引擎兼容](docs/agent-reference/engine-compatibility.md) —— 支持的 dsh 版本、peer 范围、`engines.dsh` 准入
-- [模型目录](docs/agent-reference/model-catalog.md) —— 目录同步、套餐档位、推理档位、优惠、ZDR 例外集
 
 ## 社区与反馈
 

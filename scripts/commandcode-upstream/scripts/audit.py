@@ -553,7 +553,7 @@ def main():
             'zdr': 'exceptions-extracted-and-compared; docs-mechanism-checked',
             'protocol': 'manual-review-required',
         }
-        report['review'].append({'manualChecks': ['Read changelog and whats-new even at same CLI version', 'Review goat/pro/max/provider rendered plan semantics', 'Review candidateDiffs; missing fields and catalog absence are NOT deletion instructions', 'Review dealEvidence and local PEAK_HOUR_RANGES against upstream terms', 'Review candidateDiffs KNOWN_NON_ZDR_MODELS against the ZDR docs page (which models lack a ZDR upstream is prose-guided: only a small handful should be affected)', 'Review protocol and browser login per references/protocol.md']})
+        report['review'].append({'manualChecks': ['Read changelog and whats-new even at same CLI version', 'Review goat/pro/max/provider rendered plan semantics', 'Review candidateDiffs; missing fields and catalog absence are NOT deletion instructions', 'Review dealEvidence and local PEAK_HOUR_RANGES against upstream terms', 'Review candidateDiffs KNOWN_NON_ZDR_MODELS against the ZDR docs page (which models lack a ZDR upstream is prose-guided: only a small handful should be affected)', 'Review protocol and browser login against src/adapter.ts, src/login.ts, and tests/adapter.test.ts']})
     except Exception as error:
         report['errors'].append(f'{type(error).__name__}: {error}')
     report['status'] = 'incomplete' if report['errors'] else 'review-required'

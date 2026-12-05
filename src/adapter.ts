@@ -9,9 +9,8 @@
  * `/provider/v1/messages`),
  * message conversion and the pre-stream account rotation loop. 目录、发布与
  * 上限事实由 ./gateway-facts.ts 持有，本适配器只消费单次调用的独立快照。 已连接响应的读取与收束由 ./stream-response.ts 负责。
- * The wire protocol is
- * reverse-engineered (command-code@1.28.4, re-verified through 1.73.0);
- * docs/agent-reference/adapter-protocol.md holds the full protocol record.
+ * The wire protocol is reverse-engineered from official Command Code releases
+ * and pinned by `tests/adapter.test.ts`.
  *
  * The adapter is deliberately free of cordis/schemastery: it receives a
  * per-request options thunk and an API-key resolver from the plugin entry
