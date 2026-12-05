@@ -426,35 +426,59 @@ function checkClientRequires(engineModules) {
   // Verify every named symbol accessed on `@deepseek-ai/dsh-client-ui-primitives`
   // actually exists in this engine's primitives bundle (catches cross-engine
   // missing hooks such as `useAnchoredPosition` on older RCs).
-  const primitivesPath = join(engineModules, '@deepseek-ai', 'dsh-client-ui-primitives', 'lib', 'index.js')
+  //
+  // dsh 0.2.3-alpha.3 split the package: `lib/index.js` is the host row now (it
+  // exports `apply` only) and the browser symbols moved behind the `./client`
+  // export. Read the entry the manifest declares for that bundle, falling back
+  // to the root for the older engines that publish the symbols there; reading
+  // the host stub would report every symbol the plugin uses as missing.
+  const primitivesDir = join(engineModules, '@deepseek-ai', 'dsh-client-ui-primitives')
+  const clientEntry = (() => {
+    try {
+      const manifest = JSON.parse(readFileSync(join(primitivesDir, 'package.json'), 'utf8'))
+      const entry = manifest.exports?.['./client']
+      const relative = typeof entry === 'string' ? entry : entry?.default
+      return typeof relative === 'string' ? join(primitivesDir, relative) : undefined
+    } catch {
+      return undefined
+    }
+  })()
+  const primitivesPath = clientEntry !== undefined && existsSync(clientEntry)
+    ? clientEntry
+    : join(primitivesDir, 'lib', 'index.js')
   const binding = /(?:const|let|var)\s+([A-Za-z0-9_$]+)\s*=\s*require\(\s*["']@deepseek-ai\/dsh-client-ui-primitives["']\s*\)/.exec(source)
   if (binding !== null && existsSync(primitivesPath)) {
     const primitivesSource = readFileSync(primitivesPath, 'utf8')
     const exportMatch = /^export\s*\{([^}]+)\}/m.exec(primitivesSource)
-    if (exportMatch !== null) {
-      const exported = new Set(
-        exportMatch[1]
-          .split(',')
-          .map((item) => item.trim())
-          .filter(Boolean)
-          .map((item) => {
-            const parts = item.split(/\s+as\s+/)
-            return (parts[1] ?? parts[0]).trim()
-          }),
-      )
-      const alias = binding[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-      const used = new Set(
-        [...source.matchAll(new RegExp(`\\b${alias}\\.([A-Za-z0-9_$]+)\\b`, 'g'))].map((m) => m[1]),
-      )
-      for (const symbol of used) {
-        if (!exported.has(symbol)) {
-          fail(`lib/client.js accesses "${symbol}" on @deepseek-ai/dsh-client-ui-primitives, which this engine does not export`)
-        }
+    const exported = exportMatch === null
+      ? undefined
+      : new Set(
+          exportMatch[1]
+            .split(',')
+            .map((item) => item.trim())
+            .filter(Boolean)
+            .map((item) => {
+              const parts = item.split(/\s+as\s+/)
+              return (parts[1] ?? parts[0]).trim()
+            }),
+        )
+    const escapeSymbol = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const alias = escapeSymbol(binding[1])
+    const used = new Set(
+      [...source.matchAll(new RegExp(`\\b${alias}\\.([A-Za-z0-9_$]+)\\b`, 'g'))].map((m) => m[1]),
+    )
+    // A pre-bundled client entry carries no `export {}` list, so fall back to
+    // a word-boundary presence check: it still names the symbol upstream dropped.
+    for (const symbol of used) {
+      const present = exported === undefined
+        ? new RegExp(`\\b${escapeSymbol(symbol)}\\b`).test(primitivesSource)
+        : exported.has(symbol)
+      if (!present) {
+        fail(`lib/client.js accesses "${symbol}" on @deepseek-ai/dsh-client-ui-primitives, which this engine does not export`)
       }
     }
   }
 }
-
 /**
  * Check 5: the staged bundle prices request images against THIS engine.
  *
