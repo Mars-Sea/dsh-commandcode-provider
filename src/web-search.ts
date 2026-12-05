@@ -48,6 +48,7 @@ import { COMMAND_CODE_CLI_VERSION } from './adapter.ts'
 import { isVolatileRef, volatileWrite } from './config-volatile.ts'
 import { readableErrorText } from './readable-error.ts'
 import { IDENTITY_ENCODING_HEADER } from './response-encoding.ts'
+import { apiRoute } from './api-routes.ts'
 import { httpOrigin, transportFailureReason } from './transport-failure.ts'
 
 /** Stable id this provider registers under in `ctx.web`. */
@@ -459,8 +460,6 @@ const MAX_NUM_RESULTS = 10
 /** CLI default when the caller sets no result cap. */
 const DEFAULT_NUM_RESULTS = 5
 
-/** The endpoint the search POST goes to; `{apiBase}` is prepended. */
-const SEARCH_ROUTE = '/alpha/web-search'
 
 /**
  * Attempts per search: the first try plus two retries.
@@ -626,7 +625,7 @@ export class CommandCodeSearchProvider implements WebSearchProvider {
     }
     const key = await this.resolveKey(signal, apiBase)
     throwIfAborted(signal)
-    const endpoint = `${apiBase.replace(/\/$/, '')}${SEARCH_ROUTE}`
+  const endpoint = `${apiBase.replace(/\/$/, '')}${apiRoute('/web-search')}`
 
     const body = {
       query: request.query,

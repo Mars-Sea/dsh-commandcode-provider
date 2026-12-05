@@ -3,7 +3,7 @@
  *
  * The probe is the row's real-time half, so its classification is the part that
  * must not drift: it probes the plugin's own authenticated surface
- * (`/alpha/whoami`), keeps a path-prefixed apiBase intact, counts a
+ * (`/v1/whoami`), keeps a path-prefixed apiBase intact, counts a
  * credential-less 401/403 as reachable (that IS the expected answer without a
  * key), keeps a timeout and a transport failure distinguishable, and rejects an
  * unparsable base without touching the network. The wire codec is pinned here
@@ -52,7 +52,7 @@ test('probeCommandCode probes the endpoint real requests use and reports latency
     fetchImpl: recordingFetch(urls),
     now: () => 1234,
   })
-  assert.deepEqual(urls, ['https://api.commandcode.ai/alpha/whoami'])
+  assert.deepEqual(urls, ['https://api.commandcode.ai/v1/whoami'])
   assert.equal(probe.outcome, 'ok')
   assert.equal(probe.status, 200)
   assert.ok(probe.latencyMs >= 0)
@@ -65,7 +65,7 @@ test('probeCommandCode keeps a path-prefixed api base intact', async () => {
     apiBase: 'http://127.0.0.1:18797/bili/https://api.commandcode.ai',
     fetchImpl: recordingFetch(urls),
   })
-  assert.deepEqual(urls, ['http://127.0.0.1:18797/bili/https://api.commandcode.ai/alpha/whoami'])
+  assert.deepEqual(urls, ['http://127.0.0.1:18797/bili/https://api.commandcode.ai/v1/whoami'])
 })
 
 test('probeCommandCode treats a credential-less 401 as a reachable host', async () => {

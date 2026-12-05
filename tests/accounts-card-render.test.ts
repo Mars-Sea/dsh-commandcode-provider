@@ -216,7 +216,7 @@ test('部分端点失败的报告同样会进入复检循环', (t) => {
   const calls: string[] = []
   let root!: ReactTestRenderer
   const props = makeProps(calls)
-  props.usage = { status: 'ready', report: makeReport(['/alpha/usage/summary: HTTP 503']), error: undefined, fetchedAt: 1 }
+  props.usage = { status: 'ready', report: makeReport(['/v1/usage/summary: HTTP 503']), error: undefined, fetchedAt: 1 }
   act(() => { root = create(createElement(AccountsCard, props)) })
   assert.deepEqual(calls, ['auto'], '不完整的报告值得再要一次')
   act(() => { t.mock.timers.tick(USAGE_AUTO_RETRY_MS) })

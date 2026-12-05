@@ -108,15 +108,15 @@ test('schema accepts multiple accounts with distinct rotation state', () => {
 })
 
 test('schema accepts a minimal report (failures only)', () => {
-  const value = wrap(makeAccount({ failures: ['/alpha/whoami: HTTP 500'] }))
+  const value = wrap(makeAccount({ failures: ['/v1/whoami: HTTP 500'] }))
   assert.deepEqual(usageReportSchema.parse(value), value)
 })
 
 test('schema accepts and preserves a blocked classification', () => {
-  const value = wrap(makeAccount({ failures: ['/alpha/whoami: HTTP 401'], blocked: 'invalid-key' }))
+  const value = wrap(makeAccount({ failures: ['/v1/whoami: HTTP 401'], blocked: 'invalid-key' }))
   assert.deepEqual(usageReportSchema.parse(value), value)
   assert.equal(usageReportSchema.parse(value).accounts[0]?.report.blocked, 'invalid-key')
-  const unreadable = wrap(makeAccount({ failures: ['/alpha/whoami: HTTP 200 returned an unreadable body'], blocked: 'invalid-response' }))
+  const unreadable = wrap(makeAccount({ failures: ['/v1/whoami: HTTP 200 returned an unreadable body'], blocked: 'invalid-response' }))
   assert.equal(usageReportSchema.parse(unreadable).accounts[0]?.report.blocked, 'invalid-response')
 })
 

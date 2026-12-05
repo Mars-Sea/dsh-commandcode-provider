@@ -17,7 +17,7 @@ function gate() {
 }
 const sse = (value: unknown) => `data: ${JSON.stringify(value)}\n\n`
 function answer(url: string): Response {
-  if (url.endsWith('/alpha/generate')) return new Response(sse({ type: 'text-delta', text: 'ok' }) + sse({ type: 'finish', finishReason: 'stop' }))
+  if (url.endsWith('/v1/generate')) return new Response(sse({ type: 'text-delta', text: 'ok' }) + sse({ type: 'finish', finishReason: 'stop' }))
   if (url.endsWith('/messages')) return new Response([
     { type: 'message_start', message: { usage: { input_tokens: 1, output_tokens: 0 } } },
     { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },

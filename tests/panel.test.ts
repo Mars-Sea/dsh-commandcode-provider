@@ -285,7 +285,7 @@ test('monthly consumption is the CLI\'s limit-minus-remaining derivation', () =>
 })
 
 test('a billing endpoint that reported nothing never reads as a consumed quota', () => {
-  // The regression this pins: `/alpha/billing/credits` is one of four endpoints
+  // The regression this pins: `/v1/billing/credits` is one of four endpoints
   // fetched in parallel, so it fails ON ITS OWN while the plan still arrives.
   // Reading the absent balance as 0 turned that partial failure into a confident
   // "100% used, quota exhausted".
@@ -295,7 +295,7 @@ test('a billing endpoint that reported nothing never reads as a consumed quota',
         accounts: [entry({
           report: {
             plan: { planId: 'individual-pro', name: 'Pro', status: 'active', monthlyCredits: 30, currentPeriodEnd: 0 },
-            failures: ['/alpha/billing/credits: service unavailable'],
+            failures: ['/v1/billing/credits: service unavailable'],
           },
         })],
       },
@@ -477,7 +477,7 @@ test('a received but unreadable response does not claim the network is down', ()
   const view = buildPanelView({
     usage: usage({
       status: 'ready',
-      report: { accounts: [entry({ report: { failures: ['/alpha/whoami: HTTP 200 returned an unreadable body'], blocked: 'invalid-response' } })] },
+      report: { accounts: [entry({ report: { failures: ['/v1/whoami: HTTP 200 returned an unreadable body'], blocked: 'invalid-response' } })] },
     }),
     apiKeyConfigured: true,
   })
@@ -496,7 +496,7 @@ test('a blocked verdict carries the endpoint messages as its detail', () => {
         accounts: [entry({
           report: {
             blocked: 'network',
-            failures: ['/alpha/whoami: fetch failed', '/alpha/billing/credits: The operation was aborted due to timeout'],
+            failures: ['/v1/whoami: fetch failed', '/v1/billing/credits: The operation was aborted due to timeout'],
           },
         })],
       },
@@ -504,7 +504,7 @@ test('a blocked verdict carries the endpoint messages as its detail', () => {
     apiKeyConfigured: true,
   })
   assert.equal(view.failure?.title, 'errorNetwork')
-  assert.match(view.failure?.detail ?? '', /^\/alpha\/whoami: fetch failed · /)
+  assert.match(view.failure?.detail ?? '', /^\/v1\/whoami: fetch failed · /)
   assert.match(view.failure?.detail ?? '', /aborted due to timeout/)
 })
 

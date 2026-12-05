@@ -60,8 +60,8 @@ function invoke(
 
 test('getUsage parses account, usage, and credits', async () => {
   const adapter = makeAdapter(makeFetch({
-    '/alpha/whoami': { status: 200, body: { success: true, user: { id: 'u1', name: 'Mars-Sea', userName: 'mars-sea' }, org: { id: 'org1' } } },
-    '/alpha/usage/summary': {
+    '/v1/whoami': { status: 200, body: { success: true, user: { id: 'u1', name: 'Mars-Sea', userName: 'mars-sea' }, org: { id: 'org1' } } },
+    '/v1/usage/summary': {
       status: 200,
       body: {
         totalCount: 935, totalCost: 1.3187, successRate: 100,
@@ -70,7 +70,7 @@ test('getUsage parses account, usage, and credits', async () => {
         periodBasis: 'billing-period',
       },
     },
-    '/alpha/billing/credits': {
+    '/v1/billing/credits': {
       status: 200,
       body: {
         credits: { monthlyCredits: 8.68, purchasedCredits: 0, freeCredits: 0 },
@@ -80,7 +80,7 @@ test('getUsage parses account, usage, and credits', async () => {
         },
       },
     },
-    '/alpha/billing/subscriptions': {
+    '/v1/billing/subscriptions': {
       status: 200,
       body: {
         success: true,
@@ -106,21 +106,21 @@ test('getUsage parses account, usage, and credits', async () => {
 
 test('getUsage resolves the plan id from credits when subscriptions fails', async () => {
   const adapter = makeAdapter(makeFetch({
-    '/alpha/whoami': { status: 200, body: { success: true, user: { id: 'u1', name: 'N', userName: 'n' } } },
-    '/alpha/billing/credits': { status: 200, body: { credits: { monthlyCredits: 5, planId: 'individual-goat' } } },
-    '/alpha/billing/subscriptions': { status: 500, body: {} },
+    '/v1/whoami': { status: 200, body: { success: true, user: { id: 'u1', name: 'N', userName: 'n' } } },
+    '/v1/billing/credits': { status: 200, body: { credits: { monthlyCredits: 5, planId: 'individual-goat' } } },
+    '/v1/billing/subscriptions': { status: 500, body: {} },
   }))
 
   const report = await adapter.getUsage()
   assert.equal(report.plan?.name, 'GOAT')
   assert.equal(report.plan?.status, '')
-  assert.ok(report.failures.some((f) => f.includes('/alpha/billing/subscriptions')))
+  assert.ok(report.failures.some((f) => f.includes('/v1/billing/subscriptions')))
 })
 
 test('getUsage reports an empty plan when the subscription has no planId', async () => {
   const adapter = makeAdapter(makeFetch({
-    '/alpha/whoami': { status: 200, body: { success: true, user: { id: 'u1', name: 'N', userName: 'n' } } },
-    '/alpha/billing/subscriptions': { status: 200, body: { success: true, data: {} } },
+    '/v1/whoami': { status: 200, body: { success: true, user: { id: 'u1', name: 'N', userName: 'n' } } },
+    '/v1/billing/subscriptions': { status: 200, body: { success: true, data: {} } },
   }))
 
   const report = await adapter.getUsage()
@@ -146,16 +146,16 @@ test('subscriptionPlanInfo matches the longest plan-id prefix', async () => {
 
 test('getUsage degrades per endpoint on failure', async () => {
   const adapter = makeAdapter(makeFetch({
-    '/alpha/whoami': { status: 200, body: { success: true, user: { id: 'u1', name: 'N', userName: 'n' } } },
-    '/alpha/usage/summary': { status: 500, body: {} },
-    '/alpha/billing/credits': { status: 200, body: { credits: { monthlyCredits: 5 } } },
+    '/v1/whoami': { status: 200, body: { success: true, user: { id: 'u1', name: 'N', userName: 'n' } } },
+    '/v1/usage/summary': { status: 500, body: {} },
+    '/v1/billing/credits': { status: 200, body: { credits: { monthlyCredits: 5 } } },
   }))
 
   const report = await adapter.getUsage()
   assert.equal(report.account?.name, 'N')          // whoami still parsed
   assert.equal(report.usage, undefined)              // usage failed
   assert.ok(report.credits)                          // credits still parsed
-  assert.ok(report.failures.some((f) => f.includes('/alpha/usage/summary')))
+  assert.ok(report.failures.some((f) => f.includes('/v1/usage/summary')))
 })
 
 test('getUsage requires a key', async () => {
@@ -177,8 +177,8 @@ test('getUsage requires a key', async () => {
 
 test('command renders a full usage report in zh', async () => {
   const adapter = makeAdapter(makeFetch({
-    '/alpha/whoami': { status: 200, body: { success: true, user: { id: 'u1', name: 'Mars-Sea', userName: 'mars-sea' } } },
-    '/alpha/usage/summary': {
+    '/v1/whoami': { status: 200, body: { success: true, user: { id: 'u1', name: 'Mars-Sea', userName: 'mars-sea' } } },
+    '/v1/usage/summary': {
       status: 200,
       body: {
         totalCount: 935, totalCost: 1.3187, successRate: 100,
@@ -187,7 +187,7 @@ test('command renders a full usage report in zh', async () => {
         periodBasis: 'billing-period',
       },
     },
-    '/alpha/billing/credits': {
+    '/v1/billing/credits': {
       status: 200,
       body: {
         credits: { monthlyCredits: 8.68, purchasedCredits: 0, freeCredits: 0 },
@@ -212,8 +212,8 @@ test('command renders a full usage report in zh', async () => {
 
 test('command rounds the success rate to two decimals', async () => {
   const adapter = makeAdapter(makeFetch({
-    '/alpha/whoami': { status: 200, body: { success: true, user: { id: 'u1', name: 'Mars-Sea', userName: 'mars-sea' } } },
-    '/alpha/usage/summary': {
+    '/v1/whoami': { status: 200, body: { success: true, user: { id: 'u1', name: 'Mars-Sea', userName: 'mars-sea' } } },
+    '/v1/usage/summary': {
       status: 200,
       body: {
         totalCount: 935, totalCost: 1.3187, successRate: 99.965552876334,
@@ -222,7 +222,7 @@ test('command rounds the success rate to two decimals', async () => {
         periodBasis: 'billing-period',
       },
     },
-    '/alpha/billing/credits': {
+    '/v1/billing/credits': {
       status: 200,
       body: {
         credits: { monthlyCredits: 8.68, purchasedCredits: 0, freeCredits: 0 },
@@ -242,8 +242,8 @@ test('command rounds the success rate to two decimals', async () => {
 
 test('command renders a full usage report in en', async () => {
   const adapter = makeAdapter(makeFetch({
-    '/alpha/whoami': { status: 200, body: { success: true, user: { id: 'u1', name: 'Mars-Sea', userName: 'mars-sea' } } },
-    '/alpha/usage/summary': {
+    '/v1/whoami': { status: 200, body: { success: true, user: { id: 'u1', name: 'Mars-Sea', userName: 'mars-sea' } } },
+    '/v1/usage/summary': {
       status: 200,
       body: {
         totalCount: 935, totalCost: 1.3187, successRate: 100,
@@ -252,7 +252,7 @@ test('command renders a full usage report in en', async () => {
         periodBasis: 'billing-period',
       },
     },
-    '/alpha/billing/credits': {
+    '/v1/billing/credits': {
       status: 200,
       body: {
         credits: { monthlyCredits: 8.68, purchasedCredits: 0, freeCredits: 0 },
@@ -277,9 +277,9 @@ test('command renders a full usage report in en', async () => {
 
 test('command reports endpoint failures instead of crashing', async () => {
   const adapter = makeAdapter(makeFetch({
-    '/alpha/whoami': { status: 401, body: {} },
-    '/alpha/usage/summary': { status: 401, body: {} },
-    '/alpha/billing/credits': { status: 401, body: {} },
+    '/v1/whoami': { status: 401, body: {} },
+    '/v1/usage/summary': { status: 401, body: {} },
+    '/v1/billing/credits': { status: 401, body: {} },
   }))
   const def = commandDefinition({ adapter })
   const result = await invoke(def, '')
@@ -418,7 +418,7 @@ test('command renders one section per pool account with rotation badges in en', 
 
 test('partial credit payload distinguishes omitted balances from reported zero', async () => {
   const adapter = makeAdapter(makeFetch({
-    '/alpha/billing/credits': { status: 200, body: { credits: { monthlyCredits: 5, purchasedCredits: 0 } } },
+    '/v1/billing/credits': { status: 200, body: { credits: { monthlyCredits: 5, purchasedCredits: 0 } } },
   }))
   const report = await adapter.getUsage()
   assert.equal(report.credits?.monthlyReported, true)

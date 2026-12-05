@@ -217,7 +217,7 @@ test('the environment switch records a completed stream end to end', async (t) =
   assert.equal(JSON.stringify(request).includes('hi'), false)
   const response = written[2]!
   assert.equal(response.protocol, 'cli')
-  assert.equal(response.endpoint, 'https://api.commandcode.ai/alpha/generate')
+  assert.equal(response.endpoint, 'https://api.commandcode.ai/v1/generate')
   assert.equal(response.status, 200)
   assert.equal(written[3]!.text, 'data: {"type":"text-delta","text":"hi"}\n\ndata: {"type":"finish","finishReason":"stop"}\n\n')
   assert.equal(written[4]!.outcome, 'finished')

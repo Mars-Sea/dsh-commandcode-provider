@@ -606,7 +606,7 @@ test('cancel during key validation wins over the delivered credential', async ()
   const flow = new CommandCodeLoginFlow({
     storeKey: async (credentials) => void stored.push(credentials),
     fetchImpl: (async (input: RequestInfo | URL) => {
-      if (String(input).includes('/alpha/whoami')) {
+      if (String(input).includes('/v1/whoami')) {
         await gate
         return { status: 200, ok: true, json: async () => ({ user: { id: 'u1' } }) } as Response
       }
@@ -648,7 +648,7 @@ test('begin() after the callback starts a fresh attempt instead of reusing the c
   const gated = new CommandCodeLoginFlow({
     storeKey: async () => {},
     fetchImpl: (async (input: RequestInfo | URL) => {
-      if (String(input).includes('/alpha/whoami')) {
+      if (String(input).includes('/v1/whoami')) {
         await gate
         return { status: 200, ok: true, json: async () => ({ user: { id: 'u1' } }) } as Response
       }

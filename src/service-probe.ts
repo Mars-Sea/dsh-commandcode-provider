@@ -28,6 +28,7 @@
  */
 
 import type { CommandCodeProbeResult, ProbeOutcome } from './service-probe-wire.ts'
+import { apiRoute } from './api-routes.ts'
 
 /**
  * Abort a hung probe; the settings row must not wait on a dead endpoint.
@@ -39,8 +40,6 @@ import type { CommandCodeProbeResult, ProbeOutcome } from './service-probe-wire.
  */
 export const PROBE_TIMEOUT_MS = 10_000
 
-/** The endpoint whose answer proves the API's auth layer is reachable. */
-const PROBE_PATH = '/alpha/whoami'
 
 /**
  * HTTP statuses that prove the probed endpoint answered.
@@ -83,7 +82,7 @@ export async function probeCommandCode(options: {
     // 反向代理挂载的路径前缀因此原样保留。这里刻意不做尾斜杠归一化：探活
     // 若比真实请求更宽容，就会出现「状态行正常、聊天全 404」的反向误导。
     if (!URL.canParse(options.apiBase)) throw new TypeError('invalid api base')
-    url = `${options.apiBase}${PROBE_PATH}`
+  url = `${options.apiBase}${apiRoute('/whoami')}`
   } catch {
     return { outcome: 'unreachable', status: 0, latencyMs: 0, checkedAt: now() }
   }

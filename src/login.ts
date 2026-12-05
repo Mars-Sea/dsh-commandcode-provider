@@ -33,6 +33,7 @@ import { createServer as createNetServer } from 'node:net'
 import { randomBytes } from 'node:crypto'
 import { DEFAULT_API_BASE } from './adapter.ts'
 import { IDENTITY_ENCODING_HEADER } from './response-encoding.ts'
+import { apiRoute } from './api-routes.ts'
 import { readableErrorText } from './readable-error.ts'
 import type { CommandCodeLoginFailureReason, CommandCodeLoginStatus } from './login-wire.ts'
 
@@ -136,7 +137,7 @@ export async function validateCommandApiKey(
   signal?: AbortSignal,
 ): Promise<ApiKeyValidation> {
   try {
-    const response = await fetchImpl(`${apiBase}/alpha/whoami`, {
+    const response = await fetchImpl(`${apiBase}${apiRoute('/whoami')}`, {
       method: 'GET',
       headers: { 'Content-Type': 'application/json', ...IDENTITY_ENCODING_HEADER, Authorization: `Bearer ${apiKey}` },
       ...(signal === undefined ? {} : { signal }),
@@ -548,7 +549,7 @@ export class CommandCodeLoginFlow {
       this.setStatus({
         state: 'failed',
         reason,
-        message: `/alpha/whoami rejected the delivered key (${validation.error}).`,
+    message: `${apiRoute('/whoami')} rejected the delivered key (${validation.error}).`,
       })
       return
     }

@@ -14,6 +14,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { brotliCompressSync } from 'node:zlib'
 
 import { requestImageTarget } from '../src/image-request.ts'
+import { resetApiRoutePrefix, usingLegacyApiRoutes } from '../src/api-routes.ts'
 
 import {
   CommandCodeAdapter,
@@ -1114,6 +1115,100 @@ test('stream() replays reasoning blocks on the CLI transport', async () => {
   assert.equal(parts[1]!.text, 'Listing.')
 })
 
+test('#144: a payload turn with no recorded reasoning gets a placeholder for a thinking model', async () => {
+  let capturedBody: Record<string, unknown> | undefined
+  const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    capturedBody = JSON.parse(String(init?.body))
+    return new Response('data: {"type":"text-delta","text":"ok"}\n\ndata: {"type":"finish","finishReason":"stop"}\n\n', { status: 200 })
+  }) as unknown as typeof fetch
+
+  // Issue #144: switching mid-session TO a thinking model used to fail every
+  // later turn, because the turns recorded before the switch (or by a
+  // non-thinking model) carry no reasoning while the gateway demands one on
+  // every earlier assistant message. The placeholder is gated on the TARGET
+  // model, so the same history stays untouched for a non-thinking one.
+  const adapter = makeAdapter({ fetchImpl })
+  await collect(adapter.stream({
+    provider: 'commandcode',
+    model: 'deepseek/deepseek-v4.1-flash',
+    messages: [
+      userMessage('List files'),
+      { id: messageId(),
+        role: 'assistant',
+        content: [{ type: 'text', text: 'No tool call here.' }],
+        source: { kind: 'model', provider: 'commandcode', model: 'moonshotai/Kimi-K2.5' } },
+      userMessage('and now?'),
+    ],
+  }))
+
+  const messages = (capturedBody!.params as Record<string, unknown>).messages as Record<string, unknown>[]
+  const assistant = messages.find((m) => m.role === 'assistant')!
+  const parts = assistant.content as Record<string, unknown>[]
+  // The reasoning part leads, exactly where a recorded one would sit.
+  assert.deepEqual(parts.map((part) => part.type), ['reasoning', 'text'])
+  assert.equal(typeof parts[0]!.text, 'string')
+  assert.notEqual(parts[0]!.text, '')
+  assert.equal(parts[1]!.text, 'No tool call here.')
+})
+
+test('#144: a non-thinking model receives no synthesized reasoning part', async () => {
+  let capturedBody: Record<string, unknown> | undefined
+  const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    capturedBody = JSON.parse(String(init?.body))
+    return new Response('data: {"type":"text-delta","text":"ok"}\n\ndata: {"type":"finish","finishReason":"stop"}\n\n', { status: 200 })
+  }) as unknown as typeof fetch
+
+  const adapter = makeAdapter({ fetchImpl })
+  await collect(adapter.stream({
+    provider: 'commandcode',
+    model: 'moonshotai/Kimi-K2.5',
+    messages: [
+      userMessage('List files'),
+      { id: messageId(),
+        role: 'assistant',
+        content: [{ type: 'text', text: 'No tool call here.' }],
+        source: { kind: 'model', provider: 'commandcode', model: 'm' } },
+      userMessage('and now?'),
+    ],
+  }))
+
+  const messages = (capturedBody!.params as Record<string, unknown>).messages as Record<string, unknown>[]
+  const assistant = messages.find((m) => m.role === 'assistant')!
+  const parts = assistant.content as Record<string, unknown>[]
+  assert.deepEqual(parts.map((part) => part.type), ['text'])
+})
+
+test('a base URL that 404s the /v1 CLI route falls back to /alpha once, then stays there', async () => {
+  resetApiRoutePrefix()
+  try {
+    const paths: string[] = []
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = String(input)
+      paths.push(new URL(url).pathname)
+      // A base URL that has not moved to /v1 yet serves only the legacy spelling.
+      // command-code@1.95.0 renamed every route, so the plugin probes /v1 first
+      // and must recover instead of failing the turn.
+      if (url.includes('/v1/generate')) return new Response('no such route', { status: 404 })
+      return new Response('data: {"type":"text-delta","text":"ok"}\n\ndata: {"type":"finish","finishReason":"stop"}\n\n', { status: 200 })
+    }) as unknown as typeof fetch
+    const adapter = makeAdapter({ fetchImpl })
+    const ask = () => collect(adapter.stream({
+      provider: 'commandcode',
+      model: 'deepseek/deepseek-v4.1-flash',
+      messages: [userMessage('hi')],
+    }))
+
+    assert.ok((await ask()).length > 0, 'the fallback turn must succeed')
+    assert.deepEqual(paths, ['/v1/generate', '/alpha/generate'])
+    assert.equal(usingLegacyApiRoutes(), true)
+    // The verdict is per process: the next turn goes straight to /alpha.
+    await ask()
+    assert.equal(paths.at(-1), '/alpha/generate')
+  } finally {
+    resetApiRoutePrefix()
+  }
+})
+
 test('stream() normalizes tool schemas to an object root on the CLI transport', async () => {
   let capturedBody: Record<string, unknown> | undefined
   const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {
@@ -1256,9 +1351,12 @@ test('stream() replays only paired tool calls', async () => {
   const messages = (capturedBody!.params as Record<string, unknown>).messages as Record<string, unknown>[]
   const assistant = messages.find((m) => m.role === 'assistant')!
   const parts = assistant.content as Record<string, unknown>[]
-  assert.equal(parts.length, 1)
-  assert.equal(parts[0]!.type, 'tool-call')
-  assert.equal((parts[0] as { toolCallId: string }).toolCallId, callId)
+  // A thinking model also gains its #144 reasoning part (pinned by the
+  // dedicated test above); what this one asserts is that the UNPAIRED call
+  // does not reach the wire.
+  const toolCallParts = parts.filter((part) => part.type === 'tool-call')
+  assert.equal(toolCallParts.length, 1)
+  assert.equal((toolCallParts[0] as { toolCallId: string }).toolCallId, callId)
   // The tool result round-trips under role 'tool' with the real tool name
   // (Gemini rejects tool results whose function name is empty).
   const toolMsg = messages.find((m) => m.role === 'tool')!
@@ -2917,7 +3015,7 @@ test('catalog and window probes ask for uncompressed Command Code responses', as
   const adapter = makeAdapter({ fetchImpl })
   await adapter.listModels('commandcode', { unfiltered: true })
   assert.deepEqual(await adapter.probeWindowLimits('user_test_key'), { exceeded: false, resetAt: 0 })
-  assert.deepEqual(paths, ['/provider/v1/models', '/alpha/billing/credits'])
+  assert.deepEqual(paths, ['/provider/v1/models', '/v1/billing/credits'])
 })
 
 // ---------------------------------------------------------------------------
@@ -3070,7 +3168,7 @@ const PLAN_FILTER_CATALOG = {
   ],
 }
 
-/** A `/alpha/billing/credits` body carrying the given plan and balances. */
+/** A `/v1/billing/credits` body carrying the given plan and balances. */
 function billingBody(planId: string | undefined, purchasedCredits: number, freeCredits: number) {
   return { credits: { monthlyCredits: 5, purchasedCredits, freeCredits, ...(planId === undefined ? {} : { planId }) } }
 }
@@ -3078,8 +3176,8 @@ function billingBody(planId: string | undefined, purchasedCredits: number, freeC
 /** The whoami/subscriptions pair for a subscription in the given state. */
 function subscriptionStubs(planId: string, status: string) {
   return {
-    '/alpha/whoami': { status: 200, body: { success: true, user: { id: 'u1' }, org: { id: 'org1' } } },
-    '/alpha/billing/subscriptions': { status: 200, body: { success: true, data: { planId, status } } },
+    '/v1/whoami': { status: 200, body: { success: true, user: { id: 'u1' }, org: { id: 'org1' } } },
+    '/v1/billing/subscriptions': { status: 200, body: { success: true, data: { planId, status } } },
   }
 }
 
@@ -3087,7 +3185,7 @@ test('listModels() hides models above the account plan tier', async () => {
   const { fetchImpl } = fetchRouting({
     '/provider/v1/models': { status: 200, body: PLAN_FILTER_CATALOG },
     ...subscriptionStubs('individual-go', 'active'),
-    '/alpha/billing/credits': { status: 200, body: billingBody(undefined, 0, 0) },
+    '/v1/billing/credits': { status: 200, body: billingBody(undefined, 0, 0) },
   })
   const adapter = makeAdapter({ fetchImpl })
   const ids = (await adapter.listModels('commandcode')).map((m) => m.id)
@@ -3098,7 +3196,7 @@ test('listModels() fails open when the subscription is not active', async () => 
   const { fetchImpl } = fetchRouting({
     '/provider/v1/models': { status: 200, body: PLAN_FILTER_CATALOG },
     ...subscriptionStubs('individual-go', 'canceled'),
-    '/alpha/billing/credits': { status: 200, body: billingBody(undefined, 0, 0) },
+    '/v1/billing/credits': { status: 200, body: billingBody(undefined, 0, 0) },
   })
   const adapter = makeAdapter({ fetchImpl })
   const ids = (await adapter.listModels('commandcode')).map((m) => m.id)
@@ -3108,9 +3206,9 @@ test('listModels() fails open when the subscription is not active', async () => 
 test('listModels() falls back to credits.planId when subscriptions fails', async () => {
   const { fetchImpl } = fetchRouting({
     '/provider/v1/models': { status: 200, body: PLAN_FILTER_CATALOG },
-    '/alpha/whoami': { status: 200, body: { success: true, user: { id: 'u1' }, org: { id: 'org1' } } },
-    '/alpha/billing/subscriptions': { status: 500, body: {} },
-    '/alpha/billing/credits': { status: 200, body: billingBody('individual-go', 0, 0) },
+    '/v1/whoami': { status: 200, body: { success: true, user: { id: 'u1' }, org: { id: 'org1' } } },
+    '/v1/billing/subscriptions': { status: 500, body: {} },
+    '/v1/billing/credits': { status: 200, body: billingBody('individual-go', 0, 0) },
   })
   const adapter = makeAdapter({ fetchImpl })
   const ids = (await adapter.listModels('commandcode')).map((m) => m.id)
@@ -3121,7 +3219,7 @@ test('listModels() keeps every model when the account holds on-demand credits', 
   const { fetchImpl } = fetchRouting({
     '/provider/v1/models': { status: 200, body: PLAN_FILTER_CATALOG },
     ...subscriptionStubs('individual-go', 'active'),
-    '/alpha/billing/credits': { status: 200, body: billingBody(undefined, 5, 0) },
+    '/v1/billing/credits': { status: 200, body: billingBody(undefined, 5, 0) },
   })
   const adapter = makeAdapter({ fetchImpl })
   const ids = (await adapter.listModels('commandcode')).map((m) => m.id)
@@ -3136,7 +3234,7 @@ test('allowanceTier() answers the pool\'s highest allowance bracket', async () =
     const { fetchImpl } = fetchRouting({
       '/provider/v1/models': { status: 200, body: PLAN_FILTER_CATALOG },
       ...subscriptionStubs(planId, status),
-      '/alpha/billing/credits': { status: 200, body: billingBody(undefined, 0, 0) },
+      '/v1/billing/credits': { status: 200, body: billingBody(undefined, 0, 0) },
     })
     return makeAdapter({ fetchImpl }).allowanceTier()
   }
@@ -3154,9 +3252,9 @@ test('allowanceTier() answers the pool\'s highest allowance bracket', async () =
   // hides the allowance rather than inventing one.
   const { fetchImpl } = fetchRouting({
     '/provider/v1/models': { status: 200, body: PLAN_FILTER_CATALOG },
-    '/alpha/whoami': { status: 200, body: { success: true, user: { id: 'u1' }, org: { id: 'org1' } } },
-    '/alpha/billing/subscriptions': { status: 500, body: {} },
-    '/alpha/billing/credits': { status: 500, body: {} },
+    '/v1/whoami': { status: 200, body: { success: true, user: { id: 'u1' }, org: { id: 'org1' } } },
+    '/v1/billing/subscriptions': { status: 500, body: {} },
+    '/v1/billing/credits': { status: 500, body: {} },
   })
   assert.equal(await makeAdapter({ fetchImpl }).allowanceTier(), undefined)
 })
@@ -3164,7 +3262,7 @@ test('allowanceTier() answers the pool\'s highest allowance bracket', async () =
 test('listModels() fails open when the billing endpoint fails', async () => {
   const { fetchImpl } = fetchRouting({
     '/provider/v1/models': { status: 200, body: PLAN_FILTER_CATALOG },
-    '/alpha/billing/credits': { status: 500, body: {} },
+    '/v1/billing/credits': { status: 500, body: {} },
   })
   const adapter = makeAdapter({ fetchImpl })
   const ids = (await adapter.listModels('commandcode')).map((m) => m.id)
@@ -3174,7 +3272,7 @@ test('listModels() fails open when the billing endpoint fails', async () => {
 test('listModels() skips the plan filter (and its fetch) when filterModelsByPlan is false', async () => {
   const { fetchImpl, calls } = fetchRouting({
     '/provider/v1/models': { status: 200, body: PLAN_FILTER_CATALOG },
-    '/alpha/billing/credits': { status: 200, body: billingBody('individual-go', 0, 0) },
+    '/v1/billing/credits': { status: 200, body: billingBody('individual-go', 0, 0) },
   })
   const adapter = makeAdapter({
     fetchImpl,
@@ -3189,21 +3287,21 @@ test('listModels() skips the plan filter (and its fetch) when filterModelsByPlan
   })
   const ids = (await adapter.listModels('commandcode')).map((m) => m.id)
   assert.equal(ids.length, PLAN_FILTER_CATALOG.data.length)
-  assert.equal(calls.get('/alpha/billing/credits') ?? 0, 0)
+  assert.equal(calls.get('/v1/billing/credits') ?? 0, 0)
 })
 
 test('listModels() caches the billing access across picker loads', async () => {
   const { fetchImpl, calls } = fetchRouting({
     '/provider/v1/models': { status: 200, body: PLAN_FILTER_CATALOG },
     ...subscriptionStubs('individual-pro', 'active'),
-    '/alpha/billing/credits': { status: 200, body: billingBody(undefined, 0, 0) },
+    '/v1/billing/credits': { status: 200, body: billingBody(undefined, 0, 0) },
   })
   const adapter = makeAdapter({ fetchImpl })
   await adapter.listModels('commandcode')
   const ids = (await adapter.listModels('commandcode')).map((m) => m.id)
-  assert.equal(calls.get('/alpha/whoami'), 1)
-  assert.equal(calls.get('/alpha/billing/subscriptions'), 1)
-  assert.equal(calls.get('/alpha/billing/credits'), 1)
+  assert.equal(calls.get('/v1/whoami'), 1)
+  assert.equal(calls.get('/v1/billing/subscriptions'), 1)
+  assert.equal(calls.get('/v1/billing/credits'), 1)
   assert.deepEqual(ids.sort(), ['claude-sonnet-5', 'deepseek/deepseek-v4-pro', 'some-future-model'])
 })
 
@@ -3217,12 +3315,12 @@ test('套餐缓存按网关隔离，同一密钥在新网关重新查询套餐',
     fetchImpl: (async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url.endsWith('/provider/v1/models')) return new Response(JSON.stringify(PLAN_FILTER_CATALOG))
-      if (url.endsWith('/alpha/whoami')) return new Response(JSON.stringify({ org: { id: 'org1' } }))
-      if (url.includes('/alpha/billing/subscriptions')) {
+      if (url.endsWith('/v1/whoami')) return new Response(JSON.stringify({ org: { id: 'org1' } }))
+      if (url.includes('/v1/billing/subscriptions')) {
         subscriptions.push(new URL(url).origin)
         return new Response(JSON.stringify({ data: { status: 'active', planId: apiBase === 'https://first.invalid' ? 'individual-go' : 'individual-pro' } }))
       }
-      if (url.endsWith('/alpha/billing/credits')) return new Response(JSON.stringify(billingBody(undefined, 0, 0)))
+      if (url.endsWith('/v1/billing/credits')) return new Response(JSON.stringify(billingBody(undefined, 0, 0)))
       throw new Error(`Unexpected request: ${url}`)
     }) as typeof fetch,
   })
@@ -3242,8 +3340,8 @@ test('listModels() lists a model only another account in the pool includes', asy
   // other account could run was hidden outright — which no request could fix.
   const catalog = { '/provider/v1/models': { status: 200, body: PLAN_FILTER_CATALOG } }
   const { fetchImpl } = fetchRoutingByKey({
-    'key-go': { ...catalog, ...subscriptionStubs('individual-go', 'active'), '/alpha/billing/credits': { status: 200, body: billingBody(undefined, 0, 0) } },
-    'key-pro': { ...catalog, ...subscriptionStubs('individual-pro', 'active'), '/alpha/billing/credits': { status: 200, body: billingBody(undefined, 0, 0) } },
+    'key-go': { ...catalog, ...subscriptionStubs('individual-go', 'active'), '/v1/billing/credits': { status: 200, body: billingBody(undefined, 0, 0) } },
+    'key-pro': { ...catalog, ...subscriptionStubs('individual-pro', 'active'), '/v1/billing/credits': { status: 200, body: billingBody(undefined, 0, 0) } },
   })
   const adapter = makeAdapter({
     fetchImpl,
@@ -3264,7 +3362,7 @@ test('listModels() shows a Provider-tier model once one account reaches that tie
   const goOrPro = (planId: string) => ({
     ...catalog,
     ...subscriptionStubs(planId, 'active'),
-    '/alpha/billing/credits': { status: 200, body: billingBody(undefined, 0, 0) },
+    '/v1/billing/credits': { status: 200, body: billingBody(undefined, 0, 0) },
   })
   const { fetchImpl } = fetchRoutingByKey({
     'key-go': goOrPro('individual-go'),
@@ -3286,7 +3384,7 @@ test('listModels() fails open when one account’s billing facts are unknown', a
   // model somebody can run is the one failure this filter must never cause.
   const catalog = { '/provider/v1/models': { status: 200, body: PLAN_FILTER_CATALOG } }
   const { fetchImpl } = fetchRoutingByKey({
-    'key-go': { ...catalog, ...subscriptionStubs('individual-go', 'active'), '/alpha/billing/credits': { status: 200, body: billingBody(undefined, 0, 0) } },
+    'key-go': { ...catalog, ...subscriptionStubs('individual-go', 'active'), '/v1/billing/credits': { status: 200, body: billingBody(undefined, 0, 0) } },
     // Every billing endpoint 404s for this key: its access is unknown.
     'key-unknown': catalog,
   })
@@ -3304,7 +3402,7 @@ test('listModels() reads each account’s billing facts once per TTL', async () 
   const plan = (planId: string) => ({
     ...catalog,
     ...subscriptionStubs(planId, 'active'),
-    '/alpha/billing/credits': { status: 200, body: billingBody(undefined, 0, 0) },
+    '/v1/billing/credits': { status: 200, body: billingBody(undefined, 0, 0) },
   })
   const { fetchImpl, calls } = fetchRoutingByKey({ 'key-go': plan('individual-go'), 'key-pro': plan('individual-pro') })
   const adapter = makeAdapter({
@@ -3316,7 +3414,7 @@ test('listModels() reads each account’s billing facts once per TTL', async () 
   await adapter.listModels('commandcode')
   // One whoami per ACCOUNT (not per picker load): the extra accounts cost
   // their three requests once per BILLING_ACCESS_TTL_MS.
-  assert.deepEqual(calls.filter((call) => call.path === '/alpha/whoami').map((call) => call.key).sort(), ['key-go', 'key-pro'])
+  assert.deepEqual(calls.filter((call) => call.path === '/v1/whoami').map((call) => call.key).sort(), ['key-go', 'key-pro'])
 })
 
 // Visible-model allowlist (listModels narrows the picker; unfiltered serves the page catalog)
@@ -3324,7 +3422,7 @@ test('listModels() narrows the picker to visibleModels after the plan filter', a
   const { fetchImpl } = fetchRouting({
     '/provider/v1/models': { status: 200, body: PLAN_FILTER_CATALOG },
     ...subscriptionStubs('individual-go', 'active'),
-    '/alpha/billing/credits': { status: 200, body: billingBody(undefined, 0, 0) },
+    '/v1/billing/credits': { status: 200, body: billingBody(undefined, 0, 0) },
   })
   const adapter = makeAdapter({
     fetchImpl,
@@ -3346,7 +3444,7 @@ test('listModels() shows everything when visibleModels is empty or unset', async
     const { fetchImpl } = fetchRouting({
       '/provider/v1/models': { status: 200, body: PLAN_FILTER_CATALOG },
       ...subscriptionStubs('individual-go', 'active'),
-      '/alpha/billing/credits': { status: 200, body: billingBody(undefined, 0, 0) },
+      '/v1/billing/credits': { status: 200, body: billingBody(undefined, 0, 0) },
     })
     const adapter = makeAdapter({
       fetchImpl,
@@ -3368,7 +3466,7 @@ test('listModels({ unfiltered: true }) serves the full catalog for the page edit
   const { fetchImpl } = fetchRouting({
     '/provider/v1/models': { status: 200, body: PLAN_FILTER_CATALOG },
     ...subscriptionStubs('individual-go', 'active'),
-    '/alpha/billing/credits': { status: 200, body: billingBody(undefined, 0, 0) },
+    '/v1/billing/credits': { status: 200, body: billingBody(undefined, 0, 0) },
   })
   const adapter = makeAdapter({
     fetchImpl,
@@ -3391,7 +3489,7 @@ test('listModels() lets a modelVisibility flag decide one model on its own', asy
     const { fetchImpl } = fetchRouting({
       '/provider/v1/models': { status: 200, body: PLAN_FILTER_CATALOG },
       ...subscriptionStubs('individual-go', 'active'),
-      '/alpha/billing/credits': { status: 200, body: billingBody(undefined, 0, 0) },
+      '/v1/billing/credits': { status: 200, body: billingBody(undefined, 0, 0) },
     })
     const adapter = makeAdapter({
       fetchImpl,
@@ -3431,7 +3529,7 @@ test('listModels() ignores a non-boolean override instead of hiding the model', 
   const { fetchImpl } = fetchRouting({
     '/provider/v1/models': { status: 200, body: PLAN_FILTER_CATALOG },
     ...subscriptionStubs('individual-go', 'active'),
-    '/alpha/billing/credits': { status: 200, body: billingBody(undefined, 0, 0) },
+    '/v1/billing/credits': { status: 200, body: billingBody(undefined, 0, 0) },
   })
   const adapter = makeAdapter({
     fetchImpl,
@@ -3714,7 +3812,7 @@ test('openai protocol sends flat body and replays reasoning_content in history',
 // only reasoning (a thinking-only stop, or an empty answer) is therefore the
 // shape that broke every later turn of a GOAT session — the request, not the
 // turn, is rejected, so the conversation died permanently once such a turn was
-// in its history. `/alpha/generate` carries reasoning as a content PART with no
+// in its history. `/v1/generate` carries reasoning as a content PART with no
 // null/empty distinction (also measured 200), which is why the same session
 // worked on the CLI path and on other providers.
 // ---------------------------------------------------------------------------
@@ -3744,6 +3842,46 @@ async function captureOpenAiBody(messages: Message[], model: string): Promise<Re
   assert.ok(capturedBody, 'the request body must have been captured')
   return capturedBody
 }
+
+test('#144: openai transport fills reasoning_content for a thinking model', async () => {
+  const body = await captureOpenAiBody([
+    userMessage('hi'),
+    {
+      id: messageId(),
+      role: 'assistant',
+      content: [{ type: 'text', text: 'answered before the model switch' }],
+      source: { kind: 'model', provider: 'commandcode', model: 'moonshotai/Kimi-K2.5' },
+    },
+    userMessage('go on'),
+  ], 'deepseek/deepseek-v4.1-flash')
+
+  const wireMessages = body.messages as Record<string, unknown>[]
+  const assistant = wireMessages.find((m) => m.role === 'assistant')!
+  const reasoning = assistant.reasoning_content
+  assert.equal(typeof reasoning, 'string')
+  assert.notEqual(reasoning, '')
+  // The real text still travels in `content`; the placeholder only satisfies
+  // the field the thinking model refuses to do without.
+  assert.equal(assistant.content, 'answered before the model switch')
+})
+
+test('#144: openai transport leaves a non-thinking model without the field', async () => {
+  const body = await captureOpenAiBody([
+    userMessage('hi'),
+    {
+      id: messageId(),
+      role: 'assistant',
+      content: [{ type: 'text', text: 'plain answer' }],
+      source: { kind: 'model', provider: 'commandcode', model: 'm' },
+    },
+    userMessage('go on'),
+  ], 'moonshotai/Kimi-K2.5')
+
+  const wireMessages = body.messages as Record<string, unknown>[]
+  const assistant = wireMessages.find((m) => m.role === 'assistant')!
+  assert.equal(assistant.reasoning_content, undefined)
+  assert.equal(assistant.content, 'plain answer')
+})
 
 test('#122: a reasoning-only assistant turn replays as content "" — never null', async () => {
   const body = await captureOpenAiBody([
@@ -4175,14 +4313,14 @@ test('auto protocol falls back to CLI on 403 upgrade_required and caches per acc
   assert.ok(firstChunks.some((c) => c.type === 'text-delta'))
   assert.equal(calls.length, 2)
   assert.ok(calls[0]!.includes('/provider/v1/chat/completions'))
-  assert.ok(calls[1]!.includes('/alpha/generate'))
+  assert.ok(calls[1]!.includes('/v1/generate'))
 
-  // Second request should go straight to /alpha/generate because the key's
+  // Second request should go straight to /v1/generate because the key's
   // Go-plan rejection is remembered for PROTOCOL_CACHE_TTL_MS.
   const secondChunks = await collect(adapter.stream({ provider: 'commandcode', model: 'deepseek/deepseek-v4-flash', messages: [userMessage('hi')] }))
   assert.ok(secondChunks.some((c) => c.type === 'text-delta'))
   assert.equal(calls.length, 3)
-  assert.ok(calls[2]!.includes('/alpha/generate'))
+  assert.ok(calls[2]!.includes('/v1/generate'))
 })
 
 test('协议回退缓存不会把旧网关的同一密钥带到新网关', async () => {
@@ -4197,7 +4335,7 @@ test('协议回退缓存不会把旧网关的同一密钥带到新网关', async
       if (target.origin === 'https://first.invalid' && target.pathname === '/provider/v1/chat/completions') {
         return new Response('{"error":{"code":"upgrade_required"}}', { status: 403 })
       }
-      return new Response(url.endsWith('/alpha/generate')
+      return new Response(url.endsWith('/v1/generate')
         ? FINISH_STREAM
         : 'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n')
     }) as typeof fetch,
@@ -4209,7 +4347,7 @@ test('协议回退缓存不会把旧网关的同一密钥带到新网关', async
   apiBase = 'https://first.invalid.review.invalid'
   await collect(adapter.stream(options))
   assert.deepEqual(paths.map((url) => new URL(url).pathname), [
-    '/provider/v1/chat/completions', '/alpha/generate', '/alpha/generate', '/provider/v1/chat/completions',
+    '/provider/v1/chat/completions', '/v1/generate', '/v1/generate', '/provider/v1/chat/completions',
   ])
 })
 
@@ -4927,7 +5065,7 @@ test('会话标题回退到 CLI 时继续关闭思考，后续普通调用保留
       const path = new URL(String(input)).pathname
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>
       paths.push(path)
-      sent.push(path === '/alpha/generate' ? body.params as Record<string, unknown> : body)
+      sent.push(path === '/v1/generate' ? body.params as Record<string, unknown> : body)
       return path === '/provider/v1/chat/completions'
         ? new Response('{"error":{"code":"upgrade_required"}}', { status: 403 }) : okStream('cli')
     }) as typeof fetch,
@@ -4938,7 +5076,7 @@ test('会话标题回退到 CLI 时继续关闭思考，后续普通调用保留
   }
   await collect(adapter.stream({ ...options, purpose: 'session-title' }))
   await collect(adapter.stream(options))
-  assert.deepEqual(paths, ['/provider/v1/chat/completions', '/alpha/generate', '/alpha/generate'])
+  assert.deepEqual(paths, ['/provider/v1/chat/completions', '/v1/generate', '/v1/generate'])
   assert.deepEqual(sent.map(params => params.reasoning_effort), ['off', 'off', 'high'])
   assert.deepEqual(sent.map(params => params.max_tokens), [64, 64, 64])
 })
@@ -4987,7 +5125,7 @@ function deepseekMessagesAdapter(
       }
       const path = new URL(url).pathname
       // 账单、配额等旁路端点与断言无关。
-      if (path !== '/alpha/generate' && !path.startsWith('/provider/v1/')) {
+      if (path !== '/v1/generate' && !path.startsWith('/provider/v1/')) {
         return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })
       }
       paths.push(path)
@@ -6286,7 +6424,7 @@ test('stream() wraps a network-level fetch failure as TRANSPORT with the cause c
     (err: unknown) => {
       const e = err as { code?: string; message?: string; cause?: unknown }
       return e.code === 'TRANSPORT'
-        && /alpha\/generate failed: fetch failed: connect ECONNREFUSED 127\.0\.0\.1:443/.test(e.message ?? '')
+        && /v1\/generate failed: fetch failed: connect ECONNREFUSED 127\.0\.0\.1:443/.test(e.message ?? '')
         && /请求连接失败/.test(e.message ?? '')
         && e.cause === cause
     },
@@ -7671,7 +7809,7 @@ test('CLI version and API base constants are stable', () => {
   // record — what each upstream version added and what was re-verified unchanged — lives
   // in CHANGELOG.md (whose newest published entry may lag the pinned constant); this
   // assertion pins the constant only.
-  assert.equal(COMMAND_CODE_CLI_VERSION, '1.94.0')
+  assert.equal(COMMAND_CODE_CLI_VERSION, '1.95.0')
   assert.equal(DEFAULT_API_BASE, 'https://api.commandcode.ai')
 })
 
@@ -7806,19 +7944,19 @@ test('stream() rotates past an invalid-credential account (401)', async () => {
     },
   })
   await collect(adapter.stream({ provider: 'commandcode', model: 'm', messages: [userMessage('hi')] }))
-  // key-1 gets a 401 on chat, is confirmed revoked via /alpha/whoami, then rotates to key-2.
+  // key-1 gets a 401 on chat, is confirmed revoked via /v1/whoami, then rotates to key-2.
   assert.deepEqual(calls.map((call) => call.key), ['key-1', 'key-1', 'key-2'])
   assert.deepEqual(rotated, [['key-1', 'invalid-credential']])
 })
 
-test('stream() downgrades transient 401 to unavailable when /alpha/whoami confirms key is still alive', async () => {
+test('stream() downgrades transient 401 to unavailable when /v1/whoami confirms key is still alive', async () => {
   const calls: Array<{ url: string; key: string }> = []
   const fetchImpl: typeof fetch = async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
     const auth = new Headers(init?.headers).get('authorization') ?? ''
     const key = auth.replace(/^Bearer\s+/i, '')
     calls.push({ url, key })
-    if (url.endsWith('/alpha/whoami') && key === 'key-1') {
+    if (url.endsWith('/v1/whoami') && key === 'key-1') {
       return new Response(JSON.stringify({ user: { id: 'u1' } }), { status: 200, headers: { 'content-type': 'application/json' } })
     }
     if (key === 'key-1') {
@@ -7837,7 +7975,7 @@ test('stream() downgrades transient 401 to unavailable when /alpha/whoami confir
   })
   await collect(adapter.stream({ provider: 'commandcode', model: 'm', messages: [userMessage('hi')] }))
   assert.deepEqual(rotated, [['key-1', 'unavailable']])
-  assert.equal(calls.some((call) => call.url.endsWith('/alpha/whoami') && call.key === 'key-1'), true)
+  assert.equal(calls.some((call) => call.url.endsWith('/v1/whoami') && call.key === 'key-1'), true)
 })
 
 test('stream() strips surrogate tool patterns on all models and inlines non-root $ref only for Google models', async () => {
@@ -8139,7 +8277,7 @@ for (const protocol of ['cli', 'openai', 'messages'] as const) {
         assert.doesNotMatch(actual.message, /private|含私密输入|<script>|b{81}/u)
         return true
       })
-      assert.deepEqual(paths, [protocol === 'cli' ? '/alpha/generate' : protocol === 'messages' ? '/provider/v1/messages' : '/provider/v1/chat/completions'])
+      assert.deepEqual(paths, [protocol === 'cli' ? '/v1/generate' : protocol === 'messages' ? '/provider/v1/messages' : '/provider/v1/chat/completions'])
     }
   })
 }
@@ -8181,7 +8319,7 @@ test('Messages 的权限拒绝回退 CLI 直连，CLI 成功后正常收流', as
   })
   const chunks = await collect(adapter.stream({ provider: 'commandcode', model: 'claude-haiku-5-5', messages: [userMessage('hi')] }))
   assert.ok(chunks.length > 0)
-  assert.deepEqual(paths, ['/provider/v1/messages', '/alpha/generate'])
+  assert.deepEqual(paths, ['/provider/v1/messages', '/v1/generate'])
 })
 
 test('回退后 CLI 仍失败：以 CLI 结果为主并保留反代拒绝标识', async () => {
@@ -8206,7 +8344,7 @@ test('回退后 CLI 仍失败：以 CLI 结果为主并保留反代拒绝标识'
     assert.doesNotMatch(actual.message, /Authentication failed|cli still refused/u)
     return true
   })
-  assert.deepEqual(paths, ['/provider/v1/messages', '/alpha/generate'])
+  assert.deepEqual(paths, ['/provider/v1/messages', '/v1/generate'])
 })
 
 test('Messages 端点的其它 403 拒绝不回退 CLI', async () => {
@@ -8254,7 +8392,7 @@ test('Messages 的权限回退不写入协议缓存，也不影响同账号其�
       if (path === '/provider/v1/messages') {
         return new Response(JSON.stringify({ error: { type: 'permission_error' } }), { status: 403 })
       }
-      return new Response(path === '/alpha/generate'
+      return new Response(path === '/v1/generate'
         ? FINISH_STREAM
         : 'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
     }) as typeof fetch,
@@ -8266,8 +8404,8 @@ test('Messages 的权限回退不写入协议缓存，也不影响同账号其�
   // 同账号的 GPT 路由照旧走 Provider API，没有被 Claude 的拒绝拖走。
   await collect(adapter.stream({ provider: 'commandcode', model: 'gpt-5.6-sol', messages: [userMessage('hi')] }))
   assert.deepEqual(paths, [
-    '/provider/v1/messages', '/alpha/generate',
-    '/provider/v1/messages', '/alpha/generate',
+    '/provider/v1/messages', '/v1/generate',
+    '/provider/v1/messages', '/v1/generate',
     '/provider/v1/chat/completions',
   ])
 })
@@ -8298,7 +8436,7 @@ test('账号轮换后的错误不继承上一账号的权限拒绝注记', async
     assert.doesNotMatch(actual.message, /已回退 CLI 直连/u)
     return true
   })
-  assert.deepEqual(paths, ['/provider/v1/messages:key-1', '/alpha/generate:key-1', '/alpha/whoami:key-1', '/provider/v1/messages:key-2'])
+  assert.deepEqual(paths, ['/provider/v1/messages:key-1', '/v1/generate:key-1', '/v1/whoami:key-1', '/provider/v1/messages:key-2'])
 })
 
 test('stream() does not blame an account for a 5xx that carries no window-limit code', async () => {
@@ -8489,7 +8627,7 @@ const WEEKLY_RESET = Date.now() + 4 * 24 * 60 * 60 * 1000
 
 test('probeWindowLimits() reports the five-hour window when it is the only one exceeded', async () => {
   const { fetchImpl } = fetchRouting({
-    '/alpha/billing/credits': {
+    '/v1/billing/credits': {
       status: 200,
       body: {
         windowLimits: {
@@ -8510,7 +8648,7 @@ test('probeWindowLimits() treats an exhausted weekly quota as limiting while the
   // again.
   const weeklyReset = WEEKLY_RESET
   const { fetchImpl } = fetchRouting({
-    '/alpha/billing/credits': {
+    '/v1/billing/credits': {
       status: 200,
       body: {
         windowLimits: {
@@ -8528,7 +8666,7 @@ test('probeWindowLimits() treats an exhausted weekly quota as limiting while the
 
 test('probeWindowLimits() reports the latest reset when every window is exceeded', async () => {
   const { fetchImpl } = fetchRouting({
-    '/alpha/billing/credits': {
+    '/v1/billing/credits': {
       status: 200,
       body: {
         windowLimits: {
@@ -8544,7 +8682,7 @@ test('probeWindowLimits() reports the latest reset when every window is exceeded
 
 test('probeWindowLimits() reports a clear account when no window is exceeded', async () => {
   const { fetchImpl } = fetchRouting({
-    '/alpha/billing/credits': {
+    '/v1/billing/credits': {
       status: 200,
       body: {
         windowLimits: {
@@ -8562,7 +8700,7 @@ test('probeWindowLimits() uses a weekly-only payload', async () => {
   // The endpoint need not publish both windows; a report of one is still an
   // answer, and the other simply does not constrain the account.
   const { fetchImpl } = fetchRouting({
-    '/alpha/billing/credits': {
+    '/v1/billing/credits': {
       status: 200,
       body: { windowLimits: { weekly: { used: 6, cap: 6, exceeded: true, resetAt: WEEKLY_RESET } } },
     },
@@ -8690,15 +8828,15 @@ test('getUsage() 固定组织范围并等订阅账期，再读取官方汇总', 
   const adapter = makeAdapter({ fetchImpl: (async (input) => {
     const url = new URL(String(input))
     calls.push(url)
-    if (url.pathname === '/alpha/whoami') return Response.json({ user: { id: 'u1', name: 'A', userName: 'a' }, org: { id: orgId } })
+    if (url.pathname === '/v1/whoami') return Response.json({ user: { id: 'u1', name: 'A', userName: 'a' }, org: { id: orgId } })
     assert.equal(url.searchParams.get('orgId'), orgId)
-    if (url.pathname === '/alpha/billing/credits') return Response.json({ credits: { monthlyCredits: 20, purchasedCredits: 0, freeCredits: 0 } })
-    if (url.pathname === '/alpha/billing/subscriptions') {
+    if (url.pathname === '/v1/billing/credits') return Response.json({ credits: { monthlyCredits: 20, purchasedCredits: 0, freeCredits: 0 } })
+    if (url.pathname === '/v1/billing/subscriptions') {
       await new Promise(resolve => setTimeout(resolve, 5))
       subscriptionRead = true
       return Response.json({ data: { planId: 'individual-pro', status: 'active', currentPeriodStart: start, currentPeriodEnd: end } })
     }
-    assert.equal(url.pathname, '/alpha/usage/summary')
+    assert.equal(url.pathname, '/v1/usage/summary')
     assert.equal(subscriptionRead, true)
     assert.equal(url.searchParams.get('since'), start)
     return Response.json({ totalCount: 7, completedCount: 5, failedCount: 2, totalCost: 1.25, periodBasis: 'billing-period', periodStart: start })
@@ -8706,8 +8844,8 @@ test('getUsage() 固定组织范围并等订阅账期，再读取官方汇总', 
   const report = await adapter.getUsage('user_test_key')
   assert.equal(report.failures.length, 0)
   assert.equal(calls.length, 4)
-  assert.equal(calls[0]?.pathname, '/alpha/whoami')
-  assert.equal(calls[3]?.pathname, '/alpha/usage/summary')
+  assert.equal(calls[0]?.pathname, '/v1/whoami')
+  assert.equal(calls[3]?.pathname, '/v1/usage/summary')
   assert.equal(report.plan?.currentPeriodStart, Date.parse(start))
   assert.equal(report.plan?.currentPeriodEnd, Date.parse(end))
   assert.equal(report.usage?.periodStart, Date.parse(start))
@@ -8726,14 +8864,14 @@ test('用量卡片与选择器共享同一份账户事实，但用量汇总必�
   const adapter = makeAdapter({ fetchImpl: (async (input) => {
     const url = new URL(String(input))
     calls.push({ path: url.pathname, since: url.searchParams.get('since') })
-    if (url.pathname === '/alpha/whoami') return Response.json({ user: { id: 'u1' }, org: { id: 'org-1' } })
-    if (url.pathname === '/alpha/billing/subscriptions') {
+    if (url.pathname === '/v1/whoami') return Response.json({ user: { id: 'u1' }, org: { id: 'org-1' } })
+    if (url.pathname === '/v1/billing/subscriptions') {
       return Response.json({ data: { planId: 'individual-go', status: 'active', currentPeriodStart: 1000 } })
     }
-    if (url.pathname === '/alpha/billing/credits') {
+    if (url.pathname === '/v1/billing/credits') {
       return Response.json({ credits: { monthlyCredits: 5, purchasedCredits: 0, freeCredits: 0 } })
     }
-    assert.equal(url.pathname, '/alpha/usage/summary')
+    assert.equal(url.pathname, '/v1/usage/summary')
     // 每次都得是一次真实读取：数字变化必须能被看见。
     return Response.json({ totalCount: ++usageReads })
   }) as typeof fetch })
@@ -8743,19 +8881,19 @@ test('用量卡片与选择器共享同一份账户事实，但用量汇总必�
   const afterCard = calls.length
   assert.equal(afterCard, 4)
   assert.deepEqual(calls.map((call) => call.path).sort(), [
-    '/alpha/billing/credits', '/alpha/billing/subscriptions', '/alpha/usage/summary', '/alpha/whoami',
+    '/v1/billing/credits', '/v1/billing/subscriptions', '/v1/usage/summary', '/v1/whoami',
   ])
 
   // 选择器的套餐过滤：卡片刚读过的身份与订阅事实直接复用。
   await adapter.listModels('commandcode')
   const added = calls.slice(afterCard).map((call) => call.path)
-  assert.deepEqual(added, ['/provider/v1/models', '/alpha/billing/credits'],
+  assert.deepEqual(added, ['/provider/v1/models', '/v1/billing/credits'],
     'whoami 与 subscriptions 必须复用卡片那一份；credits 的 URL 带不带 orgId 取决于调用方，不是同一份记录')
 
   // 卡片再刷新：身份与套餐事实可以复用，用量汇总必须重新发出。
   const second = await adapter.getUsage('user_test_key')
   assert.equal(second.usage?.totalCount, 2, '用量汇总不能回放上一次的响应')
-  const usageCalls = calls.filter((call) => call.path === '/alpha/usage/summary')
+  const usageCalls = calls.filter((call) => call.path === '/v1/usage/summary')
   assert.equal(usageCalls.length, 2)
 })
 
@@ -8764,9 +8902,9 @@ test('getUsage() 个人账号使用毫秒账期，不附带组织参数或重算
   const adapter = makeAdapter({ fetchImpl: (async input => {
     const url = new URL(String(input))
     assert.equal(url.searchParams.has('orgId'), false)
-    if (url.pathname === '/alpha/whoami') return Response.json({ user: { id: 'u1' }, org: null })
-    if (url.pathname === '/alpha/billing/subscriptions') return Response.json({ data: { currentPeriodStart: start } })
-    if (url.pathname === '/alpha/billing/credits') return Response.json({ credits: { monthlyCredits: 0 } })
+    if (url.pathname === '/v1/whoami') return Response.json({ user: { id: 'u1' }, org: null })
+    if (url.pathname === '/v1/billing/subscriptions') return Response.json({ data: { currentPeriodStart: start } })
+    if (url.pathname === '/v1/billing/credits') return Response.json({ credits: { monthlyCredits: 0 } })
     assert.equal(url.searchParams.get('since'), String(start))
     // 统计范围只认服务端返回值，不把请求的 since 填充成确认事实。
     return Response.json({ periodStart: '2026-09-20T00:00:00Z', periodBasis: 'custom' })
@@ -8780,10 +8918,10 @@ test('getUsage() 个人账号使用毫秒账期，不附带组织参数或重算
 test('getUsage() 订阅失败仍按同一组织读取汇总，不编造账期', async () => {
   const adapter = makeAdapter({ fetchImpl: (async input => {
     const url = new URL(String(input))
-    if (url.pathname === '/alpha/whoami') return Response.json({ org: { id: 'org-1' } })
+    if (url.pathname === '/v1/whoami') return Response.json({ org: { id: 'org-1' } })
     assert.equal(url.searchParams.get('orgId'), 'org-1')
-    if (url.pathname === '/alpha/billing/subscriptions') return new Response('{}', { status: 503 })
-    if (url.pathname === '/alpha/billing/credits') return Response.json({ credits: { monthlyCredits: 10, planId: 'individual-go' } })
+    if (url.pathname === '/v1/billing/subscriptions') return new Response('{}', { status: 503 })
+    if (url.pathname === '/v1/billing/credits') return Response.json({ credits: { monthlyCredits: 10, planId: 'individual-go' } })
     assert.equal(url.searchParams.has('since'), false)
     return Response.json({ totalCount: 3 })
   }) as typeof fetch })
@@ -8801,9 +8939,9 @@ test('getUsage() 缺失或无效账期不传 since，不把未知统计起点变
   for (const start of [undefined, null, '', '不是日期', 0, -1, 9e99]) {
     const adapter = makeAdapter({ fetchImpl: (async input => {
       const url = new URL(String(input))
-      if (url.pathname === '/alpha/whoami') return Response.json({ user: { id: 'u1' } })
-      if (url.pathname === '/alpha/billing/subscriptions') return Response.json({ data: { currentPeriodStart: start } })
-      if (url.pathname === '/alpha/billing/credits') return Response.json({})
+      if (url.pathname === '/v1/whoami') return Response.json({ user: { id: 'u1' } })
+      if (url.pathname === '/v1/billing/subscriptions') return Response.json({ data: { currentPeriodStart: start } })
+      if (url.pathname === '/v1/billing/credits') return Response.json({})
       assert.equal(url.searchParams.has('since'), false)
       return Response.json({ periodStart: start })
     }) as typeof fetch })
@@ -8841,7 +8979,7 @@ test('getUsage() classifies an all-transport-failure run as network', async () =
   // an unparseable API base and a per-request timeout, so the card renders
   // these rather than only the generic "check your connection" hint.
   assert.equal(report.failures.length, 4)
-  assert.match(report.failures[0] ?? '', /^\/alpha\/whoami: fetch failed；目标 https:\/\/api\.commandcode\.ai$/)
+  assert.match(report.failures[0] ?? '', /^\/v1\/whoami: fetch failed；目标 https:\/\/api\.commandcode\.ai$/)
 })
 
 test('getUsage() names the transport cause when nothing answers the port', async () => {
@@ -8865,11 +9003,11 @@ test('getUsage() asks for identity encoding when a host would otherwise pass raw
   const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(String(input)).pathname
     calls.push(path)
-    const body = path === '/alpha/whoami'
+    const body = path === '/v1/whoami'
       ? { user: { id: 'u1', name: 'A', userName: 'a' } }
-      : path === '/alpha/usage/summary'
+      : path === '/v1/usage/summary'
         ? { totalCount: 1, totalCost: 0, successRate: 100, completedCount: 1, failedCount: 0, totalTokensIn: 1, totalTokensOut: 1, totalCredits: 0, periodBasis: 'billing-period' }
-        : path === '/alpha/billing/credits'
+        : path === '/v1/billing/credits'
           ? { credits: { monthlyCredits: 5, purchasedCredits: 0, freeCredits: 0 } }
           : { data: { planId: 'individual-go', status: 'active' } }
     const json = JSON.stringify(body)
@@ -8882,7 +9020,7 @@ test('getUsage() asks for identity encoding when a host would otherwise pass raw
   assert.equal(report.account?.name, 'A')
   assert.equal(report.plan?.name, 'Go')
   assert.equal(report.failures.length, 0)
-  assert.deepEqual(calls.sort(), ['/alpha/billing/credits', '/alpha/billing/subscriptions', '/alpha/usage/summary', '/alpha/whoami'])
+  assert.deepEqual(calls.sort(), ['/v1/billing/credits', '/v1/billing/subscriptions', '/v1/usage/summary', '/v1/whoami'])
 })
 
 test('getUsage() classifies HTTP 200 with unreadable bodies as invalid-response', async () => {
@@ -9054,10 +9192,10 @@ test('getUsage() leaves partial failures unclassified', async () => {
   // whoami answers; the rest fail — the report carries identity data, so the
   // card keeps its degraded per-endpoint view instead of a blocked banner.
   const { fetchImpl } = fetchRouting({
-    '/alpha/whoami': { status: 200, body: { user: { id: 'u1', name: 'n', userName: 'un' }, org: { id: 'org1' } } },
-    '/alpha/usage/summary': { status: 500, body: 'boom' },
-    '/alpha/billing/credits': { status: 500, body: 'boom' },
-    '/alpha/billing/subscriptions': { status: 500, body: 'boom' },
+    '/v1/whoami': { status: 200, body: { user: { id: 'u1', name: 'n', userName: 'un' }, org: { id: 'org1' } } },
+    '/v1/usage/summary': { status: 500, body: 'boom' },
+    '/v1/billing/credits': { status: 500, body: 'boom' },
+    '/v1/billing/subscriptions': { status: 500, body: 'boom' },
   })
   const adapter = makeAdapter({ fetchImpl })
   const report = await adapter.getUsage('user_test_key')
@@ -9306,7 +9444,7 @@ async function generateFailure(
 }
 
 test('a CLI-route header timeout blames the gateway, and says a bigger budget will not help', async () => {
-  // `/alpha/generate` answers headers itself (measured: 2.1 s for a 1.6 MB
+  // `/v1/generate` answers headers itself (measured: 2.1 s for a 1.6 MB
   // body), so silence there is the gateway never answering — not the size of
   // the conversation. The old wording sent issue #67's reporter to their proxy.
   const adapter = makeAdapter({
@@ -9559,7 +9697,7 @@ test('降级后换账号重新选择协议，且三次尝试均进入耗时摘�
     }) as typeof fetch,
   })
   await collect(adapter.stream({ provider: 'commandcode', model: 'm', messages: [userMessage('private-user-text')] }))
-  assert.deepEqual(paths, ['/provider/v1/chat/completions', '/alpha/generate', '/provider/v1/chat/completions'])
+  assert.deepEqual(paths, ['/provider/v1/chat/completions', '/v1/generate', '/provider/v1/chat/completions'])
   assert.equal(bodies[0]?.model, 'm')
   assert.ok(bodies[1]?.params)
   assert.equal(bodies[2]?.model, 'm')
@@ -9843,16 +9981,16 @@ test('getUsage() 对 5xx 重试一次：第二次成功就不把瞬时故障写�
   let whoamiCalls = 0
   const adapter = makeAdapter({ fetchImpl: (async (input) => {
     const url = new URL(String(input))
-    if (url.pathname === '/alpha/whoami') {
+    if (url.pathname === '/v1/whoami') {
       whoamiCalls += 1
       if (whoamiCalls === 1) return new Response('{}', { status: 503 })
       return Response.json({ user: { id: 'u1' }, org: null })
     }
-    if (url.pathname === '/alpha/billing/credits') return Response.json({ credits: { monthlyCredits: 5 } })
-    if (url.pathname === '/alpha/billing/subscriptions') {
+    if (url.pathname === '/v1/billing/credits') return Response.json({ credits: { monthlyCredits: 5 } })
+    if (url.pathname === '/v1/billing/subscriptions') {
       return Response.json({ data: { planId: 'individual-go', status: 'active' } })
     }
-    assert.equal(url.pathname, '/alpha/usage/summary')
+    assert.equal(url.pathname, '/v1/usage/summary')
     return Response.json({ totalCount: 3 })
   }) as typeof fetch })
   const report = await adapter.getUsage('user_test_key')
@@ -9866,12 +10004,12 @@ test('getUsage() 不对 4xx 重试：失效密钥只答一次', async () => {
   let whoamiCalls = 0
   const adapter = makeAdapter({ fetchImpl: (async (input) => {
     const url = new URL(String(input))
-    if (url.pathname === '/alpha/whoami') {
+    if (url.pathname === '/v1/whoami') {
       whoamiCalls += 1
       return new Response('{}', { status: 401 })
     }
-    if (url.pathname === '/alpha/billing/credits') return Response.json({ credits: { monthlyCredits: 5 } })
-    if (url.pathname === '/alpha/billing/subscriptions') return Response.json({ data: {} })
+    if (url.pathname === '/v1/billing/credits') return Response.json({ credits: { monthlyCredits: 5 } })
+    if (url.pathname === '/v1/billing/subscriptions') return Response.json({ data: {} })
     return Response.json({ totalCount: 0 })
   }) as typeof fetch })
   const report = await adapter.getUsage('user_test_key')
@@ -9884,13 +10022,13 @@ test('getUsage() 对传输失败重试一次，第二次成功即恢复', async 
   let whoamiCalls = 0
   const adapter = makeAdapter({ fetchImpl: (async (input) => {
     const url = new URL(String(input))
-    if (url.pathname === '/alpha/whoami') {
+    if (url.pathname === '/v1/whoami') {
       whoamiCalls += 1
       if (whoamiCalls === 1) throw new TypeError('fetch failed')
       return Response.json({ user: { id: 'u1' }, org: null })
     }
-    if (url.pathname === '/alpha/billing/credits') return Response.json({ credits: { monthlyCredits: 5 } })
-    if (url.pathname === '/alpha/billing/subscriptions') return Response.json({ data: {} })
+    if (url.pathname === '/v1/billing/credits') return Response.json({ credits: { monthlyCredits: 5 } })
+    if (url.pathname === '/v1/billing/subscriptions') return Response.json({ data: {} })
     return Response.json({ totalCount: 1 })
   }) as typeof fetch })
   const report = await adapter.getUsage('user_test_key')
@@ -9902,14 +10040,14 @@ test('getUsage() 对超时不重试：调用方预算已经花完，再发一次
   let whoamiCalls = 0
   const adapter = makeAdapter({ fetchImpl: (async (input) => {
     const url = new URL(String(input))
-    if (url.pathname === '/alpha/whoami') {
+    if (url.pathname === '/v1/whoami') {
       whoamiCalls += 1
       const timeout = new Error('The operation was aborted due to timeout')
       timeout.name = 'TimeoutError'
       throw timeout
     }
-    if (url.pathname === '/alpha/billing/credits') return Response.json({ credits: { monthlyCredits: 5 } })
-    if (url.pathname === '/alpha/billing/subscriptions') return Response.json({ data: {} })
+    if (url.pathname === '/v1/billing/credits') return Response.json({ credits: { monthlyCredits: 5 } })
+    if (url.pathname === '/v1/billing/subscriptions') return Response.json({ data: {} })
     return Response.json({ totalCount: 0 })
   }) as typeof fetch })
   const report = await adapter.getUsage('user_test_key')

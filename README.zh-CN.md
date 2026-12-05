@@ -37,7 +37,7 @@
 - **套餐与配额面板**：可选的侧边栏卡片，显示当前服务账号的套餐、5 小时／每周／月度额度和峰谷费率切换倒计时。
 - **会话与按轮费用估算**：在输入框的 token 计数旁和已结束轮次的尾部显示估算金额（`≈`），按持久化历史逐次请求计价。
 - **模型分析**：按最近会话或日期查看词元、估算成本、响应速度与失败/重试。[统计口径](docs/模型成本与性能分析.md)。
-- **联网搜索**：dsh 的 `web_search` 工具由 Command Code 承载（`/alpha/web-search`），复用聊天同一个 key 与端点。
+- **联网搜索**：dsh 的 `web_search` 工具由 Command Code 承载（`/v1/web-search`），复用聊天同一个 key 与端点。
 - **零数据保留**：可选的 ZDR 路由（`x-cmd-zdr: 1`），默认关闭。
 - **上下文与输出上限**：可全局或按模型覆盖宿主计量的上下文窗口，也可限制或省略单轮 `max_tokens`。
 - **推理强度与图片**：支持推理强度的模型在选择器中可选档位；Vision 模型支持发送图片。
@@ -219,7 +219,7 @@ llm-commandcode:
 
 ## 联网搜索
 
-当你的 dsh 部署加载了 web 能力（`@deepseek-ai/dsh-web` + `@deepseek-ai/dsh-tool-web`）时，模型所用的 `web_search` 工具会由本插件的 `commandcode` 搜索 provider 承载 —— 它用**与聊天相同的 API key 与 base URL** 调用 Command Code Provider API 的 `/alpha/web-search` 端点，无需另外配置搜索 key、端点或模型。
+当你的 dsh 部署加载了 web 能力（`@deepseek-ai/dsh-web` + `@deepseek-ai/dsh-tool-web`）时，模型所用的 `web_search` 工具会由本插件的 `commandcode` 搜索 provider 承载 —— 它用**与聊天相同的 API key 与 base URL** 调用 Command Code Provider API 的 `/v1/web-search` 端点，无需另外配置搜索 key、端点或模型。
 
 **默认开启。** 插件的 **设置 → Command Code** 页里有一个「用 Command Code 承载联网搜索」开关（`webSearch`），开启时插件会自动把 `commandcode` 选为当前搜索后端；关闭则把选择权交还给之前的后端（比如 modsearch 等其他搜索插件可继续工作 —— 不会被强制回退到 dsh 自带的 DeepSeek 搜索）。该开关在**下一次搜索时生效**，无需重启。
 
@@ -243,7 +243,8 @@ Command Code 可以让请求只经由「不留存提示词与回复、也不用�
 
 - **图片输入按模型能力限制**：仅 Vision 模型接受图片，纯文本模型会直接拒绝；含图片的会话切换到纯文本模型会被 dsh 拒绝。适配器按实际发送的目标上报图片尺寸（长边 1568、编码后上限 1 MiB）；服务端对单次请求体也有上限（约 50 MB，官方未公开），超出预算的最旧图片会被替换成一段标明附件的"图片已省略"文字，仍被判为过大的请求会先以更小的图片预算重试一次。
 - **不支持 `stop` 序列**：携带它的请求会报错。
-- **两条传输都会重放历史推理内容**，使工具调用循环保留思维链：`/provider/v1/chat/completions` 以 `reasoning_content` 回传，`/alpha/generate` 则在重建的 assistant 轮次里带上 `reasoning` 块。两种传输都只重放带配对工具结果的工具调用。
+- **两条传输都会重放历史推理内容**，使工具调用循环保留思维链：`/provider/v1/chat/completions` 以 `reasoning_content` 回传，`/v1/generate` 则在重建的 assistant 轮次里带上 `reasoning` 块。两种传输都只重放带配对工具结果的工具调用。对于「有内容但没记录 reasoning」的轮次（例如切换到思考模型之前由非思考模型产出的那些），目标模型是思考模型时会补一条占位 reasoning，因此中途换模型不会再让会话报废。
+- **接口路由跟随官方 CLI**（command-code@1.95.0）：聊天、账单、用量与搜索都走 `/v1/*`。如果某个 base URL 还只支持旧的 `/alpha/*`，插件会在 generate 路由返回 404 时判定一次，之后整个进程改用旧前缀。
 - **工具参数 schema 会被归一化**到服务端要求的对象根上，因此未声明对象根的工具（第三方插件手写的 schema、MCP 服务自己的 `inputSchema`、生成的根 `$ref`）不再会让整个回合以 `schema must be a JSON Schema of 'type: "object"'` 失败。
 - **自动重试与预算仅作用于直连 `commandcode` 路由**：包括 `REASONING_LIMIT` 在内的有界重试和按步预算仅对 `provider === 'commandcode'` 生效；若通过自定义包装型 provider（例如并行备援 / hedge 适配器）代理调用，需在包装层自行声明 `providerRetryPolicy()`。
 - 模型目录无需 key 即可浏览；对话请求需要 key。

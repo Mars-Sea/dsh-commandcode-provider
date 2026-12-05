@@ -17,7 +17,7 @@ import {
   supportsZeroDataRetention,
 } from '../src/capabilities.ts'
 
-test('the ZDR exception list is the live catalog zdr verdict (command-code@1.94.0)', () => {
+test('the ZDR exception list is the live catalog zdr verdict (command-code@1.95.0)', () => {
   // command-code@1.82.4 moved the authority for this verdict out of the CLI
   // artifact: `knownModelSupportsZdr` no longer negates a bundled Set, it reads
   // `resolveKnownCatalogModel({model,catalog})?.zdr ?? false`. So this list is
@@ -138,6 +138,11 @@ test('the ZDR exception list is the live catalog zdr verdict (command-code@1.94.
     'sakana/fugu-ultra',
     'stealth/crouton-alpha',
     'stealth/glyph-cluster:free',
+    // 2026-12-05 (command-code@1.95.0 sync) takes the set 24 -> 25: the
+    // pricing page's tip says the Tinsel Alpha preview is "Not routed under
+    // ZDR" and `?view=client` serves `zdr:false`; the id is absent from the
+    // 1.95.0 registry, so it enters catalog-first like its glyph sibling.
+    'stealth/tinsel-alpha:free',
     'stepfun/Step-3.7-Flash',
     // 2026-12-03 (command-code@1.94.0 sync) takes the set 20 -> 21: the paid
     // `stepfun/Step-5` graduation serves `zdr:false` in `?view=client`, and the

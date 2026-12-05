@@ -71,10 +71,12 @@ import { boundTraceText, openStreamTrace } from './stream-trace.ts'
 import { openRequestTiming, type RequestTiming, type RequestTimingSink } from './request-timing.ts'
 import { THROTTLED_CODE } from './transient-retry.ts'
 import { isRecord, numberValue, stringValue, recordOrEmpty } from './wire-guards.ts'
+import { apiRoute, fallBackToLegacyApiRoutes } from './api-routes.ts'
 
 import {
   KNOWN_EFFORTS,
   KNOWN_IMAGE_MODELS,
+  KNOWN_THINKING_MODELS,
   capabilityDescription,
   compareByPlan,
   modelBadge,
@@ -154,7 +156,16 @@ type GenerateOptions = Omit<HarnessGenerateOptions, 'purpose'> & { purpose?: str
 // None of it reaches this adapter's route, headers or chat body: the
 // `x-command-code-version` bump is the whole wire-side change. The three new
 // catalog rows and the one retirement are snapshot data in `./capabilities.ts`.
-export const COMMAND_CODE_CLI_VERSION = '1.94.0'
+//
+// The 2026-12-05 move to 1.95.0 is the ROUTE MIGRATION release: every `/alpha/*`
+// literal became `/v1/*` ("The CLI now calls the API at /v1"), with the base URL
+// unchanged. Measured the same day: both prefixes answer on api.commandcode.ai,
+// so the plugin now speaks `/v1` and falls back to `/alpha` once if a base URL
+// 404s the CLI route — see ./api-routes.ts. The other 1.95.0 feature is
+// Agent Plugins (skills and MCP servers loaded from `cmd plugins` or
+// `--plugin-dir`), which never reaches this adapter, and the catalog moved by
+// one stealth preview only (`stealth/tinsel-alpha:free`).
+export const COMMAND_CODE_CLI_VERSION = '1.95.0'
 export const DEFAULT_API_BASE = 'https://api.commandcode.ai'
 
 /**
@@ -705,6 +716,14 @@ export function resolveAuthFileApiKey(): string | undefined {
 // thinking-mode contract requires the previous chain of thought to be passed
 // back whenever tool calls are in play (issue #34). Only tool calls with a
 // paired tool result are replayed on both transports.
+//
+// A thinking model ALSO needs a reasoning part on every earlier assistant
+// message, not only on the turns that call tools: a turn recorded before a
+// mid-session model switch — or by a non-reasoning model — carries none, and
+// the gateway then refuses the whole request (issue #144). The two transports
+// that can satisfy that (the CLI's content parts and Chat Completions'
+// `reasoning_content`) fill the gap with a placeholder; see
+// {@link MISSING_REASONING_PLACEHOLDER}.
 // ---------------------------------------------------------------------------
 
 /** The tool result one `role: 'tool'` message answers. */
@@ -1215,10 +1234,18 @@ async function imageToCommandCode(
 interface MessageCodec {
   encodeImage: (ref: ImageAttachmentRef, readImage: ReadRequestImage) => Promise<unknown>
   encodeUser: (parts: unknown[]) => unknown
+  /**
+   * `reasoningRequired` is true when the TARGET model insists on a reasoning
+   * part for every earlier assistant message (see {@link isReasoningModel}).
+   * The CLI and Chat Completions codecs then synthesize one for a payload turn
+   * that recorded none; the Messages codec ignores it, because a `thinking`
+   * block that has no recorded signature is refused rather than replayed.
+   */
   encodeAssistant: (
     message: Extract<RequestMessage, { role: 'assistant' }>,
     paired: ReadonlySet<string>,
     wireIds: ReadonlyMap<string, string>,
+    reasoningRequired: boolean,
   ) => unknown | undefined
   encodeTool: (
     result: ToolResultView,
@@ -1253,14 +1280,56 @@ function messagesSignatureAt(
 }
 
 /**
+ * Whether the routed model reads a reasoning part back from history.
+ *
+ * Selectable efforts (`KNOWN_EFFORTS`) and automatic thinking
+ * (`KNOWN_THINKING_MODELS`) both mean the gateway rebuilds the model's request
+ * from the replayed parts. An id in neither map answers false: the placeholder
+ * below is a compatibility shim, and sending it to a model whose contract we do
+ * not know would be guessing.
+ */
+function isReasoningModel(modelId: string | undefined): boolean {
+  if (modelId === undefined || modelId === '') return false
+  if (KNOWN_THINKING_MODELS.has(modelId)) return true
+  const efforts = KNOWN_EFFORTS[modelId]
+  return Array.isArray(efforts) && efforts.length > 0
+}
+
+/**
+ * The reasoning text replayed for an earlier assistant turn that carries a
+ * payload (text or a tool call) but recorded no reasoning — issue #144.
+ *
+ * A thinking model refuses the WHOLE request when any earlier assistant
+ * message arrives without one (`Missing required parameter:
+ * 'messages[N].reasoning_content'`). A turn produced before a mid-session
+ * model switch — or by a non-reasoning model — can never be re-derived, so
+ * without this the conversation was fatal and only a new session recovered.
+ *
+ * This is a COMPATIBILITY SHIM, not upstream parity: the official CLI's
+ * `toWireMessages` (command-code@1.95.0) also emits a reasoning part only for
+ * a `thinking` block and synthesizes nothing, so an upstream session hits the
+ * same 400 (rashidrazak/opencode-cmd-provider#334). It is gated on
+ * {@link isReasoningModel} so a non-reasoning model never receives a field its
+ * contract does not mention, and it is never used on the Messages transport,
+ * where a `thinking` block is only valid beside its recorded signature.
+ */
+const MISSING_REASONING_PLACEHOLDER = '(no reasoning recorded for this earlier turn)'
+
+/**
  * The common pairing and image-carrier ordering for both transports. Each
  * codec owns its wire shape: CLI content blocks and Chat Completions
  * reasoning/tool calls differ beyond the image envelope.
+ *
+ * `reasoningRequired` is the per-request half of the #144 shim: true when the
+ * TARGET model needs a reasoning part on every earlier assistant message the
+ * gateway reads back, in which case the codecs that can satisfy it synthesize
+ * one. See {@link MISSING_REASONING_PLACEHOLDER}.
  */
 async function convertMessages(
   messages: readonly RequestMessage[],
   readImage: ReadRequestImage | undefined,
   codec: MessageCodec,
+  reasoningRequired: boolean,
 ): Promise<unknown[]> {
   const out: unknown[] = []
   const { ids: paired, names: toolNames } = pairedToolCalls(messages)
@@ -1307,7 +1376,7 @@ async function convertMessages(
 
     if (message.role === 'assistant') {
       flushPendingImages()
-      const assistant = codec.encodeAssistant(message, paired, wireIds)
+      const assistant = codec.encodeAssistant(message, paired, wireIds, reasoningRequired)
       if (assistant !== undefined) out.push(assistant)
       continue
     }
@@ -1330,19 +1399,33 @@ const ccMessageCodec: MessageCodec = {
   carriesToolResultMedia: false,
   encodeImage: imageToCommandCode,
   encodeUser: (parts) => ({ role: 'user', content: parts }),
-  encodeAssistant: (message, paired, wireIds) => {
+  encodeAssistant: (message, paired, wireIds, reasoningRequired) => {
     const parts: unknown[] = []
+    let hasPayload = false
+    let hasReasoning = false
     for (const block of message.content) {
-      if (block.type === 'text') parts.push({ type: 'text', text: block.text })
-      else if (block.type === 'reasoning') parts.push({ type: 'reasoning', text: block.text })
-      else if (block.type === 'tool-call' && paired.has(block.id)) {
+      if (block.type === 'text') {
+        parts.push({ type: 'text', text: block.text })
+        hasPayload = true
+      } else if (block.type === 'reasoning') {
+        // An empty reasoning part can only buy a refusal, so it counts as
+        // "no reasoning recorded" and the #144 shim below covers it.
+        if (block.text !== '') {
+          parts.push({ type: 'reasoning', text: block.text })
+          hasReasoning = true
+        }
+      } else if (block.type === 'tool-call' && paired.has(block.id)) {
         parts.push({
           type: 'tool-call',
           toolCallId: wireIds.get(block.id) ?? block.id,
           toolName: block.name,
           input: recordOrEmpty(block.arguments),
         })
+        hasPayload = true
       }
+    }
+    if (reasoningRequired && hasPayload && !hasReasoning) {
+      parts.unshift({ type: 'reasoning', text: MISSING_REASONING_PLACEHOLDER })
     }
     return parts.length > 0 ? { role: 'assistant', content: parts } : undefined
   },
@@ -1362,8 +1445,9 @@ const ccMessageCodec: MessageCodec = {
 async function messagesToCC(
   messages: readonly RequestMessage[],
   readImage?: ReadRequestImage,
+  reasoningRequired = false,
 ): Promise<unknown[]> {
-  return convertMessages(messages, readImage, ccMessageCodec)
+  return convertMessages(messages, readImage, ccMessageCodec, reasoningRequired)
 }
 
 /**
@@ -1392,6 +1476,10 @@ async function imageToOpenAI(
  * converter intentionally DOES replay reasoning blocks as `reasoning_content`
  * on assistant messages. Only tool calls with a paired tool result are
  * replayed (same policy as the CLI path).
+ *
+ * A turn that recorded none is filled with {@link MISSING_REASONING_PLACEHOLDER}
+ * when the target model needs the field (issue #144); without that, one turn
+ * from a non-reasoning model made every later turn of the session fail.
  */
 const openAiMessageCodec: MessageCodec = {
   carriesToolResultMedia: false,
@@ -1402,7 +1490,7 @@ const openAiMessageCodec: MessageCodec = {
       ? { role: 'user', content: (parts[0] as { text: string }).text }
       : { role: 'user', content: parts }
   },
-  encodeAssistant: (message, paired, wireIds) => {
+  encodeAssistant: (message, paired, wireIds, reasoningRequired) => {
     const text = message.content
       .filter((block): block is Extract<ContentBlock, { type: 'text' }> => block.type === 'text')
       .map((block) => block.text)
@@ -1442,7 +1530,11 @@ const openAiMessageCodec: MessageCodec = {
       role: 'assistant',
       content: text !== '' ? text : (toolCalls.length > 0 ? null : ''),
     }
+    // #144: a thinking model wants the field on EVERY earlier assistant
+    // message, and this one has a payload but recorded none. The early return
+    // above leaves only shapes that carry text and/or tool calls.
     if (reasoning !== '') assistant.reasoning_content = reasoning
+    else if (reasoningRequired) assistant.reasoning_content = MISSING_REASONING_PLACEHOLDER
     if (toolCalls.length > 0) assistant.tool_calls = toolCalls
     return assistant
   },
@@ -1456,8 +1548,9 @@ const openAiMessageCodec: MessageCodec = {
 async function messagesToOpenAI(
   messages: readonly RequestMessage[],
   readImage?: ReadRequestImage,
+  reasoningRequired = false,
 ): Promise<unknown[]> {
-  return convertMessages(messages, readImage, openAiMessageCodec)
+  return convertMessages(messages, readImage, openAiMessageCodec, reasoningRequired)
 }
 
 // ---------------------------------------------------------------------------
@@ -1564,7 +1657,9 @@ async function messagesToMessages(
   messages: readonly RequestMessage[],
   readImage?: ReadRequestImage,
 ): Promise<unknown[]> {
-  return convertMessages(messages, readImage, messagesMessageCodec)
+  // The Messages transport must never carry a synthesized `thinking` block: a
+  // replayed one is only valid beside its recorded signature (#144).
+  return convertMessages(messages, readImage, messagesMessageCodec, false)
 }
 
 /** Connection facts resolved fresh per request by the plugin entry. */
@@ -2329,7 +2424,7 @@ async function buildCliBody(
     permissionMode: 'standard',
     params: {
       model: options.model,
-      messages: await messagesToCC(options.messages, facts.readImage),
+      messages: await messagesToCC(options.messages, facts.readImage, isReasoningModel(options.model)),
       tools: (options.tools ?? []).map((tool) => ({
         type: 'function',
         name: tool.name,
@@ -2357,7 +2452,7 @@ async function buildOpenAIBody(
   const effort = effortOnWire(facts.effortIntent, options.model, 'chat')
   const openAiMessages = [
     ...(facts.systemText ? [{ role: 'system', content: facts.systemText }] : []),
-    ...(await messagesToOpenAI(options.messages, facts.readImage)),
+    ...(await messagesToOpenAI(options.messages, facts.readImage, isReasoningModel(options.model))),
   ]
   const openAiTools = (options.tools ?? []).map((tool) => ({
     type: 'function',
@@ -2483,7 +2578,9 @@ function assignMaxTokens(body: Record<string, unknown>, target: CommandCodeProto
  */
 /** The generate endpoint one protocol posts to. */
 function protocolEndpoint(protocol: CommandCodeProtocol, apiBase: string): string {
-  if (protocol === 'cli') return `${apiBase}/alpha/generate`
+  // Only the CLI route moved to `/v1`; the Provider API has always lived at
+  // `/provider/v1/...` and is untouched by the 1.95.0 rename.
+  if (protocol === 'cli') return `${apiBase}${apiRoute('/generate')}`
   return protocol === 'messages'
     ? `${apiBase}/provider/v1/messages`
     : `${apiBase}/provider/v1/chat/completions`
@@ -3315,7 +3412,7 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
   ): Promise<boolean> {
     if (signal?.aborted) return false
     try {
-      const answer = await this.accountJsonGet(apiBase, apiKey, '/alpha/whoami', Math.min(timeoutMs, 5_000), false)
+      const answer = await this.accountJsonGet(apiBase, apiKey, apiRoute('/whoami'), Math.min(timeoutMs, 5_000), false)
       return answer.status >= 200 && answer.status < 300 && answer.record !== undefined
     } catch {
       return false
@@ -3340,14 +3437,14 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
       // Billing probe fails open silently: any non-record is "unknown".
       const getJson = async (path: string): Promise<Record<string, unknown> | undefined> =>
         (await this.accountJsonGet(apiBase, key, path, MODELS_TIMEOUT_MS)).record
-      const whoami = await getJson('/alpha/whoami')
+      const whoami = await getJson(apiRoute('/whoami'))
       const orgData = whoami && isRecord(whoami.org) ? whoami.org : undefined
       const orgId = orgData === undefined ? undefined : stringValue(orgData.id)
       const [subscription, credits] = await Promise.all([
         getJson(orgId === undefined
-          ? '/alpha/billing/subscriptions'
-          : `/alpha/billing/subscriptions?orgId=${encodeURIComponent(orgId)}`),
-        getJson('/alpha/billing/credits'),
+          ? apiRoute('/billing/subscriptions')
+          : `${apiRoute('/billing/subscriptions')}?orgId=${encodeURIComponent(orgId)}`),
+        getJson(apiRoute('/billing/credits')),
       ])
       const subData = subscription && isRecord(subscription.data) ? subscription.data : undefined
       const creditsData = credits && isRecord(credits.credits) ? credits.credits : undefined
@@ -3538,7 +3635,7 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
 
     // 与官方命令行一致：先固定组织，再并行读取余额和订阅；汇总必须等账期起点。
     // 不使用本地自然月作为替代，订阅失败时仍让汇总独立降级。
-    const whoami = await getJson('/alpha/whoami')
+    const whoami = await getJson(apiRoute('/whoami'))
     const { account, orgId } = parseAccountIdentity(whoami)
     if (account !== undefined) report.account = account
     const scopedPath = (path: string, since?: string): string => {
@@ -3549,8 +3646,8 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
       return query ? `${path}?${query}` : path
     }
     const [credits, subscription] = await Promise.all([
-      getJson(scopedPath('/alpha/billing/credits')),
-      getJson(scopedPath('/alpha/billing/subscriptions')),
+      getJson(scopedPath(apiRoute('/billing/credits'))),
+      getJson(scopedPath(apiRoute('/billing/subscriptions'))),
     ])
     const subData = subscription !== undefined && isRecord(subscription.data) ? subscription.data : undefined
     const rawStart = subData?.currentPeriodStart
@@ -3560,7 +3657,7 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
     const since = validStart ? String(rawStart) : undefined
     // Not shared: these are the numbers on the card, and the timestamp beside
     // them must describe when they were actually read.
-    const usage = await getJson(scopedPath('/alpha/usage/summary', since), false)
+    const usage = await getJson(scopedPath(apiRoute('/usage/summary'), since), false)
 
     // usage/summary -> totals.
     const totals = parseUsageTotals(usage)
@@ -3618,7 +3715,7 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
   async probeWindowLimits(apiKey: string, connection: C = { ...this.deps.options() }): Promise<{ exceeded: boolean; resetAt: number } | undefined> {
     try {
       const { record: parsed } = await this.fetchJson(
-        `${connection.apiBase}/alpha/billing/credits`,
+        `${connection.apiBase}${apiRoute('/billing/credits')}`,
         await this.accountHeaders(apiKey),
       )
       if (parsed === undefined) return undefined
@@ -3974,6 +4071,11 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
           connected = attempt
           break
         }
+        // Route migration (command-code@1.95.0): a 404 on the CLI route means
+        // this base URL predates `/v1`. Flip the process to the legacy prefix
+        // and re-send the same body once; the second 404 is a real error, since
+        // `fallBackToLegacyApiRoutes()` then answers false.
+        if (protocol === 'cli' && attempt.status === 404 && fallBackToLegacyApiRoutes()) continue
         const providerError = parseProviderError(attempt.errText)
         // The Provider API is the preferred surface for non-Go accounts. If the
         // gateway says the key is on the Go plan (the only plan without API

@@ -2,7 +2,7 @@
  * Web-search provider tests (node:test). Run with `npm test`.
  *
  * The first half drives `CommandCodeSearchProvider` against a stubbed fetch,
- * pinning the `/alpha/web-search` wire contract (POST body, `Authorization:
+ * pinning the `/v1/web-search` wire contract (POST body, `Authorization:
  * Bearer` + `x-command-code-version` headers), the result mapping and the
  * failure taxonomy — no engine involved.
  *
@@ -42,7 +42,7 @@ test('搜索把已捕获的网关交给账号解析，等待后不读取新地�
   })
   await provider.search({ query: '合成查询' })
   assert.equal(scoped, 'https://search-scope-a.invalid')
-  assert.equal(sent, 'https://search-scope-a.invalid/alpha/web-search')
+  assert.equal(sent, 'https://search-scope-a.invalid/v1/web-search')
 })
 
 /** A fetch stub that records the request and returns a scripted response. */
@@ -115,7 +115,7 @@ test('sends the CLI web-search POST with the Command Code key and version header
   })
   await tied.search({ query: 'latest model 2026' }, undefined)
 
-  assert.equal(stub.lastUrl, 'https://api.commandcode.ai/alpha/web-search')
+  assert.equal(stub.lastUrl, 'https://api.commandcode.ai/v1/web-search')
   const headers = stub.lastInit?.headers as Record<string, string>
   assert.equal(headers?.Authorization, `Bearer ${key}`)
   assert.equal(headers?.['x-command-code-version'], COMMAND_CODE_CLI_VERSION)

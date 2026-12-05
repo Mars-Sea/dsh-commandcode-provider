@@ -159,6 +159,20 @@
   * (+flint-v1.1:free, +beam-contributor:free, +subq-savant-1.4 from
   * `?view=client`); subscriptions and peak pricing are unchanged.
   *
+ * The 2026-12-05 check moves the pinned constant 1.94.0 -> 1.95.0. That
+ * release renames EVERY CLI route from `/alpha/*` to `/v1/*` ("The CLI now
+ * calls the API at /v1") with the base URL unchanged — the adapter follows
+ * (see ./api-routes.ts) and keeps a one-shot fallback to the legacy prefix.
+ * Its other feature, Agent Plugins (skills and MCP servers loaded with `cmd
+ * plugins` or `--plugin-dir`), never reaches this adapter. The catalog
+ * advances to 112 `?view=client` rows with one new picker-facing id,
+ * `stealth/tinsel-alpha:free` (Go, 1,048,576 context, text + image, NO
+ * reasoning, `zdr:false`, free while the preview lasts). It is absent from
+ * the 1.95.0 registry — the audit's single error — so the row enters from the
+ * live catalog, like the other stealth previews. Every other map is
+ * unchanged: `candidateDiffs` carries only the tinsel plan/image/ZDR entries
+ * and subscriptions, efforts, peak pricing and deal membership stay put.
+ *
  * Ported from pi-commandcode-provider (MIT); originally part of src/adapter.ts
  * and split out so upstream syncs stay reviewable.
  */
@@ -670,6 +684,10 @@ export const KNOWN_IMAGE_MODELS: ReadonlySet<string> = new Set([
   // registry row. Its `amazon/ergo-1.0` launch sibling is text-only and stays
   // out of this set.
   'zai-org/GLM-5.4',
+  // 2026-12-05 (command-code@1.95.0 sync): `inputModalities:["text","image"]`
+  // in `?view=client` and the pricing page marks the row Vision (the same two
+  // sources, matching, that every other Vision row here rests on).
+  'stealth/tinsel-alpha:free',
 ])
 
 /**
@@ -869,6 +887,12 @@ export const KNOWN_NON_ZDR_MODELS: ReadonlySet<string> = new Set([
   // because retirement alone is not coverage evidence).
   'recursive/flint-v1.1:free',
   'xiaomi/mimo-v2.6-pro-ultraspeed',
+  // 2026-12-05 (command-code@1.95.0 sync): `?view=client` serves `zdr:false`
+  // for the stealth preview and the pricing page's own tip says "Not routed
+  // under ZDR". The 1.95.0 artifact has no registry row for a stealth preview,
+  // so this entry is catalog-first (the `tencent/hy4-flash` precedent) and the
+  // audit reports it as the one expected `KNOWN_NON_ZDR_MODELS` diff.
+  'stealth/tinsel-alpha:free',
   // 2026-11-25: `z-ai/glm-5.3-flashx` LEFT on two agreeing sources — the
   // catalog serves `zdr:true` and the 1.93.3 artifact dropped it from the
   // negated set. Its pricing row, plan tier, effort list and vendored price row
@@ -1651,6 +1675,17 @@ export const KNOWN_PLANS: Readonly<Record<string, string>> = {
   // (every lower tier false, only individual-max / individual-ultra /
   // teams-pro true) and the note "Available on Max and above."
   'meta/muse-wonder-1.0': 'max',
+  // --- Go (stealth previews) ---
+  // 2026-12-05 (command-code@1.95.0 sync): Tinsel Alpha is `minimumPlan:
+  // "individual-go"` in `?view=client` and `minPlanName: "Go"` on the
+  // pricing page, which lists it on every plan. Absent from the 1.95.0
+  // registry — stealth previews enter on the live catalog, the path Flint 1.1
+  // and its siblings took. Text + image, 1,048,576 context, NO reasoning (the
+  // live route emits text deltas only; `reasoningEfforts` is null and the
+  // pricing page's `caps.reasoning` flag is the one source that disagrees, so
+  // the row stays out of `KNOWN_THINKING_MODELS`), `zdr:false`, free while the
+  // preview lasts, `maxOutputTokens: null` so no ceiling row is pinned.
+  'stealth/tinsel-alpha:free': 'go',
 }
 
 /**
@@ -1907,6 +1942,12 @@ export const KNOWN_DEALS: Readonly<Record<string, KnownDeal>> = {
   // pricing page dropped it, and the official Desktop changelog says "Remove
   // Space Bunny Alpha from the model picker". Its twin Pixel Canary left the
   // same way when command-code@1.73.1 retired it.
+  // 2026-12-05 (command-code@1.95.0 sync): the pricing page carries the deal
+  // `tinsel-alpha-free` with `discountPercent: 100`, `free: true` and
+  // `endsWhen: "while the stealth preview lasts"`, and its tip adds "Free
+  // while the preview lasts. No daily request limit." — the same shape
+  // `stealth/glyph-cluster:free` carries above.
+  'stealth/tinsel-alpha:free': { label: 'FREE', free: true },
 }
 
 /**

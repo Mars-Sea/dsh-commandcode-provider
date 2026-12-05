@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.19.7] - 2026-12-05
+
+### Added
+
+- **Move to the Command Code API's `/v1` routes.** `command-code@1.95.0` renamed every route the CLI calls from `/alpha/*` to `/v1/*` ("The CLI now calls the API at /v1") with the base URL unchanged, so chat, billing, usage, web search, login validation and the service probe now use `/v1/*`. A base URL that still serves only the older spelling is detected once — a 404 on the generate route — and the process falls back to `/alpha` for every later request. The pinned CLI constant is now `1.95.0`; the release's other feature (Agent Plugins) never reaches this adapter.
+- **Add `stealth/tinsel-alpha:free` to the picker**: Go tier, 1,048,576 context, text + image input, free while the stealth preview lasts, and not routed under ZDR. It carries no output ceiling (the catalog reports `maxOutputTokens: null`) and stays out of the thinking-model set on purpose — the live route emits text deltas only, even though the pricing page's `caps.reasoning` says otherwise.
+
+### Fixed
+
+- **Switching to a thinking model mid-session no longer fails every later turn with HTTP 400 `Missing required parameter: 'messages[N].reasoning_content'`** ([#144](https://github.com/Mars-Sea/dsh-commandcode-provider/issues/144)). The gateway demands a reasoning part on every earlier assistant message, and a turn produced before the switch — or by a non-thinking model — has none. Both transports that can satisfy the contract (the CLI's content parts and Chat Completions' `reasoning_content`) now fill such a turn with a short placeholder, gated on the TARGET model so a non-thinking model never receives a field its contract omits. The Messages transport stays untouched: a replayed `thinking` block is only valid beside its recorded signature. Verified against the live gateway — the same history that answers 400 without the fill answers 200 with it, on both `/v1/generate` and `/provider/v1/chat/completions`.
+
+- **A stale `/v1` route no longer fails the turn** on a base URL that has not moved yet: the first 404 falls back to `/alpha` and the same body is re-sent once; a second 404 still surfaces as a real HTTP error.
 ## [0.19.6] - 2026-12-04
 
 ### Added

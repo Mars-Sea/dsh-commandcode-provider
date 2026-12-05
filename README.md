@@ -37,7 +37,7 @@ Unofficial [DeepSeek Harness](https://deepseek-harness.github.io/deepseek-harnes
 - **Plans & quota panel** — optional sidebar card with the serving account's plan, 5-hour, weekly and monthly quotas, and a peak-pricing countdown.
 - **Session and turn cost estimates** — published-rate estimates (`≈`) beside the composer token counter and in completed turn footers, priced per request from durable session history.
 - **Model analysis** — tokens, estimated cost, response timing and failures by session or date range. [Scope](docs/模型成本与性能分析.md).
-- **Web search** — the dsh `web_search` tool is served by Command Code (`/alpha/web-search`) with the same key and endpoint as chat.
+- **Web search** — the dsh `web_search` tool is served by Command Code (`/v1/web-search`) with the same key and endpoint as chat.
 - **Zero data retention** — optional ZDR routing (`x-cmd-zdr: 1`), off by default.
 - **Context & output limits** — override the metered context window globally or per model, and cap or omit the per-turn `max_tokens`.
 - **Reasoning effort & images** — effort levels in the picker; Vision models accept images.
@@ -219,7 +219,7 @@ llm-commandcode:
 
 ## Web search
 
-When your deployment mounts the web capability (`@deepseek-ai/dsh-web` + `@deepseek-ai/dsh-tool-web`), the model's `web_search` tool is served by this plugin's `commandcode` search provider — it calls the Command Code Provider API's `/alpha/web-search` endpoint with the **same API key and base URL** as chat, so no separate search key, endpoint or model is needed.
+When your deployment mounts the web capability (`@deepseek-ai/dsh-web` + `@deepseek-ai/dsh-tool-web`), the model's `web_search` tool is served by this plugin's `commandcode` search provider — it calls the Command Code Provider API's `/v1/web-search` endpoint with the **same API key and base URL** as chat, so no separate search key, endpoint or model is needed.
 
 **On by default.** The *"Serve dsh web search with Command Code"* toggle (`webSearch`) selects `commandcode` as the active search backend; turning it off hands the selection back to whichever backend was there before (a sibling search plugin such as modsearch keeps working). The change takes effect on the next search — no restart.
 
@@ -243,7 +243,8 @@ Command Code can serve a request only through upstreams that retain no prompts o
 
 - **Image input is model-gated** — only Vision models accept images; text-only models refuse them, and dsh rejects switching a text-only model into an image-bearing session. The adapter reports the size actually put on the wire (long edge 1568, encoded bytes capped at 1 MiB), and the provider caps a single request (around 50 MB, undocumented); images beyond that budget are replaced by a short "image omitted" note, and an over-sized request is retried once with a smaller image budget.
 - **No `stop` sequences** — requests carrying one fail.
-- **Historical reasoning is replayed on both transports** so a tool-calling loop keeps its chain of thought: `/provider/v1/chat/completions` passes it back as `reasoning_content`, `/alpha/generate` carries it as a `reasoning` block inside the rebuilt assistant turn. Only tool calls with a paired tool result are replayed.
+- **Historical reasoning is replayed on both transports** so a tool-calling loop keeps its chain of thought: `/provider/v1/chat/completions` passes it back as `reasoning_content`, `/v1/generate` carries it as a `reasoning` block inside the rebuilt assistant turn. Only tool calls with a paired tool result are replayed. A turn that recorded no reasoning at all — one produced before a mid-session switch away from a non-thinking model — is filled with a short placeholder when the target model thinks, so a model switch no longer kills the conversation.
+- **API routes follow the official CLI** (command-code@1.95.0): chat, billing, usage and search all use `/v1/*`. A base URL that still serves only the older `/alpha/*` spelling is detected once — a 404 on the generate route — and the process falls back to it for every later request.
 - **Tool parameter schemas are normalized** to the object root the provider requires, so a tool declared without one (a third-party plugin's hand-written schema, an MCP server's `inputSchema`, a generated root `$ref`) no longer fails the turn with `schema must be a JSON Schema of 'type: "object"'`.
 - **Automatic retries apply to the direct `commandcode` route** — bounded retries (including `REASONING_LIMIT`) and per-step budgets are scoped to `provider === 'commandcode'`. Wrapper providers (such as a custom hedging adapter delegating to `commandcode`) must declare their own `providerRetryPolicy()` if they want the same retry coverage.
 - The model catalog is browsable without a key; chat requests need one.

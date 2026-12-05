@@ -302,7 +302,7 @@ test('部分端点失败的报告仍算待复检，重试窗口按 30 秒计', a
   t.after(() => { Date.now = originalNow })
   let calls = 0
   const partial = makeReport()
-  partial.accounts[0]!.report.failures = ['/alpha/usage/summary: HTTP 503']
+  partial.accounts[0]!.report.failures = ['/v1/usage/summary: HTTP 503']
   const controller = new CommandCodeUsageController(makeRemote(async () => {
     calls++
     return { ok: true, value: partial }
