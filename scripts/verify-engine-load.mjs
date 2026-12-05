@@ -1425,7 +1425,7 @@ async function checkGatewayRequestFacts(staged, engineModules) {
     pending.release()
     await old
     assert.deepEqual(calls.map(call => call.url), [
-      `${a}/provider/v1/chat/completions`, `${a}/alpha/billing/credits`, `${a}/provider/v1/chat/completions`,
+      `${a}/provider/v1/chat/completions`, `${a}/v1/billing/credits`, `${a}/provider/v1/chat/completions`,
     ])
     assert.equal(calls[2].key, 'Bearer synthetic-default', '旧调用固定账号定义')
     await generate()
@@ -1460,7 +1460,7 @@ async function checkGatewayRequestFacts(staged, engineModules) {
     await rotating
     assert.deepEqual(calls.slice(beforeRotation), [
       { url: `${d}/provider/v1/chat/completions`, key: 'Bearer synthetic-extra' },
-      { url: `${d}/alpha/whoami`, key: 'Bearer synthetic-extra' },
+      { url: `${d}/v1/whoami`, key: 'Bearer synthetic-extra' },
       { url: `${d}/provider/v1/chat/completions`, key: 'Bearer synthetic-default' },
     ], '真实轮换回调必须沿用原连接及账号定义')
     await generate()
