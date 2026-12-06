@@ -142,7 +142,7 @@ test('DSH compatibility records every verified release of the admitted channel r
   const declared = Object.keys(pkg.dsh?.compatibility?.dshReleases ?? {})
   assert.deepEqual(
     [...declared].sort(),
-    ['0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3'],
+    ['0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.2.3-alpha.4'],
   )
 })
 
@@ -192,13 +192,14 @@ test('the client manifest contains only live client graph edges', () => {
 })
 
 test('only the client-seeded UI peers are optional, and each stays a development package', () => {
-  // The Web frontend hands every client bundle a `staticModules` seed table, and
-  // lib/client.js requires exactly three of it: react, react/jsx-runtime (both
-  // from the `react` package) and @deepseek-ai/dsh-client-ui-primitives. No
-  // installed copy is needed at runtime, while a Desktop release — which
-  // validates the whole peer closure of every active plugin and ships host
-  // packages only — refuses to start unless those three are optional
-  // (`desktop profile: … requires missing …`).
+  // The Web frontend hands every client bundle a module table — shell seeds plus
+  // the modules a mounted Client row provides; since dsh `0.2.3-alpha.4`, React
+  // comes from the `@deepseek-ai/dsh-client-ui-react` row instead of the shell —
+  // and lib/client.js requires exactly three entries: react, react/jsx-runtime
+  // and @deepseek-ai/dsh-client-ui-primitives. No installed copy is needed at
+  // runtime, while a Desktop release — which validates the whole peer closure of
+  // every active plugin and ships host packages only — refuses to start unless
+  // those three are optional (`desktop profile: … requires missing …`).
   //
   // The set is load-bearing in BOTH directions:
   //   - an optional peer is NEVER installed (npm and pnpm auto-install only

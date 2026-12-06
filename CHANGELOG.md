@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.19.8] - 2026-12-06
+
+### Added
+
+- **Support DSH `0.2.3-alpha.4`.** Recorded as a verified engine in `dsh.compatibility.dshReleases` and in every `@deepseek-ai/dsh-*` peer disjunction, so `dsh plugin add` admits the plugin on that engine; the peer list also accepts the `@deepseek-ai/cordis@4.2.0-alpha.3` and `@deepseek-ai/schemastery@3.20.0-alpha.3` that ship with it. No plugin source changed: the release's breaking work is the Session-layer split (`dsh-session-store` / `dsh-session-data`), Cordis listener error isolation, the `models` Remote namespace, chat and session-panel slot changes, the pi-ai 1.8.0 catalog, and the client React row — the plugin touches none of those surfaces, and the full engine-load suite passes against the real alpha.4 host.
+
+### Changed
+
+- **Run the engine-load smoke on both sides of the Session-layer split.** `@deepseek-ai/dsh-session` stopped being a plugin in `0.2.3-alpha.4`, so the probes now mount `@deepseek-ai/dsh-session-store` and build Sessions through the data layer (`ArraySessionData` over `checkSessionLog`, then `sessions.prepare(data, { mode: 'create' })`); the reasoning-retry probe mounts an array-backed `ctx.sessionData` provider. Engines before the split keep the id/seed construction path, so the same script still covers every declared engine.
+- **Accept modules a Client row provides in the client require audit.** Since `0.2.3-alpha.4` the Web shell no longer seeds React: the `immediately` row `@deepseek-ai/dsh-client-ui-react` answers `react`, `react/jsx-runtime`, `react-dom` and `@tanstack/react-virtual` through the module table, and `PLATFORM_MODULES` still lists them. The audit reads each installed row's `provides:` registration instead of treating a missing shell seed as a missing module.
+
 ## [0.19.7] - 2026-12-05
 
 ### Added

@@ -18,7 +18,7 @@ Unofficial [DeepSeek Harness](https://deepseek-harness.github.io/deepseek-harnes
 
 | | |
 |---|---|
-| Verified engines | dsh `0.2.2-rc.1` through `0.2.2-rc.5`, and `0.2.3-alpha.2` through `alpha.3` |
+| Verified engines | dsh `0.2.2-rc.1` through `0.2.2-rc.5`, and `0.2.3-alpha.2` through `alpha.4` |
 | Node.js | **`>=24.9`** — raised from 22 in 0.16.0, see [Node.js 24.9 or newer](#nodejs-249-or-newer-is-required) |
 | Install — web | `dsh plugin --profile web add @mars-sea/dsh-commandcode-provider@latest` |
 | Install — terminal | `dsh plugin --profile dsh-tui add @mars-sea/dsh-commandcode-provider@latest` |
@@ -63,7 +63,7 @@ Unofficial [DeepSeek Harness](https://deepseek-harness.github.io/deepseek-harnes
 dsh plugin --profile web add @mars-sea/dsh-commandcode-provider@latest
 ```
 
-The current source admits DSH **`>=0.2.2-rc.1 <0.2.3-0`** and **`>=0.2.3-alpha.2 <0.2.4-0`**. Profiles on previously supported `0.2.1` RC or `0.2.2` alpha versions can use the `0.18.4` maintenance release. If your engine is `0.2.3-alpha.1`, update to `0.2.3-alpha.2` first. The seven tested versions are recorded in `dsh.compatibility.dshReleases`.
+The current source admits DSH **`>=0.2.2-rc.1 <0.2.3-0`** and **`>=0.2.3-alpha.2 <0.2.4-0`**. Profiles on previously supported `0.2.1` RC or `0.2.2` alpha versions can use the `0.18.4` maintenance release. If your engine is `0.2.3-alpha.1`, update to `0.2.3-alpha.2` first. The eight tested versions are recorded in `dsh.compatibility.dshReleases`.
 
 ### Node.js 24.9 or newer is required
 
