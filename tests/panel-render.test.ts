@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { register } from 'node:module'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -136,3 +137,84 @@ test('用量面板渲染失败时仍显示提示并可返回会话', t => {
   assert.equal(closed, 1)
   act(() => { panel.unmount() })
 })
+
+
+/**
+ * Source facts for the hook-order contract.
+ *
+ * A component that returns early and THEN calls a hook renders a different
+ * number of hooks depending on the branch, so React throws #310 (`Rendered
+ * more hooks than during the previous render`) the moment the branch flips.
+ * The slot shell contains that crash by dropping the entry — the surface does
+ * not blink, it disappears for good. The quota card hit exactly this: it
+ * returned null while hidden, with three `useState`, a `useCallback` and a
+ * `useId` below that return, so hiding then showing it killed the card.
+ *
+ * `react-test-renderer` did NOT reproduce the crash here (its `update()` kept
+ * the render green on the buggy source), so a render-based regression test
+ * would have been a false green. This is a static read of the component
+ * body instead: it fails on the buggy shape without depending on React's
+ * runtime strictness.
+ */
+const PANEL_VIEW_SOURCE = readFileSync(new URL('../src/client/panel-view.tsx', import.meta.url), 'utf8')
+
+/** A `useXxx(` call in value position, excluding type-only mentions and JSX props. */
+const HOOK_CALL_RE = /\buse[A-Z][A-Za-z0-9]*\s*[(<]/u
+
+/**
+ * Every `export function Component(...)` body in `panel-view.tsx`, as
+ * `{ name, lines }` — brace-balanced so a nested function's hooks are not
+ * attributed to the component that contains it.
+ */
+function componentBodies(source: string): Array<{ name: string, lines: string[] }> {
+  const bodies: Array<{ name: string, lines: string[] }> = []
+  const starts = [...source.matchAll(/^export function ([A-Z][A-Za-z0-9]*)\(/gmu)]
+  for (const start of starts) {
+    const open = source.indexOf('{', start.index)
+    if (open < 0) continue
+    let depth = 0
+    for (let at = open; at < source.length; at++) {
+      if (source[at] === '{') depth++
+      else if (source[at] === '}') {
+        depth--
+        if (depth === 0) {
+          bodies.push({ name: start[1]!, lines: source.slice(open, at + 1).split('\n') })
+          break
+        }
+      }
+    }
+  }
+  return bodies
+}
+
+test('no component in the quota panel calls a hook after an early return (React #310 guard)', () => {
+  const offenders: string[] = []
+  for (const body of componentBodies(PANEL_VIEW_SOURCE)) {
+    // Only a TOP-LEVEL return ends a render; one nested in a callback or a JSX
+    // branch does not change this render's hook count. A single-line guard
+    // (`if (!visible) return null`) is just as fatal as a bare `return`, and it
+    // is the shape this component actually used — matching only `^return` is
+    // what made the first version of this guard green on the buggy source.
+    let returned = false
+    let depth = 0
+    for (const line of body.lines) {
+      const atTopLevel = depth === 1
+      const trimmed = line.trim()
+      const returnsHere = atTopLevel && /^(?:if\s*\([^)]*\)\s*)?return\b/u.test(trimmed)
+      // Count braces BEFORE branching on this line: a `continue` here would skip
+      // the bookkeeping and desynchronize every later line's depth.
+      const opens = [...line].filter((ch) => ch === '{').length
+      const closes = [...line].filter((ch) => ch === '}').length
+      if (returnsHere) {
+        if (returned) { depth += opens - closes; break }
+        returned = true
+      } else if (returned && atTopLevel && HOOK_CALL_RE.test(trimmed)) {
+        offenders.push(`${body.name}: ${trimmed.slice(0, 80)}`)
+      }
+      depth += opens - closes
+    }
+  }
+  assert.deepEqual(offenders, [], 'a hook below an early return makes the hook count branch-dependent')
+})
+
+

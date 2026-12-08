@@ -176,8 +176,12 @@ test('the footer card stacks 5-hour then weekly, and leaves uncapped windows out
   assert.equal(view.footerBars[0]?.percent, '100%')
   assert.equal(view.footerBars[0]?.warn, true)
   assert.equal(view.footerBars[0]?.detail, '$3.00 / $3.00')
+  // An exhausted window has nothing left; the zero floor keeps the figure
+  // from reading as a negative balance.
+  assert.equal(view.footerBars[0]?.remaining, '$0.00')
   assert.equal(view.footerBars[1]?.percent, '22%')
   assert.equal(view.footerBars[1]?.warn, false)
+  assert.equal(view.footerBars[1]?.remaining, '$4.68')
 
   const uncapped = buildPanelView({
     usage: usage({
@@ -188,6 +192,50 @@ test('the footer card stacks 5-hour then weekly, and leaves uncapped windows out
     apiKeyConfigured: true,
   })
   assert.deepEqual(uncapped.footerBars.map((bar) => bar.label), ['fiveHourShort'])
+})
+
+test('the hover panel gets one row per figure, localized, not one wrapped string', () => {
+  const input = {
+    usage: usage({
+      report: {
+        accounts: [entry({
+          report: {
+            credits: CREDITS,
+            plan: { planId: 'individual-pro', name: 'Pro', status: 'active', monthlyCredits: 60, currentPeriodEnd: 0 },
+            usage: {
+              totalCount: 12,
+              totalCost: 1.32,
+              successRate: 99.9,
+              completedCount: 11,
+              failedCount: 1,
+              totalCredits: 1.4,
+              totalTokensIn: 1000,
+              totalTokensOut: 200,
+              periodBasis: 'billing-period',
+            },
+          },
+        })],
+      },
+    }),
+    apiKeyConfigured: true,
+  }
+  const english = buildPanelView(input)
+  // A ROW per window plus spend: the projection hands the component structure
+  // (label / value / warn) so the panel can align figures instead of relying on
+  // the browser to wrap one long native title.
+  assert.deepEqual(english.footRows.map((row) => row.label), ['fiveHourShort', 'weeklyShort', 'monthly', 'spend'])
+  // The remainder ALONE: the card already draws the bar share and the
+  // percentage, so a denominator in the panel would repeat a visible number.
+  assert.deepEqual(english.footRows.map((row) => row.value), ['$0.00', '$4.68', '$60.00', '$1.32'])
+  assert.deepEqual(english.footRows.map((row) => row.warn), [true, false, false, false])
+  assert.deepEqual(english.footRows.map((row) => row.labelText), ['5-hour', 'Weekly', 'Monthly', 'Spend'])
+
+  // The label is resolved INSIDE the projection: a translator that only reached
+  // `text` would leave the rendered panel English.
+  const chinese = buildPanelView({ ...input, t: (key) => PANEL_COPY_ZH[key] })
+  assert.deepEqual(chinese.footRows.map((row) => row.labelText), ['5 小时', '每周', '月额度', '花费'])
+  // Figures are language-free, so both halves must agree.
+  assert.deepEqual(chinese.footRows.map((row) => row.value), english.footRows.map((row) => row.value))
 })
 
 test('the accessible footer title carries the visible figures', () => {
@@ -216,8 +264,14 @@ test('the accessible footer title carries the visible figures', () => {
     apiKeyConfigured: true,
   })
   assert.match(view.footTitle, /^Command Code · Pro/)
-  assert.match(view.footTitle, /5-hour \$3\.00 \/ \$3\.00 \(100%\)/)
-  assert.match(view.footTitle, /Weekly \$1\.32 \/ \$6\.00 \(22%\)/)
+  // One figure per window and it is the REMAINDER, with no denominator and no
+  // percentage: the card prints both, so repeating either only lengthens the
+  // accessible name without adding a fact.
+  assert.match(view.footTitle, /5-hour \$0\.00/)
+  assert.match(view.footTitle, /Weekly \$4\.68/)
+  assert.ok(!view.footTitle.includes('$3.00'), view.footTitle)
+  assert.ok(!view.footTitle.includes('$6.00'), view.footTitle)
+  assert.ok(!view.footTitle.includes('(100%)'), view.footTitle)
   assert.match(view.footTitle, /\$1\.32/)
   assert.equal(view.planName, 'Pro')
 })
@@ -279,9 +333,12 @@ test('monthly consumption is the CLI\'s limit-minus-remaining derivation', () =>
     percent: '71%',
     barPercent: 71,
     warn: false,
+    remaining: '$8.68',
     detail: '$21.32 / $30.00',
+    limit: '$30.00',
   })
-  assert.match(view.footTitle, /Monthly \$21\.32 \/ \$30\.00 \(71%\)/)
+  assert.match(view.footTitle, /Monthly \$8\.68/)
+  assert.ok(!view.footTitle.includes('$30.00'), view.footTitle)
 })
 
 test('a billing endpoint that reported nothing never reads as a consumed quota', () => {

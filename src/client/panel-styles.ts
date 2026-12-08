@@ -69,6 +69,10 @@ export const PANEL_CSS = `
 .ccp-footLabel{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:15px}
 .ccp-footAmount{color:var(--dsw-alias-label-tertiary);font-size:10.5px;line-height:14px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ccp-footAmountInline{flex:none}
+/* The full-width row prints both figures: what is LEFT leads in the label's
+   own ink so it reads as the answer, the spend follows dimmer in the inline
+   amount. Grid rows have no room for both and print the remainder alone. */
+.ccp-footRemaining{color:var(--dsw-alias-label-secondary);margin-left:auto}
 /* The card's markup must stay PHRASING content — it renders inside the shell's
    own button — so these bars are spans, which makes display:block load-bearing:
    an inline box ignores width outright, so the fill would collapse to 0x0 and
@@ -88,6 +92,17 @@ export const PANEL_CSS = `
 .ccp-footSrOnly{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .ccp-turnCost{position:relative;display:inline-flex;align-items:center;white-space:nowrap;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:16px;font-variant-numeric:tabular-nums}
 .ccp-turnCostAccessible{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+/* The footer card keeps its figures on screen but repeats none of them in a
+   native title: hovering opens this panel instead. One row per line, label
+   left and figures right-aligned in tabular numerals, so three windows read
+   as a small table rather than as a wrapped paragraph. The card lives at the
+   bottom of the sidebar, so the panel is placed ABOVE it. */
+.ccp-hintPop{position:fixed;z-index:30;box-sizing:border-box;overflow:auto;width:216px;max-width:calc(100vw - 24px);padding:8px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-layer-2);box-shadow:var(--dsw-elevation-prominent);color:var(--dsw-alias-label-primary);font-size:11.5px;line-height:17px;flex-direction:column;gap:1px;display:flex}
+.ccp-hintPop[hidden]{display:none}
+.ccp-hintRow{align-items:baseline;gap:12px;min-width:0;display:flex}
+.ccp-hintLabel{flex:1 1 auto;min-width:0;color:var(--dsw-alias-label-tertiary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ccp-hintValue{flex:none;color:var(--dsw-alias-label-primary);text-align:right;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ccp-hintValueWarn{color:var(--dsw-alias-state-error-primary)}
 
 /* The 56px rail: one icon button on the shell's own 36px rail cell, so the
    collapsed column keeps a single 18px glyph like its siblings. */

@@ -88,11 +88,24 @@ export interface PanelFooterBar {
   /** Render in the warning colour. */
   warn: boolean
   /**
-   * This window's own spend against its limit, e.g. `$1.32 / $6.00`. RENDERED,
-   * not just a tooltip: the card exists to show these figures, and the
+   * What is LEFT of this window's limit, e.g. `$4.68`. RENDERED, not just a
+   * tooltip: the card opens on questions about how much is left, so this is
+   * the figure the row leads with.
+   */
+  remaining: string
+  /**
+   * This window's own spend against its limit, e.g. `$1.32 / $6.00`. RENDERED
+   * beside `remaining` (inline in the full-width row, on its own line in the
+   * two-column grid): the card exists to show these figures, and the
    * magnitudes are small dollar amounts.
    */
   detail: string
+  /**
+   * The limit alone, e.g. `$6.00`: the one half of `detail` the card never
+   * draws, so the tooltip can state the denominator without re-parsing a
+   * formatted string. Empty when there is no ratio.
+   */
+  limit: string
 }
 
 /** One usage tile. */
@@ -142,6 +155,18 @@ export interface PanelFailureView {
   detail: string
 }
 
+/** One label/value line in the footer card's hover panel. */
+export interface PanelFootRow {
+  /** Row label key (`Monthly`, `Spend`, …). */
+  label: PanelKey
+  /** The same label already localized, for the rendered panel. */
+  labelText: string
+  /** Figures, right-aligned; already formatted. */
+  value: string
+  /** Render the value in the warning colour (an exhausted window). */
+  warn: boolean
+}
+
 /** The whole panel, in render order. */
 export interface PanelView {
   /** Every localized string this view references, by key. */
@@ -163,12 +188,17 @@ export interface PanelView {
    */
   cost: string
   /**
-   * The footer card's accessible name and tooltip: `Command Code · Pro ·
-   * 5-hour $0.04 / $3.00 (1%) · Weekly $1.32 / $6.00 (22%) · Spend $1.32`.
-   * Always starts with the visible title, so the accessible name contains the
-   * visible label.
+   * The footer card's accessible name: the visible title plus every window's
+   * figures in one line, so a screen reader states the whole card.
    */
   footTitle: string
+  /**
+   * The same figures as ROWS for the visible hover panel. A native `title`
+   * wraps one long string over two paragraphs of text; these rows give each
+   * window its own line with the label on the left and the figures right-
+   * aligned, which is what makes the figures scannable.
+   */
+  footRows: PanelFootRow[]
   /** Every account, in rotation order (empty when there is nothing to show). */
   accounts: PanelAccountView[]
   /** Id of the account the panel opens on (the serving one), if any. */
@@ -462,7 +492,11 @@ export function buildPanelView(input: PanelViewInput): PanelView {
       percent: `${percent}%`,
       barPercent: barPercent(percent),
       warn: window.exceeded,
+      // Clamped at zero: a window past its cap has nothing left, and a
+      // negative "remaining" reads as a refund rather than an overrun.
+      remaining: money(Math.max(0, window.cap - window.used)),
       detail: `${money(window.used)} / ${money(window.cap)}`,
+      limit: money(window.cap),
     })
   }
   const monthly = selectedView?.monthly
@@ -472,7 +506,9 @@ export function buildPanelView(input: PanelViewInput): PanelView {
       percent: `${monthly.percent}%`,
       barPercent: monthly.barPercent,
       warn: monthly.exhausted,
+      remaining: monthly.remaining,
       detail: `${monthly.used} / ${monthly.limit}`,
+      limit: monthly.limit,
     })
   }
 
@@ -490,11 +526,22 @@ export function buildPanelView(input: PanelViewInput): PanelView {
   // actually names a plan — otherwise the title would read `Command Code ·
   // Command Code`.
   const titleParts = planName === t('nav') ? [planName] : [t('nav'), planName]
+  // ONE figure per row: what is LEFT, and nothing else. The card itself draws
+  // the bar (the share consumed) and the percentage, so a denominator here only
+  // repeats a number already on screen and buries the answer the panel exists
+  // to give — how much is left. A window with no ratio falls back to its
+  // percentage, the only figure it has.
+  const footRows: PanelFootRow[] = []
   for (const bar of footerBars) {
-    const figures = bar.detail === '' ? '' : ` ${bar.detail}`
-    titleParts.push(`${t(bar.label)}${figures} (${bar.percent})`)
+    const left = bar.remaining === '' ? bar.percent : bar.remaining
+    titleParts.push(`${t(bar.label)} ${left}`)
+    footRows.push({ label: bar.label, labelText: t(bar.label), value: left, warn: bar.warn })
   }
-  if (cost !== '') titleParts.push(`${t('spend')} ${cost}`)
+  // Spend is the one figure the card never draws, so it stays in the name.
+  if (cost !== '') {
+    titleParts.push(`${t('spend')} ${cost}`)
+    footRows.push({ label: 'spend', labelText: t('spend'), value: cost, warn: false })
+  }
 
   return {
     text: panelStrings(t),
@@ -503,6 +550,7 @@ export function buildPanelView(input: PanelViewInput): PanelView {
     footerBars,
     cost,
     footTitle: titleParts.join(' · '),
+    footRows,
     accounts,
     selectedId: selectedEntry?.id,
     selected: selectedView,
