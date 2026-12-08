@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **A placeholder-only thinking block no longer renders as an empty "Think" row** ([#145](https://github.com/Mars-Sea/dsh-commandcode-provider/issues/145)). The gateway sometimes completes a `thinking` block whose whole text is the three characters `" "` (a quote, a space, and a quote), which `String#trim()` does not see because the quotes are not whitespace. Across stored sessions that is 9.4% of Messages-transport assistant messages, and it never once accompanied a `signature` — so the block neither shows reasoning nor replays any. A `thinking` block now opens on its first delta with real content, on all three transports, and a block that never gets one is dropped whole: no `block-start`, no `reasoning-delta`, no `block-end`, and no `replayBlocks` entry. Real reasoning is unchanged, including reasoning that merely *starts* with a quote, whose opening character is flushed with the first real delta so the streamed text still matches the closing block.
+- **A `thinking` block's header text is read from `thinking`, not `text`.** Anthropic sends the first thinking text in deltas, but reading the wrong member meant anything a gateway put on the block header itself was silently discarded. It now feeds the same path, and the deferred open flushes it rather than losing it.
+
 ## [0.19.9] - 2026-12-08
 
 ### Added

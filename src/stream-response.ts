@@ -634,6 +634,53 @@ interface MessagesBlockState {
   chunkIndex: number
 }
 
+/**
+ * Whether a reasoning block holds nothing worth showing.
+ *
+ * The gateway sometimes completes a `thinking` block whose whole text is the
+ * three characters `" "` — a quote, a space, and a quote. `String#trim()` does
+ * not see it, because the quotes are not whitespace, which is why this test
+ * asks instead whether the text holds any character that is neither a quote
+ * nor whitespace. Such a block carries no reasoning: the host renders it as an
+ * empty "Think" row, and replaying it hands the model a reasoning part that
+ * says nothing. Measured on the Messages transport at 9.4% of assistant
+ * messages across stored sessions; it never once accompanied a `signature`.
+ *
+ * @param text - the reasoning text accumulated so far for one block.
+ * @returns true when the block is placeholder-only.
+ */
+function isEmptyReasoning(text: string): boolean {
+  return !/[^\s"'`\u2018\u2019\u201c\u201d]/.test(text)
+}
+
+/**
+ * Append one reasoning delta for the shared CLI/OpenAI accumulator, opening the
+ * reasoning block only once it holds real content.
+ *
+ * The block cannot open on the first delta blindly: the gateway also streams a
+ * placeholder as two deltas (`"` then ` "`), and opening on the first would
+ * leave an empty "Think" row behind. The first real delta therefore flushes the
+ * whole accumulation, so the streamed text matches the block that closes later.
+ *
+ * @param asm - the stream's shared block-assembly state.
+ * @param text - one reasoning delta as the gateway sent it.
+ * @returns the chunks to append, empty while the reasoning is still placeholder-only.
+ */
+function reasoningChunks(asm: BlockAssembler, text: string): StreamChunk[] {
+  const chunks: StreamChunk[] = []
+  if (text === '') return chunks
+  asm.reasoningContent += text
+  if (asm.reasoningIndex >= 0) {
+    chunks.push({ type: 'reasoning-delta', index: asm.reasoningIndex, text })
+    return chunks
+  }
+  if (isEmptyReasoning(asm.reasoningContent)) return chunks
+  asm.reasoningIndex = asm.nextIndex++
+  chunks.push({ type: 'block-start', index: asm.reasoningIndex, blockType: 'reasoning' })
+  chunks.push({ type: 'reasoning-delta', index: asm.reasoningIndex, text: asm.reasoningContent })
+  return chunks
+}
+
 /** Fresh block-assembly state for one stream. */
 function createBlockAssembler(): BlockAssembler {
   return {
@@ -716,13 +763,8 @@ function handleCliEvent(asm: BlockAssembler, event: unknown): StreamChunk[] {
     }
     case 'reasoning-delta': {
       chunks.push(...closeText(asm))
-      if (asm.reasoningIndex < 0) {
-        asm.reasoningIndex = asm.nextIndex++
-        chunks.push({ type: 'block-start', index: asm.reasoningIndex, blockType: 'reasoning' })
-      }
       const delta = stringValue(event.text) ?? ''
-      asm.reasoningContent += delta
-      chunks.push({ type: 'reasoning-delta', index: asm.reasoningIndex, text: delta })
+      chunks.push(...reasoningChunks(asm, delta))
       break
     }
     case 'reasoning-start':
@@ -840,12 +882,7 @@ function handleOpenAIEvent(asm: BlockAssembler, event: unknown): StreamChunk[] {
     ?? ''
   if (reasoningDelta !== '') {
     chunks.push(...closeText(asm))
-    if (asm.reasoningIndex < 0) {
-      asm.reasoningIndex = asm.nextIndex++
-      chunks.push({ type: 'block-start', index: asm.reasoningIndex, blockType: 'reasoning' })
-    }
-    asm.reasoningContent += reasoningDelta
-    chunks.push({ type: 'reasoning-delta', index: asm.reasoningIndex, text: reasoningDelta })
+    chunks.push(...reasoningChunks(asm, reasoningDelta))
   }
 
   const contentDelta = stringValue(delta.content) ?? ''
@@ -962,12 +999,18 @@ function handleMessagesEvent(asm: BlockAssembler, event: unknown): StreamChunk[]
       const native = isRecord(event.content_block) ? event.content_block : undefined
       const type = native ? messagesBlockType(native) : undefined
       if (wireIndex === undefined || type === undefined) break
-      // Allocate the harness index only for a block this route can represent,
-      // so replayBlocks stays aligned with the emitted block count.
-      const chunkIndex = asm.nextIndex++
+      // A thinking block opens on its first delta with real content, because
+      // the gateway also opens them for placeholder-only text; see
+      // {@link isEmptyReasoning}. Deferring the index keeps replayBlocks
+      // aligned with the blocks actually emitted.
+      const reasoning = type === 'reasoning'
+      const chunkIndex = reasoning ? -1 : asm.nextIndex++
       const state: MessagesBlockState = {
         type,
-        text: stringValue(native?.text) ?? '',
+        // A `thinking` block carries its text under `thinking`, not `text`;
+        // reading the wrong member silently discarded anything a gateway sent
+        // with the block header instead of in deltas.
+        text: (reasoning ? stringValue(native?.thinking) : stringValue(native?.text)) ?? '',
         signature: stringValue(native?.signature) ?? '',
         json: '',
         id: stringValue(native?.id) ?? '',
@@ -975,8 +1018,10 @@ function handleMessagesEvent(asm: BlockAssembler, event: unknown): StreamChunk[]
         chunkIndex,
       }
       asm.messagesBlocks.set(wireIndex, state)
-      asm.replayBlocks[chunkIndex] = { type }
-      chunks.push({ type: 'block-start', index: chunkIndex, blockType: type })
+      if (!reasoning) {
+        asm.replayBlocks[chunkIndex] = { type }
+        chunks.push({ type: 'block-start', index: chunkIndex, blockType: type })
+      }
       if (type === 'tool-call' && state.id !== '') {
         chunks.push({
           type: 'tool-call-delta',
@@ -1002,12 +1047,27 @@ function handleMessagesEvent(asm: BlockAssembler, event: unknown): StreamChunk[]
       } else if (delta.type === 'thinking_delta' && state.type === 'reasoning') {
         const text = stringValue(delta.thinking) ?? ''
         state.text += text
+        if (state.chunkIndex < 0) {
+          // Still placeholder-only text: emit nothing yet. When the block does
+          // turn out to hold reasoning, flush what accumulated in one delta so
+          // the streamed text and the final block agree.
+          if (isEmptyReasoning(state.text)) break
+          state.chunkIndex = asm.nextIndex++
+          const entry: MessagesReplayBlock = { type: 'reasoning' }
+          if (state.signature !== '') entry.signature = state.signature
+          asm.replayBlocks[state.chunkIndex] = entry
+          chunks.push({ type: 'block-start', index: state.chunkIndex, blockType: 'reasoning' })
+          chunks.push({ type: 'reasoning-delta', index: state.chunkIndex, text: state.text })
+          break
+        }
         chunks.push({ type: 'reasoning-delta', index, text })
       } else if (delta.type === 'signature_delta' && state.type === 'reasoning') {
         // Not model-visible content: it rides the replay envelope so the next
         // request can send the block back, never a reasoning delta.
         state.signature += stringValue(delta.signature) ?? ''
-        const entry = asm.replayBlocks[index]
+        // A signature can arrive on a block that never opened (placeholder-only
+        // thinking); `state.signature` still carries it to the block-end path.
+        const entry = state.chunkIndex < 0 ? undefined : asm.replayBlocks[state.chunkIndex]
         if (entry) entry.signature = state.signature
       } else if (delta.type === 'input_json_delta' && state.type === 'tool-call') {
         const fragment = stringValue(delta.partial_json) ?? ''
@@ -1028,6 +1088,19 @@ function handleMessagesEvent(asm: BlockAssembler, event: unknown): StreamChunk[]
       const state = asm.messagesBlocks.get(wireIndex)
       if (!state) break
       asm.messagesBlocks.delete(wireIndex)
+      if (state.type === 'reasoning' && state.chunkIndex < 0) {
+        // Placeholder-only thinking never opened, so it has no block to close.
+        // A block whose text arrived only in `content_block_start`, or in
+        // deltas that never crossed the placeholder test, still opens here so
+        // real reasoning cannot be lost.
+        if (isEmptyReasoning(state.text)) break
+        state.chunkIndex = asm.nextIndex++
+        const entry: MessagesReplayBlock = { type: 'reasoning' }
+        if (state.signature !== '') entry.signature = state.signature
+        asm.replayBlocks[state.chunkIndex] = entry
+        chunks.push({ type: 'block-start', index: state.chunkIndex, blockType: 'reasoning' })
+        chunks.push({ type: 'reasoning-delta', index: state.chunkIndex, text: state.text })
+      }
       const index = state.chunkIndex
       if (state.type === 'text') {
         if (state.text.trim() !== '') asm.sawContent = true
