@@ -55,7 +55,7 @@ declare const DEFAULT_MAX_OUTPUT_TOKENS = 131072;
 type GenerateOptions$1 = Omit<GenerateOptions, 'purpose'> & {
   purpose?: string;
 };
-declare const COMMAND_CODE_CLI_VERSION = "1.95.0";
+declare const COMMAND_CODE_CLI_VERSION = "1.96.0";
 declare const DEFAULT_API_BASE = "https://api.commandcode.ai";
 /**
  * The output budget this bundle asks for, and the ceiling it will never exceed.
@@ -2633,6 +2633,21 @@ interface Config {
    * `lang` is absent from a programmatically built config.
    */
   lang?: string;
+  /**
+   * Wire-protocol override (issue #145). Unset/`auto` keeps the shipped
+   * routing: billing and cache facts pick the transport, with the Provider API
+   * as the fallback. `'openai'` prefers `/provider/v1/chat/completions`,
+   * `'cli'` forces `/alpha/generate`, and `'messages'` forces the Anthropic
+   * Messages translation layer at `/provider/v1/messages`.
+   *
+   * The Messages endpoint is the one transport where a non-Claude model can
+   * leak DSML tool-call markup into its thinking block and lose every replayed
+   * thinking signature (issue #145), so this is the escape hatch a user needs
+   * in order to leave it without patching the plugin. It relaxes routing, not
+   * safety: the leak detectors fire on every transport, so switching here
+   * changes the failure mode, never whether a fabricated turn is rejected.
+   */
+  protocol?: 'auto' | 'cli' | 'openai' | 'messages';
 }
 /**
  * The Config schema: every field volatile except the composition-only `apiKey`
