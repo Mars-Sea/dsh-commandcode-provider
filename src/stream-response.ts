@@ -150,6 +150,12 @@ async function* readResponse(response: Response, context: StreamResponseContext)
   let usageEmitted = false
   let sawToolCall = false
   let assistantText = ''
+  // Reasoning is accumulated separately from the answer text: the two leak
+  // modes in issue #145 differ only in WHERE the raw DSML lands, and the
+  // end-of-stream check could only see the answer. Kept whole rather than
+  // windowed like the stall detector, because the leak is recognizable from
+  // any single `<|DSML|invoke>` tag and a retry costs one turn either way.
+  let reasoningText = ''
   let endRecorded = false
   let protocolStopped = false
   /** 读循环收束（读到 EOF 或读取卡住）共用的诊断事实，两处记录字段保持一致。 */
@@ -181,6 +187,31 @@ async function* readResponse(response: Response, context: StreamResponseContext)
       signal?.throwIfAborted()
       if (chunk.type === 'tool-call-delta' || (chunk.type === 'block-end' && chunk.block.type === 'tool-call')) sawToolCall = true
       else if (chunk.type === 'text-delta') assistantText += chunk.text
+      // Raw DSML in the reasoning stream is rejected here rather than only at
+      // the end of the turn (issue #145). Two reasons the end-of-stream check
+      // cannot cover it: the model finishes its fake tool loop INSIDE the
+      // thinking block and then emits clean Markdown, so the answer text never
+      // contains the markup (`assistantText` stays clean while `reasoning`
+      // holds hundreds of fake calls); and one observed turn burned 258 KB of
+      // reasoning across 866 fabricated invocations, so waiting until finish
+      // means paying for all of it before the retry.
+      //
+      // Deliberately NOT gated on `!sawToolCall`: a partial leak (some real
+      // calls parsed, more fabricated ones left in the prose) still means the
+      // model believes it executed commands that never ran, which is exactly
+      // the hallucination this check exists to stop.
+      if (chunk.type === 'reasoning-delta') {
+        reasoningText += chunk.text
+        if (containsLeakedDsmlToolCall(reasoningText)) {
+          trace.record('dsml-in-reasoning', {
+            reasoningChars: reasoningText.length,
+            chunks: chunkCount,
+            bytes: totalBytes,
+            totalMs: Date.now() - streamStartedAt,
+          })
+          throw dsmlToolLeakError('reasoning')
+        }
+      }
       if (chunk.type === 'reasoning-delta' && !asm.sawContent) {
         const stall = reasoningStall.push(chunk.text)
         if (stall !== undefined) {
@@ -301,10 +332,25 @@ async function* readResponse(response: Response, context: StreamResponseContext)
     }
     signal?.throwIfAborted()
     if (finish !== undefined) {
-      const leakedDsml = asm.sawContent && hasTools && !sawToolCall && containsLeakedDsmlToolCall(assistantText)
+      // Two leak shapes, and they are not symmetric (issue #145):
+      //
+      // - Text: the model meant to call a tool but the markup came through
+      //   as prose, so a turn that DID parse a structured call alongside a
+      //   leftover leak is still suspect — hence the `!sawToolCall` gate, kept
+      //   from #139/#142 only for this stream.
+      // - Reasoning: the model narrated a whole tool loop inside its thinking
+      //   and then wrote a clean answer, so `sawToolCall` says nothing about
+      //   whether the commands in the reasoning actually ran, and the answer
+      //   text is clean by construction. No gate applies.
+      //
+      // The reasoning branch is mostly a backstop: a leaked invocation there
+      // usually trips the streaming check above long before finish.
+      const leakedInText = hasTools && !sawToolCall && containsLeakedDsmlToolCall(assistantText)
+      const leakedInReasoning = hasTools && containsLeakedDsmlToolCall(reasoningText)
+      const leakedDsml = asm.sawContent && (leakedInText || leakedInReasoning)
       const failure = asm.sawContent
         ? leakedDsml
-          ? dsmlToolLeakError()
+          ? dsmlToolLeakError(leakedInText ? 'text' : 'reasoning')
           : undefined
         : emptyCompletionError(asm.finishReason, maxTokens, usage)
       trace.record('end', {
@@ -1113,11 +1159,13 @@ export function containsLeakedDsmlToolCall(text: string): boolean {
   return DSML_TOOL_TAG_RE.test(prose)
 }
 
-function dsmlToolLeakError(): LlmError {
+function dsmlToolLeakError(where: 'text' | 'reasoning' = 'text'): LlmError {
+  const channel = where === 'reasoning' ? 'its reasoning block' : 'assistant text'
+  const channelZh = where === 'reasoning' ? '思考块' : '纯文本正文'
   return bilingual(
     'EMPTY_RESPONSE',
-    `Command Code leaked raw DSML tool-call markup into assistant text instead of emitting a structured tool call (trace: ${STREAM_TRACE_ENV}). Rejecting turn to retry`,
-    `上游将原始 DSML 工具调用标记泄漏为纯文本而非结构化工具调用（排查抓包：${STREAM_TRACE_ENV}），已拒绝本轮以便自动重试`,
+    `Command Code leaked raw DSML tool-call markup into ${channel} instead of emitting a structured tool call (trace: ${STREAM_TRACE_ENV}). Rejecting turn to retry`,
+    `上游将原始 DSML 工具调用标记泄漏到${channelZh}而非结构化工具调用（排查抓包：${STREAM_TRACE_ENV}），已拒绝本轮以便自动重试`,
   )
 }
 

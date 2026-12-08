@@ -130,3 +130,19 @@ test('标题档位只接受三个枚举值，程序化构造回落 off', () => {
   assert.equal(resolveAdapterOptions({}).titleEffort, 'off')
   assert.equal(resolveAdapterOptions({ titleEffort: 'max' as never }).titleEffort, 'off')
 })
+
+test('协议覆盖只接受四个枚举值，auto 与程序化非法值都不写出该字段', () => {
+  // issue #145：这是用户绕过 Messages 转译层的出口。未设置＝auto，两者都不该
+  // 在连接上留下一个字段，否则适配器会收到一个它从未默认过的显式 auto。
+  assert.equal(resolveAdapterOptions({}).protocol, undefined)
+  assert.equal(resolveAdapterOptions(unwrapVolatileConfig(Config({}))).protocol, undefined)
+  assert.equal(resolveAdapterOptions({ protocol: 'auto' }).protocol, undefined)
+  for (const value of ['cli', 'openai', 'messages'] as const) {
+    assert.equal(unwrapVolatileConfig(Config({ protocol: value })).protocol, value)
+    assert.equal(resolveAdapterOptions({ protocol: value }).protocol, value)
+  }
+  // schema 收口枚举；绕过 schema 的程序化构造回落到未设置。
+  assert.throws(() => Config({ protocol: 'anthropic' } as never))
+  assert.equal(resolveAdapterOptions({ protocol: 'anthropic' as never }).protocol, undefined)
+})
+
