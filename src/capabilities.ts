@@ -173,6 +173,14 @@
  * unchanged: `candidateDiffs` carries only the tinsel plan/image/ZDR entries
  * and subscriptions, efforts, peak pricing and deal membership stay put.
  *
+ * The 2026-12-07 check moves the pinned constant 1.95.0 -> 1.96.0. That is
+ * the "Go plan updates" release: no route, header or chat-body change. Two
+ * catalog facts move and both are snapshot data — `subquadratic/subq-savant-1.4`
+ * becomes Go-free (`$0` input/output/cache-read), and `stealth/tinsel-alpha:free`
+ * finally gains its registry row in the 1.96.0 artifact (it entered from the
+ * live catalog a release earlier), so the audit's single tinsel error clears
+ * and the bundle's own registry now agrees with this snapshot field for field.
+ *
  * Ported from pi-commandcode-provider (MIT); originally part of src/adapter.ts
  * and split out so upstream syncs stay reviewable.
  */
@@ -1676,11 +1684,13 @@ export const KNOWN_PLANS: Readonly<Record<string, string>> = {
   // teams-pro true) and the note "Available on Max and above."
   'meta/muse-wonder-1.0': 'max',
   // --- Go (stealth previews) ---
-  // 2026-12-05 (command-code@1.95.0 sync): Tinsel Alpha is `minimumPlan:
-  // "individual-go"` in `?view=client` and `minPlanName: "Go"` on the
-  // pricing page, which lists it on every plan. Absent from the 1.95.0
-  // registry — stealth previews enter on the live catalog, the path Flint 1.1
-  // and its siblings took. Text + image, 1,048,576 context, NO reasoning (the
+  // 2026-12-05 (command-code@1.95.0 sync, corroborated 2026-12-07 by 1.96.0):
+  // Tinsel Alpha is `minimumPlan: "individual-go"` in `?view=client` and
+  // `minPlanName: "Go"` on the pricing page, which lists it on every plan.
+  // It was absent from the 1.95.0 registry, so it entered on the live catalog
+  // the path Flint 1.1 and its siblings took; the 1.96.0 artifact now carries
+  // its row (same plan, modalities and ZDR verdict) and clears that audit
+  // error. Text + image, 1,048,576 context, NO reasoning (the
   // live route emits text deltas only; `reasoningEfforts` is null and the
   // pricing page's `caps.reasoning` flag is the one source that disagrees, so
   // the row stays out of `KNOWN_THINKING_MODELS`), `zdr:false`, free while the
@@ -1948,6 +1958,15 @@ export const KNOWN_DEALS: Readonly<Record<string, KnownDeal>> = {
   // while the preview lasts. No daily request limit." — the same shape
   // `stealth/glyph-cluster:free` carries above.
   'stealth/tinsel-alpha:free': { label: 'FREE', free: true },
+  // 2026-12-07 (command-code@1.96.0 sync): the "Go plan updates" release turns
+  // `subquadratic/subq-savant-1.4` into a 100%-off deal — the pricing page's
+  // table record carries `deal: { discountPercent: 100, free: true }` with a
+  // `listRates` of `0.1 / 0.5 / 0.01`, and its rendered cells show the
+  // struck-through list price beside a "Free" label. It joins this map so the
+  // picker badges it FREE and `isFreeModel()` ranks it with the other free
+  // rows; `./model-prices.ts` keeps the pre-discount triplet so a session
+  // priced after the tier lapses reverts instead of staying free.
+  'subquadratic/subq-savant-1.4': { label: 'FREE', free: true },
 }
 
 /**

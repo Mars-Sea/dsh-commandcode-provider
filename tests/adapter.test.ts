@@ -5999,8 +5999,9 @@ test('a Messages thinking signature is replayed on the next turn, and dropped wh
   // Per-block metadata, index-aligned with the emitted blocks.
   assert.deepEqual(replay?.blocks, [{ type: 'reasoning', signature: 'sig-abc-123' }, { type: 'tool-call' }])
 
-  // The next turn replays the thinking block WITH its signature; the endpoint
-  // answers `thinking.signature: Field required` without one.
+  // The next turn replays the thinking block WITH its signature. An unsigned
+  // one is silently dropped by the endpoint instead (re-measured 2026-12-08:
+  // HTTP 200 either way, so dropping it client-side loses nothing and says so).
   const withSignature: Message = {
     id: messageId(), role: 'assistant',
     source: { kind: 'model', provider: 'commandcode', model: 'claude-opus-4-8', replayState: replay },
@@ -6019,7 +6020,8 @@ test('a Messages thinking signature is replayed on the next turn, and dropped wh
   assert.deepEqual(parts[0], { type: 'thinking', thinking: 'weighing options', signature: 'sig-abc-123' })
 
   // Without a recorded signature the thinking block is dropped rather than sent
-  // half-formed: replaying it unanswered would fail the whole request.
+  // half-formed: the endpoint would discard it anyway, so sending it would only
+  // pretend the request carried reasoning the model will never see.
   const withoutSignature: Message = { ...withSignature, source: { kind: 'model', provider: 'commandcode', model: 'claude-opus-4-8' } }
   await collect(adapter.stream({
     provider: 'commandcode', model: 'claude-opus-4-8',
@@ -7809,7 +7811,7 @@ test('CLI version and API base constants are stable', () => {
   // record — what each upstream version added and what was re-verified unchanged — lives
   // in CHANGELOG.md (whose newest published entry may lag the pinned constant); this
   // assertion pins the constant only.
-  assert.equal(COMMAND_CODE_CLI_VERSION, '1.95.0')
+  assert.equal(COMMAND_CODE_CLI_VERSION, '1.96.0')
   assert.equal(DEFAULT_API_BASE, 'https://api.commandcode.ai')
 })
 

@@ -165,7 +165,14 @@ type GenerateOptions = Omit<HarnessGenerateOptions, 'purpose'> & { purpose?: str
 // Agent Plugins (skills and MCP servers loaded from `cmd plugins` or
 // `--plugin-dir`), which never reaches this adapter, and the catalog moved by
 // one stealth preview only (`stealth/tinsel-alpha:free`).
-export const COMMAND_CODE_CLI_VERSION = '1.95.0'
+//
+// The 2026-12-07 move to 1.96.0 is the "Go plan updates" release: no route,
+// header or chat-body change. The catalog effects are snapshot data in
+// `./capabilities.ts` and `./model-prices.ts` — `subquadratic/subq-savant-1.4`
+// became Go-free (`$0/$0` cache `$0`), and `stealth/tinsel-alpha:free` gained
+// its bundle-level registry row (1.05M context, image input, no effort tiers,
+// `zdr: false`).
+export const COMMAND_CODE_CLI_VERSION = '1.96.0'
 export const DEFAULT_API_BASE = 'https://api.commandcode.ai'
 
 /**
@@ -1238,8 +1245,10 @@ interface MessageCodec {
    * `reasoningRequired` is true when the TARGET model insists on a reasoning
    * part for every earlier assistant message (see {@link isReasoningModel}).
    * The CLI and Chat Completions codecs then synthesize one for a payload turn
-   * that recorded none; the Messages codec ignores it, because a `thinking`
-   * block that has no recorded signature is refused rather than replayed.
+   * that recorded none; the Messages codec ignores it, because the endpoint
+   * silently drops a `thinking` block that has no recorded signature, so
+   * synthesizing one there would be lost work (measured 2026-12-08: HTTP 200,
+   * block discarded at the gateway).
    */
   encodeAssistant: (
     message: Extract<RequestMessage, { role: 'assistant' }>,
@@ -1311,7 +1320,8 @@ function isReasoningModel(modelId: string | undefined): boolean {
  * same 400 (rashidrazak/opencode-cmd-provider#334). It is gated on
  * {@link isReasoningModel} so a non-reasoning model never receives a field its
  * contract does not mention, and it is never used on the Messages transport,
- * where a `thinking` block is only valid beside its recorded signature.
+ * where an unsigned `thinking` block is silently dropped by the endpoint
+ * rather than replayed.
  */
 const MISSING_REASONING_PLACEHOLDER = '(no reasoning recorded for this earlier turn)'
 
@@ -1588,19 +1598,28 @@ function parseToolArguments(raw: string): Record<string, unknown> {
  * Convert harness messages to the Anthropic Messages request shape.
  *
  * Differences from the other two transports, all measured against the live
- * endpoint on 2026-09-29:
+ * endpoint on 2026-09-29 and re-measured on 2026-12-08:
  *
  * - Content is always a block array; there is no string shorthand, so a
  *   single-text user turn is still `{ role: 'user', content: [{type:'text'…}] }`.
  * - Tool results live in a `user` turn as `tool_result` blocks (not a
  *   `role: 'tool'` message) and may carry images natively, so no image is
  *   split into a separate user message here.
- * - A replayed `thinking` block is only valid WITH its `signature`: the
- *   endpoint answers `thinking.signature: Field required` without it, and
- *   `each thinking block must contain thinking` when the text is empty and
- *   the signature is blank. A reasoning block with no recorded signature is
- *   therefore dropped rather than sent — replaying it would fail the request,
- *   while omitting it is accepted (verified 200 both ways).
+ * - A replayed `thinking` block without its `signature` is SILENTLY DROPPED
+ *   by the endpoint, not rejected. The 2026-09-29 measurement recorded
+ *   `thinking.signature: Field required` here, but a re-run on 2026-12-08
+ *   returned HTTP 200 for both spellings: sending `{type:'thinking',
+ *   thinking, no signature}` and omitting the block entirely. A marker placed
+ *   only inside an unsigned block never reaches the model — it could not
+ *   repeat a codeword it had "seen" there, while the identical marker in a
+ *   `text` block was repeated back — so the block is discarded at the
+ *   gateway. Those lost signatures are the whole cost of this transport:
+ *   nothing in history is replayed, and the model loses that context with no
+ *   error to observe (issue #145). Dropping the block client-side is
+ *   therefore equivalent to sending it, and is the honest spelling: it makes
+ *   the loss explicit instead of pretending the request carried the
+ *   reasoning. An empty thinking text with a blank signature is likewise
+ *   accepted (200, same run).
  * - The conversation must end with a user turn; the endpoint refuses an
  *   assistant prefill (`This model does not support assistant message
  *   prefill`), which `convertMessages` already guarantees for a tool loop.
@@ -1657,8 +1676,9 @@ async function messagesToMessages(
   messages: readonly RequestMessage[],
   readImage?: ReadRequestImage,
 ): Promise<unknown[]> {
-  // The Messages transport must never carry a synthesized `thinking` block: a
-  // replayed one is only valid beside its recorded signature (#144).
+  // The Messages transport must never carry a synthesized `thinking` block. It
+  // has no recorded signature, and the endpoint silently drops an unsigned one
+  // (HTTP 200, block discarded — re-measured 2026-12-08; #144 assumed a 400).
   return convertMessages(messages, readImage, messagesMessageCodec, false)
 }
 

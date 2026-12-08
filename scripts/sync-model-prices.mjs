@@ -233,6 +233,31 @@ function plainText(node) {
   return [...descendants(node)].filter((child) => child.nodeName === '#text').map((child) => child.value).join('')
 }
 
+/**
+ * The cell's text with every `<s>` (struck-through) subtree removed.
+ *
+ * A row discounted to free renders `<s>$0.10</s><span>Free</span>` in each
+ * rate cell. `plainText()` would return `"$0.10 Free"`, which makes the cell
+ * look numerically priced at its pre-discount rate — the exact misreading the
+ * `listRates` cross-check exists to prevent. Stripping the struck subtree
+ * leaves the live `"Free"` the page is actually charging.
+ *
+ * @param {import('parse5').DefaultTreeAdapterMap['node']} node - cell node.
+ * @returns {string} the non-struck text.
+ */
+function plainTextWithoutStruck(node) {
+  const kept = []
+  const walk = (current) => {
+    for (const child of current.childNodes ?? []) {
+      if (child.tagName === 's') continue
+      if (child.nodeName === '#text') kept.push(child.value)
+      else walk(child)
+    }
+  }
+  walk(node)
+  return kept.join('')
+}
+
 function classes(node) {
   return new Set((node.attrs?.find((attr) => attr.name === 'class')?.value ?? '').split(/\s+/u))
 }
@@ -288,11 +313,19 @@ export function renderedRates(html) {
         && (tokens.has('text-right') || tokens.has('items-end'))
     }).slice(1, 4)
     if (cells.length !== 3) continue
-    const texts = cells.map(plainText).map((text) => text.trim())
-    if (texts.every((text) => /^free$/iu.test(text))) {
+    // A discounted-to-free row renders each cell as a struck-through list
+    // price beside the word "Free" (`<s>$0.10</s><span>Free</span>`), so
+    // `plainText()` yields "$0.10 Free": the money regex below would read the
+    // struck-through figure as the live rate and the row would describe the
+    // pre-discount price as what the page charges today. Free-ness is therefore
+    // decided on the cell's NON-struck text, and the struck-through text is kept
+    // only as the `listRates` cross-check.
+    const liveTexts = cells.map((cell) => plainTextWithoutStruck(cell).trim())
+    if (liveTexts.every((text) => /^free$/iu.test(text))) {
       add(name, { status: 'free' })
       continue
     }
+    const texts = cells.map(plainText).map((text) => text.trim())
     if (texts.some((text) => text === '—')) {
       add(name, { status: 'unpublished' })
       continue
