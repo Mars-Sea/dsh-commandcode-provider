@@ -7593,6 +7593,19 @@ test('known deals snapshot has anchors and expiry-aware labels', () => {
   assert.equal(isFreeModel('stealth/pixel-canary'), false)
   assert.equal(KNOWN_DEALS['stealth/space-bunny-alpha'], undefined)
   assert.equal(isFreeModel('stealth/space-bunny-alpha'), false)
+  // 2026-12-09 (pricing-page re-check): the free promos moved to the `:free`
+  // twins and now carry their published end instants; the paid Savant row is
+  // back at full price with no badge.
+  assert.equal(KNOWN_DEALS['subquadratic/subq-savant-1.4'], undefined)
+  assert.equal(isFreeModel('subquadratic/subq-savant-1.4'), false)
+  assert.equal(KNOWN_DEALS['subquadratic/subq-savant-1.4:free']?.label, 'FREE')
+  assert.equal(KNOWN_DEALS['subquadratic/subq-savant-1.4:free']?.free, true)
+  assert.equal(KNOWN_DEALS['subquadratic/subq-savant-1.4:free']?.expiresAt, '2026-12-13T00:00:00Z')
+  assert.equal(isFreeModel('subquadratic/subq-savant-1.4:free'), true)
+  assert.equal(KNOWN_DEALS['meta/muse-ember-1.1:free']?.label, 'FREE')
+  assert.equal(KNOWN_DEALS['meta/muse-ember-1.1:free']?.free, true)
+  assert.equal(KNOWN_DEALS['meta/muse-ember-1.1:free']?.expiresAt, '2026-12-15T00:00:00Z')
+  assert.equal(isFreeModel('meta/muse-ember-1.1:free'), true)
 })
 
 test('dealLabel() hides a deal after its expiry date', () => {
@@ -7621,6 +7634,11 @@ test('dealLabel() hides a deal after its expiry date', () => {
   assert.equal(dealLabel('claude-sonnet-5'), undefined)
   // Gemini 3.7 Flash's deal was retired: no label at any time.
   assert.equal(dealLabel('google/gemini-3.7-flash', Date.parse('2026-12-31T12:00:00Z')), undefined)
+  // Both dated free twins answer only before their published expiry.
+  assert.equal(dealLabel('subquadratic/subq-savant-1.4:free', Date.parse('2026-12-12T23:59:59Z')), 'FREE')
+  assert.equal(dealLabel('subquadratic/subq-savant-1.4:free', Date.parse('2026-12-13T00:00:00Z')), undefined)
+  assert.equal(dealLabel('meta/muse-ember-1.1:free', Date.parse('2026-12-14T12:00:00Z')), 'FREE')
+  assert.equal(dealLabel('meta/muse-ember-1.1:free', Date.parse('2026-12-15T00:00:00Z')), undefined)
 })
 
 test('formatContext() renders compact human sizes', () => {

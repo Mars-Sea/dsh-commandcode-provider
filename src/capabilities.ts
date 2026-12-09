@@ -1958,15 +1958,17 @@ export const KNOWN_DEALS: Readonly<Record<string, KnownDeal>> = {
   // while the preview lasts. No daily request limit." — the same shape
   // `stealth/glyph-cluster:free` carries above.
   'stealth/tinsel-alpha:free': { label: 'FREE', free: true },
-  // 2026-12-07 (command-code@1.96.0 sync): the "Go plan updates" release turns
-  // `subquadratic/subq-savant-1.4` into a 100%-off deal — the pricing page's
-  // table record carries `deal: { discountPercent: 100, free: true }` with a
-  // `listRates` of `0.1 / 0.5 / 0.01`, and its rendered cells show the
-  // struck-through list price beside a "Free" label. It joins this map so the
-  // picker badges it FREE and `isFreeModel()` ranks it with the other free
-  // rows; `./model-prices.ts` keeps the pre-discount triplet so a session
-  // priced after the tier lapses reverts instead of staying free.
-  'subquadratic/subq-savant-1.4': { label: 'FREE', free: true },
+  // 2026-12-09 (pricing-page re-check): the 100%-off promos moved off the paid
+  // rows onto their `:free` twins. The page lists `subquadratic/subq-savant-1.4`
+  // at `0.1 / 0.5 / 0.01` with no deal, while `subq-savant-1.4:free` is free
+  // until 00:00 UTC on December 13 (2,000 requests/day) and
+  // `muse-ember-1.1:free` is free until December 15 (1,000 requests/day).
+  // Both twins carry `deal: { discountPercent: 100, free: true }` with the
+  // expiry below, so the FREE badge tracks the promo instead of outliving it;
+  // `modelPriceTable()` reverts `subquadratic/subq-savant-1.4` to its vendored
+  // `listRates` as soon as no deal is live for it.
+  'subquadratic/subq-savant-1.4:free': { label: 'FREE', free: true, expiresAt: '2026-12-13T00:00:00Z' },
+  'meta/muse-ember-1.1:free': { label: 'FREE', free: true, expiresAt: '2026-12-15T00:00:00Z' },
 }
 
 /**
