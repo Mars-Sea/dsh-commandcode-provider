@@ -6,7 +6,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { effectiveModelName, readModelNames } from '../src/model-names.ts'
+import { disambiguatedModelNames, effectiveModelName, readModelNames } from '../src/model-names.ts'
 
 test('readModelNames keeps non-blank string entries and trims the value', () => {
   assert.deepEqual(
@@ -51,4 +51,34 @@ test('effectiveModelName re-judges programmatic values that bypass the cleaner',
   assert.equal(effectiveModelName('Catalog', 'm', options), 'Catalog (CC)')
   assert.equal(effectiveModelName('Catalog', 'n', options), 'Catalog (CC)')
   assert.equal(effectiveModelName('Catalog', 'p', options), 'Named')
+})
+
+// ---------------------------------------------------------------------------
+// 同名模型（选择器里无法区分的两行）：非前缀行补上 id 尾巴
+// ---------------------------------------------------------------------------
+
+test('disambiguatedModelNames tags the twin that shares a catalog name', () => {
+  // 上游目录的真实同名对（2026-12-09 的目录缓存）。
+  const names = disambiguatedModelNames([
+    { id: 'meta/muse-ember-1.1', name: 'Muse Ember 1.1' },
+    { id: 'meta/muse-ember-1.1:free', name: 'Muse Ember 1.1' },
+    { id: 'subquadratic/subq-savant-1.4', name: 'SubQ Savant 1.4' },
+    { id: 'subquadratic/subq-savant-1.4:free', name: 'SubQ Savant 1.4' },
+    { id: 'claude-opus-5', name: 'Claude Opus 5' },
+  ])
+  assert.equal(names.get('meta/muse-ember-1.1'), 'Muse Ember 1.1')
+  assert.equal(names.get('meta/muse-ember-1.1:free'), 'Muse Ember 1.1 (Free)')
+  assert.equal(names.get('subquadratic/subq-savant-1.4'), 'SubQ Savant 1.4')
+  assert.equal(names.get('subquadratic/subq-savant-1.4:free'), 'SubQ Savant 1.4 (Free)')
+  // 唯一的名字保持原样。
+  assert.equal(names.get('claude-opus-5'), 'Claude Opus 5')
+})
+
+test('disambiguatedModelNames labels both sides when the ids diverge', () => {
+  const names = disambiguatedModelNames([
+    { id: 'vendor/model-0902', name: 'Model' },
+    { id: 'vendor/model-1019', name: 'Model' },
+  ])
+  assert.equal(names.get('vendor/model-0902'), 'Model (0902)')
+  assert.equal(names.get('vendor/model-1019'), 'Model (1019)')
 })

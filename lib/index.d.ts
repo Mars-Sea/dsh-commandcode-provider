@@ -522,8 +522,8 @@ declare class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Comman
    *   neither the ` (CC)` marker nor a `modelNames` override. The settings-page
    *   catalog endpoint and the model-analytics reader need the ORIGINAL name for
    *   their dropdowns/reports, so the custom display name stays confined to the
-   *   model picker (issue #121). Optional so the host's `_provider`-only call
-   *   keeps its shape.
+   *   model picker (issue #121); a name shared by two ids gets its id suffix.
+   *   Optional so the host's `_provider`-only call keeps its shape.
    */
   listModels(provider: string, opts?: {
     unfiltered?: boolean;

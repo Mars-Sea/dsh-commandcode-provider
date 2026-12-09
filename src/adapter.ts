@@ -24,7 +24,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { IDENTITY_ENCODING_HEADER } from './response-encoding.ts'
 import { MAX_TIMEOUT_SECONDS } from './timeout-limits.ts'
 import { modelIsVisible } from './model-visibility.ts'
-import { effectiveModelName } from './model-names.ts'
+import { disambiguatedModelNames, effectiveModelName } from './model-names.ts'
 import { effectiveContextWindow } from './context-window.ts'
 import { applyMaxOutputTokens, omitOutputTokens, MAX_OUTPUT_TOKEN_LIMIT } from './output-budget.ts'
 import { readableErrorText } from './readable-error.ts'
@@ -3020,8 +3020,8 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
    *   neither the ` (CC)` marker nor a `modelNames` override. The settings-page
    *   catalog endpoint and the model-analytics reader need the ORIGINAL name for
    *   their dropdowns/reports, so the custom display name stays confined to the
-   *   model picker (issue #121). Optional so the host's `_provider`-only call
-   *   keeps its shape.
+   *   model picker (issue #121); a name shared by two ids gets its id suffix.
+   *   Optional so the host's `_provider`-only call keeps its shape.
    */
   override async listModels(
     provider: string,
@@ -3049,6 +3049,10 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
       // degrades instead of throwing, so nothing can escape unhandled.
       void this.gatewayFacts.refresh(connection).catch(() => undefined)
     }
+    // Upstream publishes a few pairs of ids under ONE display name (a free twin
+    // of a paid row). Disambiguate on the whole catalog, before any filter, so
+    // hiding a twin never renames the other; `catalogNames` gets the same fix.
+    const names = disambiguatedModelNames(catalog)
     const toInfo = (model: (typeof catalog)[number]) => {
       const vision = KNOWN_IMAGE_MODELS.has(model.id)
       const badge = modelBadge(model.id)
@@ -3059,8 +3063,8 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
         //（issue #121）。设置页目录与模型分析要目录原名（catalogNames），
         // 排序已在 map 之前按目录原名完成。
         name: opts?.catalogNames === true
-          ? model.name
-          : effectiveModelName(model.name, model.id, connection),
+          ? names.get(model.id) ?? model.name
+          : effectiveModelName(names.get(model.id) ?? model.name, model.id, connection),
         // The picker renders `description` under the model name: plan tier,
         // active deal, Image marker for Vision models, and context window —
         // the CUSTOM one when a context-length override applies (issue #86).

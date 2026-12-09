@@ -6864,6 +6864,45 @@ test('listModels({ catalogNames: true }) serves the upstream name verbatim (issu
   assert.equal(picker[0]!.name, 'My Flash')
 })
 
+test('listModels() disambiguates a free twin that shares the catalog name', async () => {
+  // 上游目录真实存在的同名对：付费的 `meta/muse-ember-1.1` 与它的 `:free`
+  // 版本都叫「Muse Ember 1.1」，选择器里曾是两行完全一样的文字。
+  const catalog = {
+    object: 'list',
+    data: [
+      { id: 'meta/muse-ember-1.1', name: 'Muse Ember 1.1', context_length: 1048576 },
+      { id: 'meta/muse-ember-1.1:free', name: 'Muse Ember 1.1', context_length: 1048576 },
+    ],
+  }
+  const list = async (request: { names?: Record<string, string>; catalog?: boolean } = {}): Promise<Map<string, string>> => {
+    const adapter = makeAdapter({
+      fetchImpl: fetchReturning(200, JSON.stringify(catalog)),
+      ...(request.names === undefined ? {} : {
+        options: () => ({
+          apiBase: DEFAULT_API_BASE, workingDir: '/tmp', modelsCachePath: '',
+          requestTimeoutMs: 1000, streamIdleTimeoutMs: 1000, modelNames: request.names,
+        }),
+      }),
+    })
+    const found = await adapter.listModels('commandcode', {
+      unfiltered: true,
+      ...(request.catalog === true ? { catalogNames: true } : {}),
+    })
+    return new Map(found.map((model) => [model.id, model.name]))
+  }
+  const picker = await list()
+  assert.equal(picker.get('meta/muse-ember-1.1'), 'Muse Ember 1.1 (CC)')
+  assert.equal(picker.get('meta/muse-ember-1.1:free'), 'Muse Ember 1.1 (Free) (CC)')
+  // 设置页编辑器与模型分析走 `catalogNames`：同一套区分后缀，只是没有 (CC)。
+  const editors = await list({ catalog: true })
+  assert.equal(editors.get('meta/muse-ember-1.1'), 'Muse Ember 1.1')
+  assert.equal(editors.get('meta/muse-ember-1.1:free'), 'Muse Ember 1.1 (Free)')
+  // 自定义显示名仍按用户原文输出（issue #121）。
+  const overridden = await list({ names: { 'meta/muse-ember-1.1:free': 'Muse Ember 1.1 Free' } })
+  assert.equal(overridden.get('meta/muse-ember-1.1:free'), 'Muse Ember 1.1 Free')
+  assert.equal(overridden.get('meta/muse-ember-1.1'), 'Muse Ember 1.1 (CC)')
+})
+
 test('resolveModel() applies the same override; unknown models keep the bare id', async () => {
   const catalog = {
     object: 'list',
