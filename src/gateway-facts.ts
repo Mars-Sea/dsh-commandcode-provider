@@ -123,6 +123,10 @@ export class GatewayFacts {
     const row = this.forSource(source).rows.find(candidate => candidate.id === model)
     return row === undefined ? undefined : copyRows([row])[0]
   }
+  /** 与 `knownModel()` 同源的热目录拷贝：供 `resolveModel()` 在不额外联网时做同名消歧。 */
+  knownCatalog(source: GatewaySource): CommandCodeModel[] {
+    return copyRows(this.forSource(source).rows)
+  }
   /**
    * 本进程**联网成功过**的目录；否则返回 undefined。
    *

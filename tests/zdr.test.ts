@@ -17,7 +17,7 @@ import {
   supportsZeroDataRetention,
 } from '../src/capabilities.ts'
 
-test('the ZDR exception list is the live catalog zdr verdict (command-code@1.96.0)', () => {
+test('the ZDR exception list is the live catalog zdr verdict (command-code@1.96.1)', () => {
   // command-code@1.82.4 moved the authority for this verdict out of the CLI
   // artifact: `knownModelSupportsZdr` no longer negates a bundled Set, it reads
   // `resolveKnownCatalogModel({model,catalog})?.zdr ?? false`. So this list is
@@ -137,6 +137,10 @@ test('the ZDR exception list is the live catalog zdr verdict (command-code@1.96.
     'reflection/beam:free',
     'sakana/fugu-ultra',
     'stealth/crouton-alpha',
+    // 2026-12-09 (command-code@1.96.1 sync) takes the set 25 -> 26: both the
+    // 1.96.1 `modelSupportsZdr` set and `?view=client` serve `zdr:false` for
+    // Crux Alpha, and the pricing page tip states "Not routed under ZDR".
+    'stealth/crux-alpha:free',
     'stealth/glyph-cluster:free',
     // 2026-12-05 (command-code@1.95.0 sync) takes the set 24 -> 25: the
     // pricing page's tip says the Tinsel Alpha preview is "Not routed under
@@ -205,6 +209,11 @@ test('supportsZeroDataRetention answers false for every listed model and true ot
     'google/gemini-4-neon',
     'thinkingmachines/inkling-2-mini',
     'MiniMaxAI/MiniMax-M2.5',
+    // 2026-12-09 (catalog sync): Ember 1.1 (+ `:free`) and Savant 1.4 `:free`
+    // all serve `zdr:true` in `?view=client` and are absent from CLI 1.96.1.
+    'meta/muse-ember-1.1',
+    'meta/muse-ember-1.1:free',
+    'subquadratic/subq-savant-1.4:free',
     'a-model-from-the-future',
   ]) {
     assert.equal(supportsZeroDataRetention(id), true, `${id} is ZDR-covered`)

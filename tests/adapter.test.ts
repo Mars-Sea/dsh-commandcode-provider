@@ -6864,6 +6864,54 @@ test('listModels({ catalogNames: true }) serves the upstream name verbatim (issu
   assert.equal(picker[0]!.name, 'My Flash')
 })
 
+test('listModels() and resolveModel() disambiguate a free twin that shares the catalog name (issue #149)', async () => {
+  const catalog = {
+    object: 'list',
+    data: [
+      { id: 'meta/muse-ember-1.1', name: 'Muse Ember 1.1', context_length: 1048576 },
+      { id: 'meta/muse-ember-1.1:free', name: 'Muse Ember 1.1', context_length: 1048576 },
+    ],
+  }
+  const make = (opts: { names?: Record<string, string>; visibleModels?: string[] } = {}) =>
+    makeAdapter({
+      fetchImpl: fetchReturning(200, JSON.stringify(catalog)),
+      options: () => ({
+        apiBase: DEFAULT_API_BASE, workingDir: '/tmp', modelsCachePath: '',
+        requestTimeoutMs: 1000, streamIdleTimeoutMs: 1000,
+        filterModelsByPlan: false,
+        ...(opts.names === undefined ? {} : { modelNames: opts.names }),
+        ...(opts.visibleModels === undefined ? {} : { visibleModels: opts.visibleModels }),
+      }),
+    })
+
+  const adapter = make()
+  const picker = new Map((await adapter.listModels('commandcode', { unfiltered: true })).map((m) => [m.id, m.name]))
+  assert.equal(picker.get('meta/muse-ember-1.1'), 'Muse Ember 1.1 (CC)')
+  assert.equal(picker.get('meta/muse-ember-1.1:free'), 'Muse Ember 1.1 (Free) (CC)')
+
+  // 设置页编辑器与模型分析走 `catalogNames`：同一套区分后缀，只是没有 (CC)。
+  const editors = new Map((await adapter.listModels('commandcode', { unfiltered: true, catalogNames: true })).map((m) => [m.id, m.name]))
+  assert.equal(editors.get('meta/muse-ember-1.1'), 'Muse Ember 1.1')
+  assert.equal(editors.get('meta/muse-ember-1.1:free'), 'Muse Ember 1.1 (Free)')
+
+  // `resolveModel()` 热缓存与冷启动都与选择器保持一致。
+  assert.equal((await adapter.resolveModel('commandcode', 'meta/muse-ember-1.1')).name, 'Muse Ember 1.1 (CC)')
+  assert.equal((await adapter.resolveModel('commandcode', 'meta/muse-ember-1.1:free')).name, 'Muse Ember 1.1 (Free) (CC)')
+  const cold = make()
+  assert.equal((await cold.resolveModel('commandcode', 'meta/muse-ember-1.1:free')).name, 'Muse Ember 1.1 (Free) (CC)')
+
+  // 隐藏其中一个同名行，不会让另一行改名（按全量目录消歧）。
+  const filtered = await make({ visibleModels: ['meta/muse-ember-1.1:free'] }).listModels('commandcode')
+  assert.deepEqual(filtered.map((m) => [m.id, m.name]), [['meta/muse-ember-1.1:free', 'Muse Ember 1.1 (Free) (CC)']])
+
+  // 自定义显示名仍按用户原文输出（issue #121）。
+  const overridden = make({ names: { 'meta/muse-ember-1.1:free': 'Muse Ember 1.1 Free' } })
+  const overriddenPicker = new Map((await overridden.listModels('commandcode', { unfiltered: true })).map((m) => [m.id, m.name]))
+  assert.equal(overriddenPicker.get('meta/muse-ember-1.1:free'), 'Muse Ember 1.1 Free')
+  assert.equal(overriddenPicker.get('meta/muse-ember-1.1'), 'Muse Ember 1.1 (CC)')
+  assert.equal((await overridden.resolveModel('commandcode', 'meta/muse-ember-1.1:free')).name, 'Muse Ember 1.1 Free')
+})
+
 test('resolveModel() applies the same override; unknown models keep the bare id', async () => {
   const catalog = {
     object: 'list',
@@ -7084,11 +7132,18 @@ test('known efforts snapshot covers the models the catalog advertises', () => {
   assert.deepEqual(KNOWN_EFFORTS['reflection/beam-contributor:free'], ['low', 'medium', 'high', 'xhigh', 'max'])
   assert.deepEqual(KNOWN_EFFORTS['thinkingmachines/inkling-2-small'], ['low', 'medium', 'high', 'max'])
   assert.deepEqual(KNOWN_EFFORTS['subquadratic/subq-savant-1.4'], ['low', 'high', 'max'])
+  assert.deepEqual(KNOWN_EFFORTS['subquadratic/subq-savant-1.4:free'], ['low', 'high', 'max'])
   assert.equal(KNOWN_EFFORTS['recursive/flint-v1.1:free'], undefined)
   assert.deepEqual(KNOWN_EFFORTS['xai/grok-4.7'], ['low', 'medium', 'high', 'xhigh'])
-  assert.ok(!KNOWN_EFFORTS['xiaomi/mimo-v2.6-flash'])
-  assert.ok(!KNOWN_EFFORTS['xiaomi/mimo-v2.6-pro'])
-  assert.ok(!KNOWN_EFFORTS['xiaomi/mimo-v2.6-pro-ultraspeed'])
+  // 2026-12-09 (command-code@1.96.1 sync): MiMo V2.6 Flash/Pro/Pro UltraSpeed
+  // gained `/effort off` (`["off", "high"]`), Crux Alpha entered with the same
+  // two-level set, and Muse Ember 1.1 (+ `:free`) joined with all five levels.
+  assert.deepEqual(KNOWN_EFFORTS['xiaomi/mimo-v2.6-flash'], ['off', 'high'])
+  assert.deepEqual(KNOWN_EFFORTS['xiaomi/mimo-v2.6-pro'], ['off', 'high'])
+  assert.deepEqual(KNOWN_EFFORTS['xiaomi/mimo-v2.6-pro-ultraspeed'], ['off', 'high'])
+  assert.deepEqual(KNOWN_EFFORTS['stealth/crux-alpha:free'], ['off', 'high'])
+  assert.deepEqual(KNOWN_EFFORTS['meta/muse-ember-1.1'], ['low', 'medium', 'high', 'xhigh', 'max'])
+  assert.deepEqual(KNOWN_EFFORTS['meta/muse-ember-1.1:free'], ['low', 'medium', 'high', 'xhigh', 'max'])
   // `stealth/space-bunny-alpha` (command-code@1.65.0, `max` added by 1.73.4)
   // was retired by command-code@1.74.3: the artifact ships the row as `hidden`
   // with no effort list, the catalog and pricing page dropped it, and the
@@ -7319,9 +7374,14 @@ test('known image models snapshot has stable anchor entries', () => {
   // Space Bunny Alpha on 2026-10-06 — so neither may linger in the Vision set.
   assert.ok(!KNOWN_IMAGE_MODELS.has('stealth/pixel-canary'))
   assert.ok(!KNOWN_IMAGE_MODELS.has('stealth/space-bunny-alpha'))
-  // The MiMo V2.6 family does not reason (docs: "Text input, Vision"); only its
-  // Vision capability is snapshotted.
+  // The MiMo V2.6 family now carries selectable efforts (`["off", "high"]`),
+  // so it stays out of `KNOWN_THINKING_MODELS` (automatic-reasoning only).
   assert.ok(!KNOWN_THINKING_MODELS.has('xiaomi/mimo-v2.6-pro'))
+  // 2026-12-09 (command-code@1.96.1 + catalog sync): Vision rows.
+  assert.ok(KNOWN_IMAGE_MODELS.has('stealth/crux-alpha:free'))
+  assert.ok(KNOWN_IMAGE_MODELS.has('meta/muse-ember-1.1'))
+  assert.ok(KNOWN_IMAGE_MODELS.has('meta/muse-ember-1.1:free'))
+  assert.ok(KNOWN_IMAGE_MODELS.has('subquadratic/subq-savant-1.4:free'))
   // 2026-10-24: inputModalities ["text","image"] in the live catalog, and both
   // the pricing page and the models docs page label the row Vision.
   assert.ok(KNOWN_IMAGE_MODELS.has('moonshotai/Kimi-K3.1-Pro'))
@@ -7486,6 +7546,11 @@ test('known plan snapshot tiers models by the official plan pages', () => {
   assert.equal(KNOWN_PLANS['thinkingmachines/inkling-2-small'], 'go')
   assert.equal(KNOWN_PLANS['reflection/beam-contributor:free'], 'go')
   assert.equal(KNOWN_PLANS['subquadratic/subq-savant-1.4'], 'go')
+  // 2026-12-09 (command-code@1.96.1 + catalog sync): all four new ids start at Go.
+  assert.equal(KNOWN_PLANS['stealth/crux-alpha:free'], 'go')
+  assert.equal(KNOWN_PLANS['meta/muse-ember-1.1'], 'go')
+  assert.equal(KNOWN_PLANS['meta/muse-ember-1.1:free'], 'go')
+  assert.equal(KNOWN_PLANS['subquadratic/subq-savant-1.4:free'], 'go')
   // 2026-11-18 (1.89.3 sync): Hy4 is Go on catalog, artifact registry row and
   // pricing availability alike; the OpenAI 6.2 pair splits the tiers its
   // predecessors held — Sol at Pro, Astra at Provider.
@@ -7578,6 +7643,25 @@ test('known deals snapshot has anchors and expiry-aware labels', () => {
   assert.equal(KNOWN_DEALS['stealth/glyph-cluster:free']?.free, true)
   assert.equal(KNOWN_DEALS['stealth/glyph-cluster:free']?.expiresAt, undefined)
   assert.equal(isFreeModel('stealth/glyph-cluster:free'), true)
+  // 2026-12-09 (command-code@1.96.1 + catalog sync): Crux Alpha is undated
+  // FREE; Muse Ember 1.1 `:free` runs through 2026-12-15T00:00:00Z; SubQ
+  // Savant 1.4 reverted to regular paid rates while its new `:free` twin runs
+  // through 2026-12-13T00:00:00Z.
+  assert.equal(KNOWN_DEALS['stealth/crux-alpha:free']?.label, 'FREE')
+  assert.equal(KNOWN_DEALS['stealth/crux-alpha:free']?.free, true)
+  assert.equal(KNOWN_DEALS['stealth/crux-alpha:free']?.expiresAt, undefined)
+  assert.equal(isFreeModel('stealth/crux-alpha:free'), true)
+  assert.equal(KNOWN_DEALS['meta/muse-ember-1.1'], undefined)
+  assert.equal(KNOWN_DEALS['meta/muse-ember-1.1:free']?.label, 'FREE')
+  assert.equal(KNOWN_DEALS['meta/muse-ember-1.1:free']?.free, true)
+  assert.equal(KNOWN_DEALS['meta/muse-ember-1.1:free']?.expiresAt, '2026-12-15T00:00:00Z')
+  assert.equal(isFreeModel('meta/muse-ember-1.1:free'), true)
+  assert.equal(KNOWN_DEALS['subquadratic/subq-savant-1.4'], undefined)
+  assert.equal(isFreeModel('subquadratic/subq-savant-1.4'), false)
+  assert.equal(KNOWN_DEALS['subquadratic/subq-savant-1.4:free']?.label, 'FREE')
+  assert.equal(KNOWN_DEALS['subquadratic/subq-savant-1.4:free']?.free, true)
+  assert.equal(KNOWN_DEALS['subquadratic/subq-savant-1.4:free']?.expiresAt, '2026-12-13T00:00:00Z')
+  assert.equal(isFreeModel('subquadratic/subq-savant-1.4:free'), true)
   // GPT-6.1 Sol (command-code@1.71.0) ships at full price with no promotion.
   assert.equal(KNOWN_DEALS['gpt-6.1-sol'], undefined)
   // The pricing page still embeds an already-expired (2026-06-22)
@@ -7621,6 +7705,11 @@ test('dealLabel() hides a deal after its expiry date', () => {
   assert.equal(dealLabel('claude-sonnet-5'), undefined)
   // Gemini 3.7 Flash's deal was retired: no label at any time.
   assert.equal(dealLabel('google/gemini-3.7-flash', Date.parse('2026-12-31T12:00:00Z')), undefined)
+  // Dated free promos hide on their exact UTC expiry boundary.
+  assert.equal(dealLabel('subquadratic/subq-savant-1.4:free', Date.parse('2026-12-12T23:59:59Z')), 'FREE')
+  assert.equal(dealLabel('subquadratic/subq-savant-1.4:free', Date.parse('2026-12-13T00:00:00Z')), undefined)
+  assert.equal(dealLabel('meta/muse-ember-1.1:free', Date.parse('2026-12-14T23:59:59Z')), 'FREE')
+  assert.equal(dealLabel('meta/muse-ember-1.1:free', Date.parse('2026-12-15T00:00:00Z')), undefined)
 })
 
 test('formatContext() renders compact human sizes', () => {
@@ -7811,7 +7900,7 @@ test('CLI version and API base constants are stable', () => {
   // record — what each upstream version added and what was re-verified unchanged — lives
   // in CHANGELOG.md (whose newest published entry may lag the pinned constant); this
   // assertion pins the constant only.
-  assert.equal(COMMAND_CODE_CLI_VERSION, '1.96.0')
+  assert.equal(COMMAND_CODE_CLI_VERSION, '1.96.1')
   assert.equal(DEFAULT_API_BASE, 'https://api.commandcode.ai')
 })
 

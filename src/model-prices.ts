@@ -225,6 +225,7 @@ const MODEL_PRICE_ROWS: readonly ModelPriceRow[] = [
   { id: 'minimax-m4', rates: [0.8, 3.1, 0.05], allowance: { go: 6, goat: 20, pro: 30 } },
   { id: 'mistral-large-4', rates: [1.36, 4.18, 0.14], allowance: { go: 6, goat: 20, pro: 30 } },
   { id: 'muse-ember', rates: [0.1, 0.5, 0.004], allowance: { go: 6, goat: 20, pro: 30 } },
+  { id: 'muse-ember-1.1', rates: [0.07, 0.35, 0.002], allowance: { go: 6, goat: 20, pro: 30 } },
   { id: 'muse-spark-1.1', rates: [1.25, 4.25, 0.15], allowance: { go: 6, goat: 20, pro: 20 } },
   { id: 'muse-spark-1.2', rates: [1.25, 4.25, 0.15], allowance: { go: 6, goat: 20, pro: 30 } },
   { id: 'muse-spark-1.2-contributor', rates: [0.1, 0.2, 0.002], allowance: { go: 6, goat: 20, pro: 30 } },
@@ -250,14 +251,7 @@ const MODEL_PRICE_ROWS: readonly ModelPriceRow[] = [
   { id: 'step-3.5-flash', rates: [0.09, 0.3, 0.02], allowance: { go: 6, goat: 20, pro: 30 } },
   { id: 'step-3.7-flash', rates: [0.2, 1.15, 0.04], allowance: { go: 6, goat: 20, pro: 30 } },
   { id: 'step-5', rates: [1, 2.7, 0.1], allowance: { go: 6, goat: 20, pro: 30 } },
-  // 2026-12-07 (command-code@1.96.0 sync): a 100%-off deal, so `rates` are the
-  // promotional zeros and `listRates` is what the row reverts to when the free
-  // tier lapses. Hand-maintained: by 1.96.0 the page's estimator array stopped
-  // emitting an `inputCost` record for the free-deal models (Savant, Tinsel,
-  // Flint, Beam), so the generator can no longer build this row and would drop
-  // it. The figures come from the pricing table's own record, whose
-  // `deal.discountPercent` is 100 and whose `listRates` is `0.1 / 0.5 / 0.01`.
-  { id: 'subq-savant-1.4', rates: [0, 0, 0], listRates: [0.1, 0.5, 0.01], allowance: { go: 6, goat: 15, pro: 25 } },
+  { id: 'subq-savant-1.4', rates: [0.1, 0.5, 0.01], allowance: { go: 6, goat: 15, pro: 25 } },
   { id: 'tencent/hy3-paid', rates: [0.14, 0.58, 0.035], allowance: { go: 10, goat: 70, pro: 80 } },
   { id: 'tencent/hy4', rates: [0.834, 2.501, 0.042], allowance: { go: 6, goat: 20, pro: 30 } },
   { id: 'tencent/hy4-flash', rates: [0.07, 0.281, 0.003], allowance: { go: 6, goat: 15, pro: 25 } },

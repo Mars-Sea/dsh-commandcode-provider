@@ -24,7 +24,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { IDENTITY_ENCODING_HEADER } from './response-encoding.ts'
 import { MAX_TIMEOUT_SECONDS } from './timeout-limits.ts'
 import { modelIsVisible } from './model-visibility.ts'
-import { effectiveModelName } from './model-names.ts'
+import { disambiguatedModelNames, effectiveModelName } from './model-names.ts'
 import { effectiveContextWindow } from './context-window.ts'
 import { applyMaxOutputTokens, omitOutputTokens, MAX_OUTPUT_TOKEN_LIMIT } from './output-budget.ts'
 import { readableErrorText } from './readable-error.ts'
@@ -172,7 +172,13 @@ type GenerateOptions = Omit<HarnessGenerateOptions, 'purpose'> & { purpose?: str
 // became Go-free (`$0/$0` cache `$0`), and `stealth/tinsel-alpha:free` gained
 // its bundle-level registry row (1.05M context, image input, no effort tiers,
 // `zdr: false`).
-export const COMMAND_CODE_CLI_VERSION = '1.96.0'
+//
+// The 2026-12-09 move to 1.96.1 adds `/effort off` for the three MiMo V2.6
+// models (`["off", "high"]`) and registers `stealth/crux-alpha:free` (`1.05M`,
+// text + image, `["off", "high"]`, `zdr: false`) with no route, header or
+// chat-body change. Live catalog rows for `meta/muse-ember-1.1{,:free}` and
+// the `subquadratic/subq-savant-1.4{,:free}` split land in `./capabilities.ts`.
+export const COMMAND_CODE_CLI_VERSION = '1.96.1'
 export const DEFAULT_API_BASE = 'https://api.commandcode.ai'
 
 /**
@@ -3020,8 +3026,9 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
    *   neither the ` (CC)` marker nor a `modelNames` override. The settings-page
    *   catalog endpoint and the model-analytics reader need the ORIGINAL name for
    *   their dropdowns/reports, so the custom display name stays confined to the
-   *   model picker (issue #121). Optional so the host's `_provider`-only call
-   *   keeps its shape.
+   *   model picker (issue #121); a name shared by multiple ids gets its
+   *   disambiguating id suffix (issue #149). Optional so the host's
+   *   `_provider`-only call keeps its shape.
    */
   override async listModels(
     provider: string,
@@ -3049,6 +3056,10 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
       // degrades instead of throwing, so nothing can escape unhandled.
       void this.gatewayFacts.refresh(connection).catch(() => undefined)
     }
+    // Upstream publishes a few pairs of ids under ONE display name (a `:free`
+    // twin of a paid row, issue #149). Disambiguate on the whole catalog,
+    // before any filter, so hiding a twin never renames the other.
+    const names = disambiguatedModelNames(catalog)
     const toInfo = (model: (typeof catalog)[number]) => {
       const vision = KNOWN_IMAGE_MODELS.has(model.id)
       const badge = modelBadge(model.id)
@@ -3059,8 +3070,8 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
         //（issue #121）。设置页目录与模型分析要目录原名（catalogNames），
         // 排序已在 map 之前按目录原名完成。
         name: opts?.catalogNames === true
-          ? model.name
-          : effectiveModelName(model.name, model.id, connection),
+          ? names.get(model.id) ?? model.name
+          : effectiveModelName(names.get(model.id) ?? model.name, model.id, connection),
         // The picker renders `description` under the model name: plan tier,
         // active deal, Image marker for Vision models, and context window —
         // the CUSTOM one when a context-length override applies (issue #86).
@@ -3147,8 +3158,15 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
     signal?: AbortSignal,
   ): Promise<LlmResolvedModelInfo> {
     const connection = { ...this.deps.options() }
-    const entry = this.gatewayFacts.knownModel(connection, model) ??
-      (await this.gatewayFacts.refresh(connection, signal)).find((m) => m.id === model)
+    const warmCatalog = this.gatewayFacts.knownCatalog(connection)
+    const warmEntry = warmCatalog.find((m) => m.id === model)
+    const catalog = warmEntry !== undefined
+      ? warmCatalog
+      : await this.gatewayFacts.refresh(connection, signal)
+    const entry = warmEntry ?? catalog.find((m) => m.id === model)
+    const catalogName = entry === undefined
+      ? undefined
+      : (disambiguatedModelNames(catalog).get(entry.id) ?? entry.name)
 
     const efforts = KNOWN_EFFORTS[model]
     const vision = KNOWN_IMAGE_MODELS.has(model)
@@ -3161,7 +3179,7 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
     return {
       provider,
       id: model,
-      name: effectiveModelName(entry?.name, model, connection),
+      name: effectiveModelName(catalogName, model, connection),
       description: capabilityDescription(model, contextWindow),
       inputModalities: vision ? (['text', 'image'] as const) : (['text'] as const),
       // Both Command Code transports send the complete active tool declaration

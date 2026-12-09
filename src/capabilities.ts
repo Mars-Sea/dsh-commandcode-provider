@@ -181,6 +181,22 @@
  * live catalog a release earlier), so the audit's single tinsel error clears
  * and the bundle's own registry now agrees with this snapshot field for field.
  *
+ * The 2026-12-09 check moves the pinned constant 1.96.0 -> 1.96.1 ("turn
+ * thinking off for MiMo V2.6 Pro, Pro UltraSpeed and Flash with /effort off"):
+ * no route, header or chat-body change. Both the 1.96.1 artifact and
+ * `?view=client` add `["off", "high"]` to the three MiMo V2.6 rows and add
+ * `stealth/crux-alpha:free` (Go, 1,048,576 context, text + image,
+ * `["off", "high"]`, `zdr:false`, free while the preview lasts, 400 req/day;
+ * ZDR union 25 -> 26). The live catalog advances further to 116 default / 135
+ * `?view=client` rows: `meta/muse-ember-1.1` (Go, 1,048,576, text + image +
+ * file, five levels, `zdr:true`, `$0.07/$0.35/$0.002`) plus its dated
+ * `meta/muse-ember-1.1:free` twin (free until `2026-12-15T00:00:00Z`, 1,000
+ * req/day), and `subquadratic/subq-savant-1.4` returns to paid rates
+ * (`$0.10/$0.50/$0.01`, no deal) while its free promo moves to the new
+ * `subquadratic/subq-savant-1.4:free` twin (Go, 4M, text + image,
+ * `low/high/max`, `zdr:true`, free until `2026-12-13T00:00:00Z`, 2,000
+ * req/day).
+ *
  * Ported from pi-commandcode-provider (MIT); originally part of src/adapter.ts
  * and split out so upstream syncs stay reviewable.
  */
@@ -359,6 +375,17 @@ export const KNOWN_EFFORTS: Readonly<Record<string, readonly string[]>> = {
   // is the Muse family's newest member and the second one to serve `max` (Muse
   // Spark 1.3 is the other). The registry row repeats the five levels verbatim.
   'meta/muse-ember': ['low', 'medium', 'high', 'xhigh', 'max'],
+  // 2026-12-08 (catalog sync): Muse Ember 1.1 and its dated :free twin
+  // ship the identical five-level set, the same shape (Go tier, file
+  // modality, zdr:true) as the Muse Ember row above.
+  'meta/muse-ember-1.1': ['low', 'medium', 'high', 'xhigh', 'max'],
+  'meta/muse-ember-1.1:free': ['low', 'medium', 'high', 'xhigh', 'max'],
+  // 2026-12-09 (command-code@1.96.1 sync): Crux Alpha is a stealth reasoning
+  // preview carrying `["off", "high"]` in both the 1.96.1 registry and
+  // `?view=client` (like `tencent/hy4-flash` and MiMo V2.6). Because it
+  // publishes selectable efforts, it belongs here rather than in
+  // `KNOWN_THINKING_MODELS`.
+  'stealth/crux-alpha:free': ['off', 'high'],
   // 2026-10-15; the open-weight Muse Spark. Vision-capable, Go-tier and
   // served only by the live catalog - it postdates the 1.82.4 artifact's own
   // embedded snapshot, so it cannot be read out of `dist/cli.mjs`.
@@ -370,6 +397,13 @@ export const KNOWN_EFFORTS: Readonly<Record<string, readonly string[]>> = {
   // `?view=client` and the 1.94.0 registry row agree on the full five-level set,
   // on Go-tier availability and on `zdr:true`.
   'amazon/ergo-1.0': ['low', 'medium', 'high', 'xhigh', 'max'],
+  // 2026-12-08 (command-code@1.96.1 sync): the MiMo V2.6 family gained
+  // off and high. command-code@1.96.1 ships exactly this change ("turn
+  // thinking off for MiMo V2.6 Pro, Pro UltraSpeed and Flash with /effort
+  // off") and ?view=client repeats it verbatim for all three rows.
+  'xiaomi/mimo-v2.6-flash': ['off', 'high'],
+  'xiaomi/mimo-v2.6-pro': ['off', 'high'],
+  'xiaomi/mimo-v2.6-pro-ultraspeed': ['off', 'high'],
   // command-code@1.49.0; the full five-level set.
   'gpt-6-astra': ['low', 'medium', 'high', 'xhigh', 'max'],
   // command-code@1.64.0: Claude Opus 5.5 and the GPT-6 Sol / Luna pair, the only
@@ -399,6 +433,8 @@ export const KNOWN_EFFORTS: Readonly<Record<string, readonly string[]>> = {
   // 4M-context reasoning model with three selectable levels (`low`/`high`/`max`)
   // and `zdr:false` in `?view=client`. Absent from CLI 1.94.0.
   'subquadratic/subq-savant-1.4': ['low', 'high', 'max'],
+  // 2026-12-09 (catalog sync): dated :free twin of SubQ Savant 1.4.
+  'subquadratic/subq-savant-1.4:free': ['low', 'high', 'max'],
   // `stealth/space-bunny-alpha` (command-code@1.65.0, `max` added by 1.73.4)
   // was RETIRED by command-code@1.74.3: the artifact drops its own four-level
   // effort list and ships the row as `hidden` instead, the official Desktop
@@ -614,6 +650,12 @@ export const KNOWN_IMAGE_MODELS: ReadonlySet<string> = new Set([
   // 2026-11-10 (catalog-only sync): inputModalities:["text","image","file"] in
   // the live `?view=client` catalog, and `caps.vision: true` on the pricing page.
   'meta/muse-ember',
+  // 2026-12-08 (catalog sync): Ember 1.1 and its dated :free twin repeat
+  // inputModalities:["text","image","file"] — the same shape as
+  // meta/muse-ember, and the third and fourth rows in this catalog to
+  // declare the file modality.
+  'meta/muse-ember-1.1',
+  'meta/muse-ember-1.1:free',
   // 2026-10-15; inputModalities:["text","image"] in the live catalog.
   'meta/muse-spark-open',
   // 2026-10-14; inputModalities:["text","image"], and the only Nemotron row
@@ -667,6 +709,7 @@ export const KNOWN_IMAGE_MODELS: ReadonlySet<string> = new Set([
   // 2026-12-04 (catalog-only sync): inputModalities:["text","image"] in
   // `?view=client` and `caps.vision: true` on the pricing page.
   'subquadratic/subq-savant-1.4',
+  'subquadratic/subq-savant-1.4:free',
   'thinkingmachines/inkling',
   'thinkingmachines/inkling-small',
   'xai/grok-4.5',
@@ -678,8 +721,9 @@ export const KNOWN_IMAGE_MODELS: ReadonlySet<string> = new Set([
   // rates, the row went `hidden` in `?view=client`, and the default catalog
   // view, the pricing page and the models docs page stopped serving it.
   // command-code@1.62.0 added the MiMo V2.6 family (Flash, Pro, Pro
-  // UltraSpeed); all three are Vision. None carries a reasoning flag in any
-  // source, so no effort or automatic-reasoning entry belongs beside these.
+  // UltraSpeed); all three are Vision. 2026-12-09 (command-code@1.96.1 sync):
+  // all three now serve `reasoningEfforts: ["off", "high"]` in both the 1.96.1
+  // registry and `?view=client` (see `KNOWN_EFFORTS` above).
   'xiaomi/mimo-v2.6-flash',
   'xiaomi/mimo-v2.6-pro',
   'xiaomi/mimo-v2.6-pro-ultraspeed',
@@ -696,6 +740,10 @@ export const KNOWN_IMAGE_MODELS: ReadonlySet<string> = new Set([
   // in `?view=client` and the pricing page marks the row Vision (the same two
   // sources, matching, that every other Vision row here rests on).
   'stealth/tinsel-alpha:free',
+  // 2026-12-08 (catalog sync): inputModalities:["text","image"] on the
+  // live Crux Alpha row; the constructor description says outright
+  // "stealth reasoning model with 1M context and image input".
+  'stealth/crux-alpha:free',
 ])
 
 /**
@@ -870,7 +918,10 @@ export const KNOWN_NON_ZDR_MODELS: ReadonlySet<string> = new Set([
   'stepfun/Step-5',
   'stepfun/Step-5-Preview',
   // 2026-12-04 (catalog-only sync): `?view=client` serves `zdr:false` for SubQ
-  // Savant 1.4; absent from the 1.94.0 artifact.
+  // Savant 1.4; absent from the 1.94.0 artifact. On 2026-12-09 `?view=client`
+  // flipped both the paid row and its new `:free` twin to `zdr:true`, but the
+  // 1.96.1 artifact's `modelSupportsZdr` set still names the paid id, so the
+  // union rule keeps it here until both sources agree on coverage.
   'subquadratic/subq-savant-1.4',
   // The Hy4 family LEFT this set on 2026-11-18, both ids in one release:
   // `?view=client` now serves `zdr:true` for `tencent/hy4-preview` (an exception
@@ -901,6 +952,12 @@ export const KNOWN_NON_ZDR_MODELS: ReadonlySet<string> = new Set([
   // so this entry is catalog-first (the `tencent/hy4-flash` precedent) and the
   // audit reports it as the one expected `KNOWN_NON_ZDR_MODELS` diff.
   'stealth/tinsel-alpha:free',
+  // 2026-12-09 (command-code@1.96.1 sync): both the 1.96.1 `modelSupportsZdr`
+  // set and `?view=client` serve `zdr:false` for Crux Alpha, and the pricing
+  // page tip states "Not routed under ZDR" (25 -> 26). Muse Ember 1.1, its
+  // `:free` twin, and `subquadratic/subq-savant-1.4:free` all serve `zdr:true`
+  // and stay out.
+  'stealth/crux-alpha:free',
   // 2026-11-25: `z-ai/glm-5.3-flashx` LEFT on two agreeing sources — the
   // catalog serves `zdr:true` and the 1.93.3 artifact dropped it from the
   // negated set. Its pricing row, plan tier, effort list and vendored price row
@@ -1125,7 +1182,7 @@ export function pinsTemperature(modelId: string): boolean {
  * is never absent when the body is built.
  */
 export const MODEL_OUTPUT_TOKEN_LIMITS: ReadonlyMap<string, number> = new Map([
-  // 8 provider(s), unanimous
+  // 11 provider(s), unanimous
   ['amazon/ergo-1.0', 131072],
   // anthropic
   ['claude-fable-5', 128000],
@@ -1210,6 +1267,10 @@ export const MODEL_OUTPUT_TOKEN_LIMITS: ReadonlyMap<string, number> = new Map([
   // 2 provider(s), unanimous
   ['meituan/LongCat-2.0', 131072],
   // meta
+  ['meta/muse-ember-1.1', 524288],
+  // meta
+  ['meta/muse-ember-1.1:free', 524288],
+  // meta
   ['meta/muse-spark-1.1', 131072],
   // meta
   ['meta/muse-spark-1.2', 131072],
@@ -1265,7 +1326,7 @@ export const MODEL_OUTPUT_TOKEN_LIMITS: ReadonlyMap<string, number> = new Map([
   ['Qwen/Qwen3.8-Omni-Flash', 131072],
   // alibaba
   ['Qwen/Qwen4-Max', 262144],
-  // 1 provider(s), unanimous
+  // 2 provider(s), unanimous
   ['recursive/flint-v1.1:free', 235929],
   // sakana
   ['sakana/fugu-ultra', 1000000],
@@ -1277,7 +1338,7 @@ export const MODEL_OUTPUT_TOKEN_LIMITS: ReadonlyMap<string, number> = new Map([
   ['stepfun/Step-3.7-Flash', 256000],
   // stepfun
   ['stepfun/Step-5', 65536],
-  // 2 provider(s), unanimous
+  // 3 provider(s), unanimous
   ['subquadratic/subq-savant-1.4', 4194304],
   // 1 provider(s), unanimous
   ['tencent/hy3-paid', 128000],
@@ -1459,6 +1520,10 @@ export const KNOWN_PLANS: Readonly<Record<string, string>> = {
   // pages all list it. It entered on catalog-only evidence; the 1.89.0 artifact
   // registry row now carries `minimumPlan: "individual-go"` as well.
   'meta/muse-ember': 'go',
+  // 2026-12-08 (catalog sync): Ember 1.1 and its :free twin both carry
+  // minimumPlan:individual-go in the live catalog.
+  'meta/muse-ember-1.1': 'go',
+  'meta/muse-ember-1.1:free': 'go',
   // command-code@1.75.0; the pricing page's embedded availability grants every
   // tier (individual-go through teams-pro) — the "all":true shape shared by the
   // Qwen 3.8 family above.
@@ -1551,6 +1616,7 @@ export const KNOWN_PLANS: Readonly<Record<string, string>> = {
   // 2026-12-04 (catalog-only sync): SubQ Savant 1.4 is Go on `?view=client`
   // (`minimumPlan: "individual-go"`) and the pricing page (`minPlanName: "Go"`).
   'subquadratic/subq-savant-1.4': 'go',
+  'subquadratic/subq-savant-1.4:free': 'go',
   'thinkingmachines/inkling': 'go',
   'thinkingmachines/inkling-small': 'go',
   'xai/grok-4.5': 'go',
@@ -1696,6 +1762,10 @@ export const KNOWN_PLANS: Readonly<Record<string, string>> = {
   // the row stays out of `KNOWN_THINKING_MODELS`), `zdr:false`, free while the
   // preview lasts, `maxOutputTokens: null` so no ceiling row is pinned.
   'stealth/tinsel-alpha:free': 'go',
+  // 2026-12-08 (catalog sync): the Crux Alpha stealth preview is Go
+  // (minimumPlan:individual-go) and free (pricing 0/0/0, display.badge
+  // "free"), capped at 400 requests a day per account.
+  'stealth/crux-alpha:free': 'go',
 }
 
 /**
@@ -1958,15 +2028,22 @@ export const KNOWN_DEALS: Readonly<Record<string, KnownDeal>> = {
   // while the preview lasts. No daily request limit." — the same shape
   // `stealth/glyph-cluster:free` carries above.
   'stealth/tinsel-alpha:free': { label: 'FREE', free: true },
-  // 2026-12-07 (command-code@1.96.0 sync): the "Go plan updates" release turns
-  // `subquadratic/subq-savant-1.4` into a 100%-off deal — the pricing page's
-  // table record carries `deal: { discountPercent: 100, free: true }` with a
-  // `listRates` of `0.1 / 0.5 / 0.01`, and its rendered cells show the
-  // struck-through list price beside a "Free" label. It joins this map so the
-  // picker badges it FREE and `isFreeModel()` ranks it with the other free
-  // rows; `./model-prices.ts` keeps the pre-discount triplet so a session
-  // priced after the tier lapses reverts instead of staying free.
-  'subquadratic/subq-savant-1.4': { label: 'FREE', free: true },
+  // 2026-12-09 (command-code@1.96.1 sync): the pricing page carries the deal
+  // `crux-alpha-free` with `discountPercent: 100`, `free: true` and
+  // `endsWhen: "while the stealth preview lasts"` (400 requests/day, no
+  // published end date).
+  'stealth/crux-alpha:free': { label: 'FREE', free: true },
+  // 2026-12-09 (catalog sync): Muse Ember 1.1 launches with a dated `:free`
+  // twin (`muse-ember-1-1-free`, 100% off, `expires: "2026-12-15T00:00:00Z"`,
+  // up to 1,000 requests/day). The paid `meta/muse-ember-1.1` row carries no
+  // deal (`$0.07/$0.35/$0.002`).
+  'meta/muse-ember-1.1:free': { label: 'FREE', expiresAt: '2026-12-15T00:00:00Z', free: true },
+  // 2026-12-09 (catalog sync): `subquadratic/subq-savant-1.4` reverted from its
+  // 1.96.0 100%-off deal back to regular paid rates (`$0.10/$0.50/$0.01`, no
+  // deal), and the free promo moved onto this new dated `:free` twin
+  // (`subq-savant-1-4-free`, 100% off, `expires: "2026-12-13T00:00:00Z"`, up to
+  // 2,000 requests/day).
+  'subquadratic/subq-savant-1.4:free': { label: 'FREE', expiresAt: '2026-12-13T00:00:00Z', free: true },
 }
 
 /**
