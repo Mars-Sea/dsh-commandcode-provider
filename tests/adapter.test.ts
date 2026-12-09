@@ -52,7 +52,7 @@ import {
 } from '../src/capabilities.ts'
 import type { CommandCodeAdapterDeps, CommandCodeConnectionOptions, SurfaceImagePolicy } from '../src/adapter.ts'
 import type { ContentBlock, GenerateOptions, Message, RequestMessage, StreamChunk } from '@deepseek-ai/dsh-llm'
-import { MessageId, ToolCallId, ReasoningEffortId, LlmError } from '@deepseek-ai/dsh-llm'
+import { BlockAssembler, MessageId, ToolCallId, ReasoningEffortId, LlmError } from '@deepseek-ai/dsh-llm'
 import type { RequestTimingSummary } from '../src/request-timing.ts'
 import type {
   AttachmentStore,
@@ -6019,20 +6019,374 @@ test('a Messages thinking signature is replayed on the next turn, and dropped wh
   const parts = assistant.content as Array<Record<string, unknown>>
   assert.deepEqual(parts[0], { type: 'thinking', thinking: 'weighing options', signature: 'sig-abc-123' })
 
-  // Without a recorded signature the thinking block is dropped rather than sent
-  // half-formed: the endpoint would discard it anyway, so sending it would only
-  // pretend the request carried reasoning the model will never see.
+  // Without a recorded signature the reasoning is omitted rather than replayed
+  // as a half-formed `thinking` block: the endpoint silently discards an
+  // unsigned thinking block, so sending one would lose the context with no
+  // error to observe (issue #145), and replaying it as `text` would put the
+  // model's scratchpad in the spoken-reply channel. The durable block stays
+  // `reasoning`, so DSH still renders it in a collapsed Think row.
   const withoutSignature: Message = { ...withSignature, source: { kind: 'model', provider: 'commandcode', model: 'claude-opus-4-8' } }
   await collect(adapter.stream({
     provider: 'commandcode', model: 'claude-opus-4-8',
     tools: [{ name: 'read', description: 'Read', parameters: { type: 'object', properties: {} } as never }],
     messages: [userMessage('read it'), withoutSignature, toolMessage(ToolCallId('toolu_01Z'), [{ type: 'text', text: 'contents' }])],
   }))
-  const dropped = (sent()[2]!.messages as WireMessage[])[1]!
-  const kept = (dropped.content as Array<Record<string, unknown>>).filter((part) => part.type !== 'thinking')
-  assert.equal(kept.length, (dropped.content as unknown[]).length, 'no thinking block may survive without its signature')
-  assert.equal((dropped.content as Array<Record<string, unknown>>)[0]!.type, 'tool_use')
+  const unsigned = (sent()[2]!.messages as WireMessage[])[1]!
+  assert.deepEqual(unsigned.content, [
+    { type: 'tool_use', id: 'toolu_01Z', name: 'read', input: {} },
+  ])
 })
+
+// ---------------------------------------------------------------------------
+// Reasoning placeholders and replay (issue #145)
+//
+// The Messages gateway reports "no thinking to show" as a placeholder block
+// whose text is `" "` (quote, space, quote), and it silently discards a
+// replayed `thinking` block that carries no signature. Both defects are fixed
+// at the provider boundary: the placeholder never becomes a block, and
+// reasoning that cannot be replayed verbatim is left out of the request.
+// ---------------------------------------------------------------------------
+
+/** One SSE frame in the Messages event order the endpoint emits. */
+function messagesFrame(event: string, data: unknown): string {
+  return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`
+}
+
+/** Feed a chunk list through DSH's own assembler, as the agent loop does. */
+function assembleChunks(chunks: readonly StreamChunk[]): BlockAssembler {
+  const assembly = new BlockAssembler()
+  for (const chunk of chunks) assembly.push(chunk)
+  return assembly
+}
+
+/** A Messages response carrying one thinking block and one text block. */
+function messagesThinkingStream(thinkingDeltas: readonly string[], text = 'ok'): Response {
+  return new Response([
+    messagesFrame('content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } }),
+    ...thinkingDeltas.map((thinking) => messagesFrame('content_block_delta', {
+      type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking },
+    })),
+    messagesFrame('content_block_stop', { type: 'content_block_stop', index: 0 }),
+    messagesFrame('content_block_start', { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } }),
+    messagesFrame('content_block_delta', { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text } }),
+    messagesFrame('content_block_stop', { type: 'content_block_stop', index: 1 }),
+    messagesFrame('message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { input_tokens: 5, output_tokens: 2 } }),
+    messagesFrame('message_stop', { type: 'message_stop' }),
+  ].join(''), { status: 200, headers: { 'content-type': 'text/event-stream' } })
+}
+
+test('Messages drops a placeholder-only reasoning block instead of opening an empty Think row', async () => {
+  const { adapter } = messagesAdapter(() => messagesThinkingStream(['"', ' "']))
+  const chunks = await collect(adapter.stream({ provider: 'commandcode', model: 'claude-opus-4-8', messages: [userMessage('hi')] }))
+  assert.equal(chunks.some((chunk) => chunk.type === 'block-start' && chunk.blockType === 'reasoning'), false)
+  assert.equal(chunks.some((chunk) => chunk.type === 'reasoning-delta'), false)
+  const assembly = assembleChunks(chunks)
+  assert.deepEqual(assembly.blocks(), [{ type: 'text', text: 'ok' }])
+  // The replay envelope stays index-aligned with the emitted blocks.
+  assert.deepEqual(assembly.replayState?.blocks, [{ type: 'text' }])
+})
+
+test('a placeholder-only reasoning turn still classifies as empty and retries', async () => {
+  const { adapter } = messagesAdapter(() => new Response([
+    messagesFrame('content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } }),
+    messagesFrame('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: '"' } }),
+    messagesFrame('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: ' "' } }),
+    messagesFrame('content_block_stop', { type: 'content_block_stop', index: 0 }),
+    messagesFrame('message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { input_tokens: 5, output_tokens: 2 } }),
+    messagesFrame('message_stop', { type: 'message_stop' }),
+  ].join(''), { status: 200, headers: { 'content-type': 'text/event-stream' } }))
+  await assert.rejects(
+    collect(adapter.stream({ provider: 'commandcode', model: 'claude-opus-4-8', messages: [userMessage('hi')] })),
+    (error: unknown) => (error as { code?: string }).code === 'EMPTY_RESPONSE',
+  )
+})
+
+test('Messages strips the placeholder prefix and keeps the real reasoning', async () => {
+  const { adapter } = messagesAdapter(() => messagesThinkingStream(['"', ' "', 'weighing options']))
+  const chunks = await collect(adapter.stream({ provider: 'commandcode', model: 'claude-opus-4-8', messages: [userMessage('hi')] }))
+  const reasoning = chunks.filter((chunk) => chunk.type === 'reasoning-delta').map((chunk) => chunk.text).join('')
+  assert.equal(reasoning, 'weighing options')
+  assert.deepEqual(assembleChunks(chunks).blocks(), [
+    { type: 'reasoning', text: 'weighing options' },
+    { type: 'text', text: 'ok' },
+  ])
+})
+
+test('Messages keeps reasoning that merely contains quotes', async () => {
+  const { adapter } = messagesAdapter(() => messagesThinkingStream(['He said "hello"']))
+  const chunks = await collect(adapter.stream({ provider: 'commandcode', model: 'claude-opus-4-8', messages: [userMessage('hi')] }))
+  const reasoning = chunks.filter((chunk) => chunk.type === 'reasoning-delta').map((chunk) => chunk.text).join('')
+  assert.equal(reasoning, 'He said "hello"')
+})
+
+test('Messages keeps a signature that arrives only at content_block_start', async () => {
+  const { adapter } = messagesAdapter(() => new Response([
+    messagesFrame('content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: 'weighing options', signature: 'sig-start' } }),
+    messagesFrame('content_block_stop', { type: 'content_block_stop', index: 0 }),
+    messagesFrame('content_block_start', { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } }),
+    messagesFrame('content_block_delta', { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'ok' } }),
+    messagesFrame('content_block_stop', { type: 'content_block_stop', index: 1 }),
+    messagesFrame('message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { input_tokens: 5, output_tokens: 2 } }),
+    messagesFrame('message_stop', { type: 'message_stop' }),
+  ].join(''), { status: 200, headers: { 'content-type': 'text/event-stream' } }))
+  const chunks = await collect(adapter.stream({ provider: 'commandcode', model: 'claude-opus-4-8', messages: [userMessage('hi')] }))
+  const assembly = assembleChunks(chunks)
+  // The initial text lives in `thinking`, not `text`, so reading `text` alone
+  // would lose it.
+  assert.deepEqual(assembly.blocks(), [{ type: 'reasoning', text: 'weighing options' }, { type: 'text', text: 'ok' }])
+  assert.deepEqual(assembly.replayState?.blocks, [{ type: 'reasoning', signature: 'sig-start' }, { type: 'text' }])
+})
+
+test('Messages drops a signature whose reasoning text lost the placeholder prefix', async () => {
+  // A signed block whose text legitimately starts with the gateway's `" "`
+  // placeholder is emitted stripped. A signature covers the exact bytes the
+  // gateway signed, so replaying the stripped text under it would fail
+  // Anthropic's verification (HTTP 400). The block must be replayed unsigned.
+  const { adapter } = messagesAdapter(() => new Response([
+    messagesFrame('content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } }),
+    messagesFrame('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: '" "' } }),
+    messagesFrame('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'is a placeholder' } }),
+    messagesFrame('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'sig-signed-before-strip' } }),
+    messagesFrame('content_block_stop', { type: 'content_block_stop', index: 0 }),
+    messagesFrame('content_block_start', { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } }),
+    messagesFrame('content_block_delta', { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'ok' } }),
+    messagesFrame('content_block_stop', { type: 'content_block_stop', index: 1 }),
+    messagesFrame('message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { input_tokens: 5, output_tokens: 2 } }),
+    messagesFrame('message_stop', { type: 'message_stop' }),
+  ].join(''), { status: 200, headers: { 'content-type': 'text/event-stream' } }))
+  const chunks = await collect(adapter.stream({ provider: 'commandcode', model: 'claude-opus-4-8', messages: [userMessage('hi')] }))
+  const assembly = assembleChunks(chunks)
+  assert.deepEqual(assembly.blocks(), [
+    { type: 'reasoning', text: 'is a placeholder' },
+    { type: 'text', text: 'ok' },
+  ])
+  assert.deepEqual(assembly.replayState?.blocks, [{ type: 'reasoning' }, { type: 'text' }])
+})
+
+test('Messages drops a start-carried signature when its reasoning text was stripped', async () => {
+  const { adapter } = messagesAdapter(() => new Response([
+    messagesFrame('content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '" "is a placeholder', signature: 'sig-start' } }),
+    messagesFrame('content_block_stop', { type: 'content_block_stop', index: 0 }),
+    messagesFrame('content_block_start', { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } }),
+    messagesFrame('content_block_delta', { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'ok' } }),
+    messagesFrame('content_block_stop', { type: 'content_block_stop', index: 1 }),
+    messagesFrame('message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { input_tokens: 5, output_tokens: 2 } }),
+    messagesFrame('message_stop', { type: 'message_stop' }),
+  ].join(''), { status: 200, headers: { 'content-type': 'text/event-stream' } }))
+  const assembly = assembleChunks(await collect(adapter.stream({ provider: 'commandcode', model: 'claude-opus-4-8', messages: [userMessage('hi')] })))
+  assert.deepEqual(assembly.blocks(), [
+    { type: 'reasoning', text: 'is a placeholder' },
+    { type: 'text', text: 'ok' },
+  ])
+  assert.deepEqual(assembly.replayState?.blocks, [{ type: 'reasoning' }, { type: 'text' }])
+})
+
+test('Messages omits unsigned reasoning instead of replaying it as text', async () => {
+  const { adapter, sent } = messagesAdapter(() => messagesStream('ok'))
+  const history: Message = {
+    id: messageId(), role: 'assistant',
+    source: { kind: 'model', provider: 'commandcode', model: 'claude-opus-4-8' },
+    content: [{ type: 'reasoning', text: 'weighing options' }, { type: 'text', text: 'answer' }],
+  }
+  await collect(adapter.stream({ provider: 'commandcode', model: 'claude-opus-4-8', messages: [userMessage('hi'), history] }))
+  const assistant = (sent()[0]!.messages as WireMessage[])[1]!
+  // The endpoint silently discards an unsigned `thinking` block, so replaying
+  // one would lose the reasoning with no error to observe. It is not sent as
+  // `text` either: assistant prose would present the model's scratchpad as
+  // something it said, and the signed replay this PR fixes means an unsigned
+  // block is the exception, not the normal path.
+  assert.deepEqual(assistant.content, [
+    { type: 'text', text: 'answer' },
+  ])
+  // The durable block is untouched: DSH still renders it as a Think row.
+  assert.deepEqual(history.content, [{ type: 'reasoning', text: 'weighing options' }, { type: 'text', text: 'answer' }])
+})
+
+test('Messages omits a stored placeholder instead of replaying it as text', async () => {
+  const { adapter, sent } = messagesAdapter(() => messagesStream('ok'))
+  const history: Message = {
+    id: messageId(), role: 'assistant',
+    source: { kind: 'model', provider: 'commandcode', model: 'claude-opus-4-8' },
+    content: [{ type: 'reasoning', text: '" "' }, { type: 'text', text: 'answer' }],
+  }
+  await collect(adapter.stream({ provider: 'commandcode', model: 'claude-opus-4-8', messages: [userMessage('hi'), history] }))
+  const assistant = (sent()[0]!.messages as WireMessage[])[1]!
+  assert.deepEqual(assistant.content, [{ type: 'text', text: 'answer' }])
+})
+
+test('Messages attaches each signature to its own block across an unpaired tool call', async () => {
+  const { adapter, sent } = messagesAdapter(() => messagesStream('ok'))
+  const history: Message = {
+    id: messageId(), role: 'assistant',
+    source: {
+      kind: 'model', provider: 'commandcode', model: 'claude-opus-4-8',
+      replayState: {
+        response: { protocol: 'messages', headers: {} },
+        blocks: [{ type: 'reasoning', signature: 'sig-first' }, { type: 'tool-call' }, { type: 'reasoning', signature: 'sig-second' }],
+      },
+    },
+    content: [
+      { type: 'reasoning', text: 'first' },
+      { type: 'tool-call', id: ToolCallId('toolu_01UNPAIRED'), name: 'read', arguments: '{}' },
+      { type: 'reasoning', text: 'second' },
+    ],
+  }
+  await collect(adapter.stream({ provider: 'commandcode', model: 'claude-opus-4-8', messages: [userMessage('hi'), history] }))
+  const assistant = (sent()[0]!.messages as WireMessage[])[1]!
+  // A separate `position` counter skipped the unpaired tool call, so the second
+  // reasoning block read the tool-call entry and lost its signature.
+  assert.deepEqual(assistant.content, [
+    { type: 'thinking', thinking: 'first', signature: 'sig-first' },
+    { type: 'thinking', thinking: 'second', signature: 'sig-second' },
+  ])
+})
+
+test('Messages omits reasoning when the replay envelope does not line up', async () => {
+  const cases: Array<[string, unknown]> = [
+    ['wrong length', { response: { protocol: 'messages', headers: {} }, blocks: [{ type: 'reasoning', signature: 'sig' }] }],
+    ['wrong protocol', { response: { protocol: 'openai', headers: {} }, blocks: [{ type: 'reasoning', signature: 'sig' }, { type: 'text' }] }],
+    ['wrong block type', { response: { protocol: 'messages', headers: {} }, blocks: [{ type: 'text' }, { type: 'text' }] }],
+    ['empty signature', { response: { protocol: 'messages', headers: {} }, blocks: [{ type: 'reasoning', signature: '' }, { type: 'text' }] }],
+  ]
+  for (const [label, replayState] of cases) {
+    const { adapter, sent } = messagesAdapter(() => messagesStream('ok'))
+    const history: Message = {
+      id: messageId(), role: 'assistant',
+      source: { kind: 'model', provider: 'commandcode', model: 'claude-opus-4-8', replayState: replayState as never },
+      content: [{ type: 'reasoning', text: 'weighing options' }, { type: 'text', text: 'answer' }],
+    }
+    await collect(adapter.stream({ provider: 'commandcode', model: 'claude-opus-4-8', messages: [userMessage('hi'), history] }))
+    const assistant = (sent()[0]!.messages as WireMessage[])[1]!
+    assert.deepEqual(assistant.content, [
+      { type: 'text', text: 'answer' },
+    ], label)
+  }
+})
+
+test('Messages keeps a redacted thinking block and replays it as redacted_thinking', async () => {
+  // Anthropic redacts thinking under its safety rules and returns an opaque
+  // encrypted payload instead of text. `@earendil-works/pi-ai`
+  // `anthropic-messages` shows a marker and replays the payload as
+  // `redacted_thinking`; this mirrors that branch exactly.
+  const { adapter, sent } = messagesAdapter(() => new Response([
+    messagesFrame('content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'redacted_thinking', data: 'opaque-encrypted-payload' } }),
+    messagesFrame('content_block_stop', { type: 'content_block_stop', index: 0 }),
+    messagesFrame('content_block_start', { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } }),
+    messagesFrame('content_block_delta', { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'ok' } }),
+    messagesFrame('content_block_stop', { type: 'content_block_stop', index: 1 }),
+    messagesFrame('message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { input_tokens: 5, output_tokens: 2 } }),
+    messagesFrame('message_stop', { type: 'message_stop' }),
+  ].join(''), { status: 200, headers: { 'content-type': 'text/event-stream' } }))
+
+  const chunks = await collect(adapter.stream({ provider: 'commandcode', model: 'claude-opus-4-8', messages: [userMessage('hi')] }))
+  const assembly = assembleChunks(chunks)
+  // The marker keeps the Think row from being empty; the payload is not text.
+  assert.deepEqual(assembly.blocks(), [
+    { type: 'reasoning', text: '[Reasoning redacted]' },
+    { type: 'text', text: 'ok' },
+  ])
+  assert.deepEqual(assembly.replayState?.blocks, [
+    { type: 'reasoning', signature: 'opaque-encrypted-payload', redacted: true },
+    { type: 'text' },
+  ])
+
+  const history: Message = {
+    id: messageId(), role: 'assistant',
+    source: { kind: 'model', provider: 'commandcode', model: 'claude-opus-4-8', replayState: assembly.replayState },
+    content: [{ type: 'reasoning', text: '[Reasoning redacted]' }, { type: 'text', text: 'ok' }],
+  }
+  await collect(adapter.stream({ provider: 'commandcode', model: 'claude-opus-4-8', messages: [userMessage('hi'), history] }))
+  // The first request carried only the user turn; the history rides the second.
+  const assistant = (sent()[1]!.messages as WireMessage[])[1]!
+  // Not `thinking`: the encrypted payload is not signed thinking text.
+  assert.deepEqual(assistant.content, [
+    { type: 'redacted_thinking', data: 'opaque-encrypted-payload' },
+    { type: 'text', text: 'ok' },
+  ])
+})
+
+test('Messages omits a redacted block with no payload', async () => {
+  const { adapter, sent } = messagesAdapter(() => messagesStream('ok'))
+  const history: Message = {
+    id: messageId(), role: 'assistant',
+    source: {
+      kind: 'model', provider: 'commandcode', model: 'claude-opus-4-8',
+      replayState: {
+        response: { protocol: 'messages', headers: {} },
+        // `redacted` without a payload cannot be replayed as either wire shape.
+        blocks: [{ type: 'reasoning', redacted: true }, { type: 'text' }],
+      },
+    },
+    content: [{ type: 'reasoning', text: '[Reasoning redacted]' }, { type: 'text', text: 'ok' }],
+  }
+  await collect(adapter.stream({ provider: 'commandcode', model: 'claude-opus-4-8', messages: [userMessage('hi'), history] }))
+  const assistant = (sent()[0]!.messages as WireMessage[])[1]!
+  // The payload IS the redacted content, so a payload-less entry has nothing
+  // to preserve. Its stored text is the `[Reasoning redacted]` display marker,
+  // and replaying that marker as assistant prose would fabricate history.
+  assert.deepEqual(assistant.content, [
+    { type: 'text', text: 'ok' },
+  ])
+})
+
+for (const protocol of ['cli', 'openai'] as const) {
+  test(`${protocol}: a placeholder-only reasoning block never opens a Think row`, async () => {
+    const events = protocol === 'cli'
+      ? [
+          { type: 'reasoning-start' },
+          { type: 'reasoning-delta', text: '"' },
+          { type: 'reasoning-delta', text: ' "' },
+          { type: 'reasoning-end' },
+          { type: 'text-delta', text: 'ok' },
+          { type: 'finish', finishReason: 'stop' },
+        ]
+      : [
+          { choices: [{ delta: { reasoning_content: '"' } }] },
+          { choices: [{ delta: { reasoning_content: ' "' } }] },
+          { choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] },
+        ]
+    const adapter = makeAdapter({
+      options: () => ({ ...OPENAI_OPTIONS(), protocol }),
+      fetchImpl: fetchReturning(200, events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''), { 'content-type': 'text/event-stream' }),
+    })
+    const chunks = await collect(adapter.stream({ provider: 'commandcode', model: 'm', messages: [userMessage('hi')] }))
+    assert.equal(chunks.some((chunk) => chunk.type === 'block-start' && chunk.blockType === 'reasoning'), false)
+    assert.equal(chunks.some((chunk) => chunk.type === 'reasoning-delta'), false)
+    assert.deepEqual(assembleChunks(chunks).blocks(), [{ type: 'text', text: 'ok' }])
+  })
+
+  test(`${protocol}: a discarded placeholder does not prefix the next reasoning block`, async () => {
+    const events = protocol === 'cli'
+      ? [
+          { type: 'reasoning-start' },
+          { type: 'reasoning-delta', text: '"' },
+          { type: 'reasoning-delta', text: ' "' },
+          { type: 'reasoning-end' },
+          { type: 'reasoning-start' },
+          { type: 'reasoning-delta', text: 'real reasoning' },
+          { type: 'reasoning-end' },
+          { type: 'text-delta', text: 'ok' },
+          { type: 'finish', finishReason: 'stop' },
+        ]
+      : [
+          { choices: [{ delta: { reasoning_content: '"' } }] },
+          { choices: [{ delta: { reasoning_content: ' "' } }] },
+          { choices: [{ delta: { reasoning_content: 'real reasoning' } }] },
+          { choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] },
+        ]
+    const adapter = makeAdapter({
+      options: () => ({ ...OPENAI_OPTIONS(), protocol }),
+      fetchImpl: fetchReturning(200, events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''), { 'content-type': 'text/event-stream' }),
+    })
+    const chunks = await collect(adapter.stream({ provider: 'commandcode', model: 'm', messages: [userMessage('hi')] }))
+    const reasoning = chunks.filter((chunk) => chunk.type === 'reasoning-delta').map((chunk) => chunk.text).join('')
+    assert.equal(reasoning, 'real reasoning')
+    assert.deepEqual(assembleChunks(chunks).blocks(), [
+      { type: 'reasoning', text: 'real reasoning' },
+      { type: 'text', text: 'ok' },
+    ])
+  })
+}
 
 test('a tool-result image rides inside tool_result on Messages, with no extra user turn', async () => {
   const { adapter, sent } = messagesAdapter(() => messagesStream('ok'), {
