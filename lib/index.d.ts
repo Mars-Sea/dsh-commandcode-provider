@@ -55,7 +55,7 @@ declare const DEFAULT_MAX_OUTPUT_TOKENS = 131072;
 type GenerateOptions$1 = Omit<GenerateOptions, 'purpose'> & {
   purpose?: string;
 };
-declare const COMMAND_CODE_CLI_VERSION = "1.96.0";
+declare const COMMAND_CODE_CLI_VERSION = "1.96.1";
 declare const DEFAULT_API_BASE = "https://api.commandcode.ai";
 /**
  * The output budget this bundle asks for, and the ceiling it will never exceed.
@@ -522,8 +522,9 @@ declare class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Comman
    *   neither the ` (CC)` marker nor a `modelNames` override. The settings-page
    *   catalog endpoint and the model-analytics reader need the ORIGINAL name for
    *   their dropdowns/reports, so the custom display name stays confined to the
-   *   model picker (issue #121). Optional so the host's `_provider`-only call
-   *   keeps its shape.
+   *   model picker (issue #121); a name shared by multiple ids gets its
+   *   disambiguating id suffix (issue #149). Optional so the host's
+   *   `_provider`-only call keeps its shape.
    */
   listModels(provider: string, opts?: {
     unfiltered?: boolean;

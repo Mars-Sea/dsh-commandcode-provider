@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.19.10] - 2026-12-09
+
+### Fixed
+
+- **Disambiguate catalog models that share one display name** ([#149](https://github.com/Mars-Sea/dsh-commandcode-provider/issues/149), building on [#150](https://github.com/Mars-Sea/dsh-commandcode-provider/pull/150)). Upstream publishes both `meta/muse-ember-1.1` / `meta/muse-ember-1.1:free` under `"Muse Ember 1.1"` and `subquadratic/subq-savant-1.4` / `subquadratic/subq-savant-1.4:free` under `"SubQ Savant 1.4"`, which previously rendered two identical rows in the model picker. `disambiguatedModelNames()` now trims shared token prefixes and suffixes across each same-name group (with a raw-id fallback on exact token collisions) so paid rows keep their base names while `:free` twins show `(Free)` — e.g. `Muse Ember 1.1 (Free) (CC)`. Disambiguation runs against the whole catalog before plan/visibility filters and applies consistently across `listModels()` (both picker and `catalogNames: true` editor/analytics views) and `resolveModel()`, while custom `modelNames` overrides stay verbatim ([#121](https://github.com/Mars-Sea/dsh-commandcode-provider/issues/121)).
+- **Move the `FREE` promos from paid rows onto their dated `:free` twins** ([#149](https://github.com/Mars-Sea/dsh-commandcode-provider/issues/149), [#151](https://github.com/Mars-Sea/dsh-commandcode-provider/pull/151)). `subquadratic/subq-savant-1.4` reverted to regular paid rates (`$0.10 / $0.50 / $0.01`, no deal), while `subquadratic/subq-savant-1.4:free` (free until `2026-12-13T00:00:00Z`) and `meta/muse-ember-1.1:free` (free until `2026-12-15T00:00:00Z`) now carry the `FREE` badge and expiry bounds in `KNOWN_DEALS`.
+
+### Changed
+
+- **Sync with `command-code@1.96.1` and the 2026-12-09 live catalog.** No route, header or chat-body change. Add `["off", "high"]` selectable reasoning efforts to `xiaomi/mimo-v2.6-flash`, `xiaomi/mimo-v2.6-pro` and `xiaomi/mimo-v2.6-pro-ultraspeed`; add `stealth/crux-alpha:free` (Go, 1M context, text + image, `["off", "high"]`, non-ZDR, undated `FREE` preview); and register `meta/muse-ember-1.1`, `meta/muse-ember-1.1:free` and `subquadratic/subq-savant-1.4:free` across plans, efforts, vision, ZDR, output-token ceilings and vendored model prices.
+
 ## [0.19.9] - 2026-12-08
 
 ### Added
