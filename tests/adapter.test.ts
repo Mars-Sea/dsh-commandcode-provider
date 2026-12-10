@@ -15,6 +15,7 @@ import { brotliCompressSync } from 'node:zlib'
 
 import { requestImageTarget } from '../src/image-request.ts'
 import { resetApiRoutePrefix, usingLegacyApiRoutes } from '../src/api-routes.ts'
+import { CLIENT_CATALOG_EFFORTS } from './catalog-efforts-fixture.ts'
 
 import {
   CommandCodeAdapter,
@@ -7390,6 +7391,63 @@ test('resolveModel() exposes reasoning efforts only for known models', async () 
   assert.equal(without.reasoning, undefined)
 })
 
+test('resolveModel() advertises the SubQ Savant 1.4 effort picker on both ids', async () => {
+  // The user-reported bug: the host builds the effort picker only from
+  // `resolveModel().reasoning`, so a model missing from the snapshot gets no
+  // selector even though `?view=client` serves `reasoningEfforts`. A dedicated
+  // cache path keeps this free of any on-disk catalog.
+  const cachePath = join(tmpdir(), `cc-efforts-${process.pid}-${Date.now()}.json`)
+  try {
+    const adapter = makeAdapter({
+      fetchImpl: fetchReturning(200, JSON.stringify({ object: 'list', data: [] })),
+      options: () => ({
+        apiBase: 'https://api.commandcode.ai',
+        workingDir: '/tmp/project',
+        modelsCachePath: cachePath,
+        requestTimeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
+        streamIdleTimeoutMs: DEFAULT_STREAM_IDLE_TIMEOUT_MS,
+      }),
+    })
+    // The paid row and its dated `:free` twin serve the same three levels in
+    // `?view=client`; both must reach the host, in catalog order.
+    for (const id of ['subquadratic/subq-savant-1.4', 'subquadratic/subq-savant-1.4:free']) {
+      const resolved = await adapter.resolveModel('commandcode', id)
+      assert.deepEqual(
+        resolved.reasoning?.efforts.map((effort) => effort.id),
+        ['low', 'high', 'max'],
+        `${id} must advertise its three selectable efforts`,
+      )
+      assert.deepEqual(resolved.reasoning?.efforts.map((effort) => effort.name), ['low', 'high', 'max'])
+    }
+  } finally {
+    rmSync(cachePath, { force: true })
+  }
+})
+
+test('resolveModel() returns no reasoning for a model with no selectable efforts', async () => {
+  const cachePath = join(tmpdir(), `cc-no-efforts-${process.pid}-${Date.now()}.json`)
+  try {
+    const adapter = makeAdapter({
+      fetchImpl: fetchReturning(200, JSON.stringify({ object: 'list', data: [] })),
+      options: () => ({
+        apiBase: 'https://api.commandcode.ai',
+        workingDir: '/tmp/project',
+        modelsCachePath: cachePath,
+        requestTimeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
+        streamIdleTimeoutMs: DEFAULT_STREAM_IDLE_TIMEOUT_MS,
+      }),
+    })
+    // Flint 1.1 reasons automatically (`reasoning: true`) but the catalog serves
+    // `reasoningEfforts: null`, so the host must get NO effort picker: the field
+    // stays absent rather than an empty list.
+    const resolved = await adapter.resolveModel('commandcode', 'recursive/flint-v1.1:free')
+    assert.equal(resolved.reasoning, undefined)
+    assert.equal(Object.hasOwn(resolved, 'reasoning'), false)
+  } finally {
+    rmSync(cachePath, { force: true })
+  }
+})
+
 // ---------------------------------------------------------------------------
 // Small pure helpers
 // ---------------------------------------------------------------------------
@@ -7634,6 +7692,41 @@ test('known thinking snapshot covers reasoning models without effort levels', ()
   assert.ok(!KNOWN_THINKING_MODELS.has('claude-opus-5'))
   assert.ok(!KNOWN_THINKING_MODELS.has('deepseek/deepseek-v4-flash'))
   assert.ok(!KNOWN_THINKING_MODELS.has('xiaomi/mimo-v2.5'))
+})
+
+test('every catalog-served effort list is mirrored by the snapshot (2026-12-10 client catalog)', () => {
+  // The guard for the SubQ Savant 1.4 report: KNOWN_EFFORTS is hand-synced, so
+  // each row `?view=client` serves `reasoningEfforts` for must either be
+  // mirrored exactly (same levels, same order) or be a retired `hidden` row
+  // that stays out of the picker-facing map. The fixture is the captured
+  // catalog reduced to id / reasoningEfforts / hidden
+  // (tests/catalog-efforts-fixture.ts).
+  assert.equal(CLIENT_CATALOG_EFFORTS.length, 135, 'fixture must hold the full client view')
+  assert.equal(CLIENT_CATALOG_EFFORTS.filter((row) => row.reasoningEfforts !== null).length, 99)
+  assert.equal(CLIENT_CATALOG_EFFORTS.filter((row) => row.hidden === true).length, 20)
+  const sameLevels = (known: readonly string[] | undefined, served: readonly string[]): boolean =>
+    known !== undefined && known.length === served.length && known.every((level, index) => level === served[index])
+  const mismatches: string[] = []
+  for (const row of CLIENT_CATALOG_EFFORTS) {
+    const served = row.reasoningEfforts
+    if (served === null || served.length === 0) continue
+    const known = KNOWN_EFFORTS[row.id]
+    if (sameLevels(known, served)) continue
+    // A hidden row is retired: absent from the default catalog view the adapter
+    // fetches, so the snapshot deliberately keeps it out. An entry would only
+    // give `resolveModel()` efforts for a model the picker cannot list.
+    if (row.hidden === true && known === undefined) continue
+    mismatches.push(`${row.id}: catalog ${JSON.stringify(served)}, snapshot ${JSON.stringify(known)}${row.hidden === true ? ' (hidden)' : ''}`)
+  }
+  assert.deepEqual(mismatches, [])
+})
+
+test('the effort and automatic-thinking snapshots stay disjoint', () => {
+  // KNOWN_EFFORTS is for selectable levels, KNOWN_THINKING_MODELS for models
+  // that think automatically with no selectable levels. An id in both would
+  // advertise a picker and an auto-reasoning model at once.
+  const overlap = [...KNOWN_THINKING_MODELS].filter((id) => KNOWN_EFFORTS[id] !== undefined)
+  assert.deepEqual(overlap, [])
 })
 
 test('Messages-only snapshot covers the Claude family and stays forward-compatible', () => {

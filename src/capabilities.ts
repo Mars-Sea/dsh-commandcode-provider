@@ -197,6 +197,18 @@
  * `low/high/max`, `zdr:true`, free until `2026-12-13T00:00:00Z`, 2,000
  * req/day).
  *
+ * The 2026-12-10 check re-reads `?view=client` (135 rows, 99 serving
+ * `reasoningEfforts`) against the effort snapshot and finds it exact for every
+ * selectable row: all 91 rows that are both served and non-hidden are in
+ * `KNOWN_EFFORTS` with identical levels (order included), and the 8 served rows
+ * missing from it are exactly the retired `hidden` ones listed at that map.
+ * Nothing changes: no table, comment or count moves, and `MODEL_OUTPUT_TOKEN_LIMITS`
+ * keeps its 97 rows. The one ZDR disagreement is a source difference rather
+ * than a sync miss: `subquadratic/subq-savant-1.4` stays in
+ * `KNOWN_NON_ZDR_MODELS` because the 1.96.1 artifact's `modelSupportsZdr` set
+ * still names it while `?view=client` now serves `zdr:true` for the paid row
+ * and its `:free` twin.
+ *
  * Ported from pi-commandcode-provider (MIT); originally part of src/adapter.ts
  * and split out so upstream syncs stay reviewable.
  */
@@ -220,6 +232,24 @@ export const KNOWN_EFFORTS: Readonly<Record<string, readonly string[]>> = {
   // 'reasoning_effort' for them, so the picker must not offer a selector. Do
   // NOT add entries from the OAuth provider tables (anthropic/openai) - only
   // the Provider-API table is authoritative for this plugin's route.
+  //
+  // Hidden rows stay out. The 2026-12-10 `?view=client` catalog marks 20 rows
+  // `hidden`, and 8 of those still carry a `reasoningEfforts` list:
+  // `MiniMaxAI/MiniMax-M3-Free`, `minimax/minimax-m3.1-flash:free`,
+  // `minimax/minimax-m3-free`, `stepfun/Step-5-Preview`,
+  // `thinkingmachines/inkling-2-small:free`, `stealth/crouton-alpha`,
+  // `reflection/beam:free` and `inclusionai/ling-3.1-flash-1019:free` (three,
+  // five, three, three, four, five, five and three levels). They stay out: a
+  // hidden row is retired, so it is absent from the default catalog view the
+  // adapter actually fetches (`/provider/v1/models`, 115 rows, zero of these
+  // eight) and from the pricing page, the models docs page and the plan pages,
+  // and the picker never lists it. An entry would only hand `resolveModel()`
+  // an effort list for a model no user can select. That is the same retirement
+  // rule that removed Beam 1.0, Crouton Alpha, Inkling 2 Small `:free`, Ling
+  // 1019 `:free`, MiniMax M3.1 Flash `:free` and Step-5 Preview from this map
+  // in earlier checks. The result is exact: 91 of the 99 served rows are in
+  // this map, the other 8 are precisely the hidden ones, and the levels of
+  // those 91 match `?view=client` exactly, order included.
   //
   // `off` is NOT a strength: it is the DeepSeek family's "do not think" level
   // (command-code@1.73.3), and the official CLI sends it verbatim as
