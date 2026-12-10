@@ -234,6 +234,24 @@ test('自动刷新会合并刚刚读到的结果，显式刷新永远重新去�
   controller.dispose()
 })
 
+test('refresh forwards browser local-midnight UTC ISO timestamp to report()', async () => {
+  const seen: Array<string | undefined> = []
+  const remote: UsageRemote = {
+    report: async (todaySince?: string) => {
+      seen.push(todaySince)
+      return { ok: true, value: makeReport() }
+    },
+    models: async () => ({ ok: false, error: { message: 'unused' } }),
+  }
+  const controller = new CommandCodeUsageController(remote)
+  await controller.refresh()
+  assert.equal(seen.length, 1)
+  const expected = new Date(new Date().getFullYear(), new Date().getMonth(), new Date().getDate()).toISOString()
+  assert.equal(seen[0], expected)
+  assert.match(seen[0] ?? '', /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
+  controller.dispose()
+})
+
 test('usage card fetches Host facts without browser credentials and keeps manual retry available', async () => {
   let calls = 0
   const controller = new CommandCodeUsageController({ models: async () => ({ ok: true, value: { models: [] } }), report: async () => {
@@ -319,4 +337,3 @@ test('部分端点失败的报告仍算待复检，重试窗口按 30 秒计', a
   assert.equal(calls, 2, '窗口过后重试一次')
   controller.dispose()
 })
-

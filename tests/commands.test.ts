@@ -447,3 +447,44 @@ test('credit ratios require both balances and print exactly one percent sign', a
     }
   }
 })
+
+test('renders today usage section in zh and en when todayUsage is present', async () => {
+  const todayStart = Date.parse('2026-12-09T16:00:00.000Z')
+  const report = {
+    failures: [],
+    todayUsage: {
+      totalCount: 6,
+      completedCount: 6,
+      failedCount: 0,
+      totalCost: 0.2631,
+      totalCredits: 0.26,
+      totalTokensIn: 3_380_000,
+      totalTokensOut: 64_000,
+      successRate: 100,
+      periodBasis: 'billing-period',
+      periodStart: todayStart,
+    },
+    usage: {
+      totalCount: 42,
+      completedCount: 41,
+      failedCount: 1,
+      totalCost: 12.5,
+      totalCredits: 12.5,
+      totalTokensIn: 10_000_000,
+      totalTokensOut: 500_000,
+      successRate: 97.6,
+      periodBasis: 'billing-period',
+    },
+  }
+  for (const [locale, heading] of [['zh', '今日用量'], ['en', 'Today']] as const) {
+    const def = commandDefinition({
+      adapter: { getUsage: async () => report } as unknown as CommandCodeAdapter,
+      getLocale: () => locale,
+    })
+    const result = await invoke(def, '')
+    assert.equal(result.kind, 'success')
+    assert.ok(result.text.includes(heading), `expected ${heading} in ${locale} output`) 
+    assert.match(result.text, /\$0\.2631/)
+    assert.match(result.text, /3\.4M/)
+  }
+})

@@ -800,3 +800,50 @@ test('启动者先卸载时可见性监听也必须解绑，任意卸载顺序�
   assert.equal(unsubscribes, 1, '任意卸载顺序都必须解绑一次')
   resetPanelAutoRefresh()
 })
+
+test('todayUsage projects todayStats, footer summary, hover row, and bilingual labels', () => {
+  const todayStart = Date.parse('2026-12-09T16:00:00.000Z')
+  const report: CommandCodeUsageReport = {
+    failures: [],
+    credits: CREDITS,
+    plan: { planId: 'individual-pro', name: 'Pro', status: 'active', monthlyCredits: 60, currentPeriodEnd: 0 },
+    todayUsage: {
+      totalCount: 60,
+      completedCount: 60,
+      failedCount: 0,
+      totalCost: 0.2631,
+      totalCredits: 0.26,
+      totalTokensIn: 3_380_000,
+      totalTokensOut: 64_000,
+      successRate: 100,
+      periodBasis: 'billing-period',
+      periodStart: todayStart,
+    },
+    usage: {
+      totalCount: 120,
+      completedCount: 119,
+      failedCount: 1,
+      totalCost: 12.34,
+      totalCredits: 12.34,
+      totalTokensIn: 10_000_000,
+      totalTokensOut: 500_000,
+      successRate: 99.2,
+      periodBasis: 'billing-period',
+    },
+  }
+  const en = buildPanelView({ usage: usage({ report: { accounts: [entry({ report })] } }), apiKeyConfigured: true })
+  assert.equal(en.todaySummary, '$0.26 · 3.4M')
+  assert.equal(en.todayCost, '$0.26')
+  assert.equal(en.todayTokens, '3.4M tok')
+  assert.deepEqual(en.footRows.map((row) => row.label), ['fiveHourShort', 'weeklyShort', 'monthly', 'today', 'spend'])
+  assert.equal(en.footRows.find((row) => row.label === 'today')?.value, '$0.26 · 3.4M')
+  assert.match(en.footTitle, /Today \$0\.26 · 3\.4M/)
+  assert.equal(en.selected?.todayStats.find((stat) => stat.label === 'spend')?.value, '$0.2631')
+  assert.equal(en.selected?.todayStats.find((stat) => stat.label === 'tokens')?.value, '3.4M')
+  assert.match(en.selected?.todayPeriod ?? '', /^Official today summary/)
+
+  const zh = buildPanelView({ usage: usage({ report: { accounts: [entry({ report })] } }), apiKeyConfigured: true, t: (key) => PANEL_COPY_ZH[key] })
+  assert.equal(zh.footRows.find((row) => row.label === 'today')?.labelText, '今日')
+  assert.match(zh.footTitle, /今日 \$0\.26 · 3\.4M/)
+  assert.match(zh.selected?.todayPeriod ?? '', /^官方今日汇总/)
+})

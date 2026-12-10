@@ -19,6 +19,7 @@ import type { AnalyticsQuery, AnalyticsReport } from '../analytics-wire.ts'
 import type { CommandCodeProbeResult } from '../service-probe-wire.ts'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import { readableErrorText } from '../readable-error.ts'
+import { localDayStartIso } from '../wire-shared.ts'
 export { compactCountTitle, formatCompactCount, formatMoney, formatMoneyExact, formatTokensCompact, formatSuccessRate, windowRatio, formatResetAt } from '../display-format.ts'
 
 /**
@@ -30,7 +31,7 @@ export { compactCountTitle, formatCompactCount, formatMoney, formatMoneyExact, f
  */
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface TypertRemoteMap {
-    'commandcode/report': () => Promise<RemoteResult<CommandCodeAccountsReport>>
+    'commandcode/report': (todaySince?: string) => Promise<RemoteResult<CommandCodeAccountsReport>>
     'commandcode/models': () => Promise<RemoteResult<CommandCodeCatalog>>
     'commandcode/prices': () => Promise<RemoteResult<CommandCodePriceTable>>
     'commandcode/analytics': (query: AnalyticsQuery) => Promise<RemoteResult<AnalyticsReport>>
@@ -38,7 +39,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
   }
   interface TypertRemoteNamespaceMap {
     commandcode: Partial<EnrollmentRemote> & AnalyticsRemote & {
-      report: () => Promise<RemoteResult<CommandCodeAccountsReport>>
+      report: (todaySince?: string) => Promise<RemoteResult<CommandCodeAccountsReport>>
       models: () => Promise<RemoteResult<CommandCodeCatalog>>
       /**
        * Optional because the Host half and this browser bundle can be a
@@ -64,7 +65,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
 
 /** The narrow slice of the mounted Remote this controller calls. */
 export interface UsageRemote {
-  report(): Promise<
+  report(todaySince?: string): Promise<
     | { ok: true; value: CommandCodeAccountsReport }
     | { ok: false; error: { message: string } }
   >
@@ -217,7 +218,7 @@ export class CommandCodeUsageController {
     this.current = { ...this.current, status: 'loading', error: undefined }
     this.publish()
     try {
-      const response = await this.remote.report()
+      const response = await this.remote.report(localDayStartIso())
       if (this.disposed || generation !== this.generation) return
       if (response.ok) {
         const fetchedAt = Date.now()

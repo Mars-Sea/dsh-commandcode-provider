@@ -23,6 +23,19 @@ export const REMOTE_SERVICE = 'commandcodeUsage'
 /** The wire namespace all Command Code endpoints share. */
 export const REMOTE_NAMESPACE = 'commandcode'
 
+/** Strict UTC ISO-8601 datetime (`Z`) accepted by `/v1/usage/summary?since=`. */
+const UTC_ISO_DATETIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/
+
+/** Whether a value is a UTC ISO-8601 datetime string ending in `Z`. */
+export function isUtcIsoDatetime(value: unknown): value is string {
+  return typeof value === 'string' && UTC_ISO_DATETIME_RE.test(value) && Number.isFinite(Date.parse(value))
+}
+
+/** Local calendar midnight (00:00:00) converted to the UTC ISO-8601 `Z` string `/v1/usage/summary?since=` requires. */
+export function localDayStartIso(now: Date = new Date()): string {
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString()
+}
+
 /** The read/validate helpers one boundary codec needs. */
 export interface BoundaryValidator {
   /** Reject one boundary value with a field-naming error. */

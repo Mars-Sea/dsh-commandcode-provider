@@ -112,6 +112,24 @@ function renderReport(report: CommandCodeUsageReport, locale: LocaleId, title?: 
       .replace('{period}', period), '')
   }
 
+  if (report.todayUsage) {
+    const u = report.todayUsage
+    lines.push(
+      commandCopy(locale, 'todayUsageHeader'),
+      commandCopy(locale, 'requestsLine')
+        .replace('{n}', String(u.totalCount))
+        .replace('{f}', String(u.failedCount))
+        .replace('{r}', successRateText(u.successRate)),
+      commandCopy(locale, 'costLine')
+        .replace('{money}', money(u.totalCost))
+        .replace('{credits}', moneyShort(u.totalCredits)),
+      commandCopy(locale, 'tokensLine')
+        .replace('{in}', tokensCompact(u.totalTokensIn))
+        .replace('{out}', tokensCompact(u.totalTokensOut)),
+      '',
+    )
+  }
+
   if (report.usage) {
     const u = report.usage
     lines.push(
@@ -176,7 +194,7 @@ function renderReport(report: CommandCodeUsageReport, locale: LocaleId, title?: 
   if (report.failures.length > 0) {
     lines.push(commandCopy(locale, 'partialFailures').replace('{list}', report.failures.join('; ')), '')
   }
-  if (!report.account && !report.usage && !report.credits) {
+  if (!report.account && !report.usage && !report.todayUsage && !report.credits) {
     lines.push(commandCopy(locale, 'noData'), '')
   }
 

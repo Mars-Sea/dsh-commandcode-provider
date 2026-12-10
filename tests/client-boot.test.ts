@@ -288,7 +288,10 @@ async function boot(
     inject(name: string, fn: () => void) {
       if (declaredSlots.has(name)) fn()
     },
-    register(options: { id?: string; key?: string; name: string; locale?: string; inject?: () => object }, _component: unknown) {
+    entries(name: string) {
+      return registered.get(name) ?? []
+    },
+    register(options: { id?: string; key?: string; name: string; locale?: string; store?: unknown; inject?: () => object }, _component: unknown) {
       record(options)
       return () => {}
     },
@@ -713,4 +716,25 @@ test('导航图标：通过宿主 settings.section.icon 按 section id 注册', 
   assert.ok(glyph !== undefined, 'declared slot must be registered')
   assert.equal(glyph.id, 'commandcode', 'keyed by the section id the shell filters on')
 
+})
+
+test('the footer card opens Command Code settings directly when sidebar.settings exposes openSection', async () => {
+  const openedSections: string[] = []
+  const { registered, selectedPanels } = await boot()
+  registered.set('sidebar.settings', [{
+    name: 'sidebar.settings',
+    store: {
+      create: () => ({
+        actions: {
+          openSection: (id: string) => { openedSections.push(id) },
+        },
+      }),
+    },
+  } as unknown as { name: string; id?: string; key?: string; locale?: string; inject?: () => object }])
+  const footer = registered.get('commandcode-panel')?.find((entry) => entry.name === 'sidebar.footer.action')
+  assert.ok(footer?.inject)
+  const face = footer.inject() as { open: () => void }
+  face.open()
+  assert.deepEqual(openedSections, ['commandcode'])
+  assert.deepEqual(selectedPanels, [], 'opening settings directly must not switch the center panel')
 })

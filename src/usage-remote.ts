@@ -56,7 +56,7 @@ export interface CommandCodeUsageDeps<C extends CommandCodeConnectionOptions = C
    * programmatic setups, the service falls back to a single default-account
    * entry around `adapter.getUsage()`.
    */
-  reports?: () => Promise<CommandCodeAccountsReport>
+  reports?: (todaySince?: string) => Promise<CommandCodeAccountsReport>
   /**
    * Model-catalog source for the settings page's model editors. Absent, the
    * `models` endpoint answers an empty list — the page's editors degrade to
@@ -122,9 +122,9 @@ export class CommandCodeUsageService<C extends CommandCodeConnectionOptions = Co
    * `report.failures`); throws `MISSING_CREDENTIAL` when no key resolves, which
    * the Gateway folds into the failure branch the page renders as a hint.
    */
-  async report(): Promise<CommandCodeAccountsReport> {
-    if (this.deps.reports !== undefined) return this.deps.reports()
-    const report = await this.deps.adapter.getUsage()
+  async report(todaySince?: string): Promise<CommandCodeAccountsReport> {
+    if (this.deps.reports !== undefined) return this.deps.reports(todaySince)
+    const report = await this.deps.adapter.getUsage(undefined, undefined, { todaySince })
     return {
       accounts: [{
         id: 'default',

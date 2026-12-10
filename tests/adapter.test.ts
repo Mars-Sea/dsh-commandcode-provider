@@ -8913,6 +8913,7 @@ test('stream() drops a Retry-After above the policy cap so normal mode keeps ret
 test('getUsage() 固定组织范围并等订阅账期，再读取官方汇总', async () => {
   const start = '2026-09-30T16:00:00.000Z'
   const end = '2026-10-31T16:00:00.000Z'
+  const todayStart = '2026-10-15T16:00:00.000Z'
   const orgId = 'org /+&测试'
   const calls: URL[] = []
   let subscriptionRead = false
@@ -8929,18 +8930,28 @@ test('getUsage() 固定组织范围并等订阅账期，再读取官方汇总', 
     }
     assert.equal(url.pathname, '/v1/usage/summary')
     assert.equal(subscriptionRead, true)
-    assert.equal(url.searchParams.get('since'), start)
+    const since = url.searchParams.get('since')
+    if (since === todayStart) {
+      return Response.json({ totalCount: 3, completedCount: 3, failedCount: 0, totalCost: 0.42, totalCredits: 0.42, totalTokensIn: 500_000, totalTokensOut: 12_000, successRate: 100, periodBasis: 'billing-period', periodStart: todayStart })
+    }
+    assert.equal(since, start)
     return Response.json({ totalCount: 7, completedCount: 5, failedCount: 2, totalCost: 1.25, periodBasis: 'billing-period', periodStart: start })
   }) as typeof fetch })
-  const report = await adapter.getUsage('user_test_key')
+  const report = await adapter.getUsage('user_test_key', undefined, { todaySince: todayStart })
   assert.equal(report.failures.length, 0)
-  assert.equal(calls.length, 4)
+  assert.equal(calls.length, 5)
   assert.equal(calls[0]?.pathname, '/v1/whoami')
   assert.equal(calls[3]?.pathname, '/v1/usage/summary')
+  assert.equal(calls[4]?.pathname, '/v1/usage/summary')
   assert.equal(report.plan?.currentPeriodStart, Date.parse(start))
   assert.equal(report.plan?.currentPeriodEnd, Date.parse(end))
   assert.equal(report.usage?.periodStart, Date.parse(start))
   assert.equal(report.usage?.totalCount, 7)
+  assert.equal(report.todayUsage?.periodStart, Date.parse(todayStart))
+  assert.equal(report.todayUsage?.totalCount, 3)
+  assert.equal(report.todayUsage?.totalCost, 0.42)
+  assert.equal(report.todayUsage?.totalTokensIn, 500_000)
+  assert.equal(report.todayUsage?.totalTokensOut, 12_000)
 })
 
 test('用量卡片与选择器共享同一份账户事实，但用量汇总必须每次重读', async () => {
@@ -8970,9 +8981,9 @@ test('用量卡片与选择器共享同一份账户事实，但用量汇总必�
   assert.equal(first.usage?.totalCount, 1)
   assert.equal(first.plan?.name, 'Go')
   const afterCard = calls.length
-  assert.equal(afterCard, 4)
+  assert.equal(afterCard, 5)
   assert.deepEqual(calls.map((call) => call.path).sort(), [
-    '/v1/billing/credits', '/v1/billing/subscriptions', '/v1/usage/summary', '/v1/whoami',
+    '/v1/billing/credits', '/v1/billing/subscriptions', '/v1/usage/summary', '/v1/usage/summary', '/v1/whoami',
   ])
 
   // 选择器的套餐过滤：卡片刚读过的身份与订阅事实直接复用。
@@ -8983,64 +8994,102 @@ test('用量卡片与选择器共享同一份账户事实，但用量汇总必�
 
   // 卡片再刷新：身份与套餐事实可以复用，用量汇总必须重新发出。
   const second = await adapter.getUsage('user_test_key')
-  assert.equal(second.usage?.totalCount, 2, '用量汇总不能回放上一次的响应')
+  assert.equal(second.usage?.totalCount, 3, '用量汇总不能回放上一次的响应')
   const usageCalls = calls.filter((call) => call.path === '/v1/usage/summary')
-  assert.equal(usageCalls.length, 2)
+  assert.equal(usageCalls.length, 4)
 })
 
 test('getUsage() 个人账号使用毫秒账期，不附带组织参数或重算自然月', async () => {
   const start = Date.parse('2026-09-19T10:15:00Z')
+  const todayStart = '2026-09-25T16:00:00.000Z'
   const adapter = makeAdapter({ fetchImpl: (async input => {
     const url = new URL(String(input))
     assert.equal(url.searchParams.has('orgId'), false)
     if (url.pathname === '/v1/whoami') return Response.json({ user: { id: 'u1' }, org: null })
     if (url.pathname === '/v1/billing/subscriptions') return Response.json({ data: { currentPeriodStart: start } })
     if (url.pathname === '/v1/billing/credits') return Response.json({ credits: { monthlyCredits: 0 } })
+    if (url.searchParams.get('since') === todayStart) {
+      // 服务端忽略 since 并回显不同起点时，绝不能把整月数据误标为今日用量。
+      return Response.json({ totalCount: 99, totalCost: 88, periodStart: '2026-09-20T00:00:00Z', periodBasis: 'billing-period' })
+    }
     assert.equal(url.searchParams.get('since'), String(start))
     // 统计范围只认服务端返回值，不把请求的 since 填充成确认事实。
     return Response.json({ periodStart: '2026-09-20T00:00:00Z', periodBasis: 'custom' })
   }) as typeof fetch })
-  const report = await adapter.getUsage('user_test_key')
+  const report = await adapter.getUsage('user_test_key', undefined, { todaySince: todayStart })
   assert.equal(report.plan?.currentPeriodStart, start)
   assert.equal(report.usage?.periodStart, Date.parse('2026-09-20T00:00:00Z'))
   assert.equal(report.usage?.periodBasis, 'custom')
+  assert.equal(report.todayUsage, undefined, 'periodStart 与今日零点不一致时必须丢弃今日汇总')
 })
 
 test('getUsage() 订阅失败仍按同一组织读取汇总，不编造账期', async () => {
+  const todayStart = '2026-10-15T16:00:00.000Z'
   const adapter = makeAdapter({ fetchImpl: (async input => {
     const url = new URL(String(input))
     if (url.pathname === '/v1/whoami') return Response.json({ org: { id: 'org-1' } })
     assert.equal(url.searchParams.get('orgId'), 'org-1')
     if (url.pathname === '/v1/billing/subscriptions') return new Response('{}', { status: 503 })
     if (url.pathname === '/v1/billing/credits') return Response.json({ credits: { monthlyCredits: 10, planId: 'individual-go' } })
+    if (url.searchParams.get('since') === todayStart) {
+      return Response.json({ totalCount: 1, totalCost: 0.05, periodStart: todayStart })
+    }
     assert.equal(url.searchParams.has('since'), false)
     return Response.json({ totalCount: 3 })
   }) as typeof fetch })
-  const report = await adapter.getUsage('user_test_key')
+  const report = await adapter.getUsage('user_test_key', undefined, { todaySince: todayStart })
   assert.equal(report.blocked, undefined)
   assert.equal(report.failures.length, 1)
   assert.equal(report.usage?.totalCount, 3)
   assert.equal(report.usage?.periodBasis, 'unreported')
   assert.equal(report.usage?.periodStart, undefined)
+  assert.equal(report.todayUsage?.totalCount, 1)
+  assert.equal(report.todayUsage?.totalCost, 0.05)
   assert.equal(report.plan?.currentPeriodStart, undefined)
   assert.equal(report.plan?.name, 'Go')
 })
 
 test('getUsage() 缺失或无效账期不传 since，不把未知统计起点变成零', async () => {
+  const todayStart = '2026-10-15T16:00:00.000Z'
   for (const start of [undefined, null, '', '不是日期', 0, -1, 9e99]) {
     const adapter = makeAdapter({ fetchImpl: (async input => {
       const url = new URL(String(input))
       if (url.pathname === '/v1/whoami') return Response.json({ user: { id: 'u1' } })
       if (url.pathname === '/v1/billing/subscriptions') return Response.json({ data: { currentPeriodStart: start } })
       if (url.pathname === '/v1/billing/credits') return Response.json({})
+      if (url.searchParams.get('since') === todayStart) return Response.json({ periodStart: start })
       assert.equal(url.searchParams.has('since'), false)
       return Response.json({ periodStart: start })
     }) as typeof fetch })
-    const report = await adapter.getUsage('user_test_key')
+    const report = await adapter.getUsage('user_test_key', undefined, { todaySince: todayStart })
     assert.equal(report.failures.length, 0)
     assert.equal(Object.hasOwn(report.usage!, 'periodStart'), false)
+    assert.equal(report.todayUsage, undefined)
     assert.equal(Object.hasOwn(report.plan!, 'currentPeriodStart'), false)
   }
+})
+
+test('getUsage() 今日汇总独立降级，且仅接受 UTC Z 格式的自定义 todaySince', async () => {
+  const seenTodaySince: string[] = []
+  const adapter = makeAdapter({ fetchImpl: (async input => {
+    const url = new URL(String(input))
+    if (url.pathname === '/v1/whoami') return Response.json({ user: { id: 'u1' } })
+    if (url.pathname === '/v1/billing/subscriptions') return Response.json({ data: { planId: 'individual-pro', status: 'active' } })
+    if (url.pathname === '/v1/billing/credits') return Response.json({ credits: { monthlyCredits: 10, purchasedCredits: 0, freeCredits: 0 } })
+    const since = url.searchParams.get('since')
+    if (since !== null) {
+      seenTodaySince.push(since)
+      return new Response('unavailable', { status: 503 })
+    }
+    return Response.json({ totalCount: 12, totalCost: 2.5 })
+  }) as typeof fetch })
+  // 非 Z 结尾偏移字符串必须被拒绝并退回本地零点的 UTC ISO 字符串。
+  const report = await adapter.getUsage('user_test_key', undefined, { todaySince: '2026-10-15T00:00:00+08:00' })
+  assert.equal(report.blocked, undefined)
+  assert.equal(report.usage?.totalCount, 12)
+  assert.equal(report.todayUsage, undefined)
+  assert.equal(report.failures.length, 1)
+  assert.ok(seenTodaySince.length >= 1 && seenTodaySince.every((value) => value.endsWith('Z')))
 })
 
 test('getUsage() classifies an all-401 run as an invalid key', async () => {
@@ -9049,7 +9098,7 @@ test('getUsage() classifies an all-401 run as an invalid key', async () => {
   assert.equal(report.blocked, 'invalid-key')
   assert.equal(report.account, undefined)
   assert.equal(report.usage, undefined)
-  assert.equal(report.failures.length, 4)
+  assert.equal(report.failures.length, 5)
 })
 
 test('getUsage() classifies an all-5xx run as service unavailable', async () => {
@@ -9069,7 +9118,7 @@ test('getUsage() classifies an all-transport-failure run as network', async () =
   // The endpoint messages ARE the diagnosis: one 'network' verdict also covers
   // an unparseable API base and a per-request timeout, so the card renders
   // these rather than only the generic "check your connection" hint.
-  assert.equal(report.failures.length, 4)
+  assert.equal(report.failures.length, 5)
   assert.match(report.failures[0] ?? '', /^\/v1\/whoami: fetch failed；目标 https:\/\/api\.commandcode\.ai$/)
 })
 
@@ -9082,7 +9131,7 @@ test('getUsage() names the transport cause when nothing answers the port', async
   })
   const report = await adapter.getUsage('user_test_key')
   assert.equal(report.blocked, 'network')
-  assert.equal(report.failures.length, 4)
+  assert.equal(report.failures.length, 5)
   for (const failure of report.failures) {
     // 反代换端口/未启动与 API 故障的区别就在这一句里：原因 + 目标主机:端口。
     assert.match(failure, /；连接被拒绝（ECONNREFUSED）；目标 https:\/\/api\.commandcode\.ai$/)
@@ -9111,7 +9160,7 @@ test('getUsage() asks for identity encoding when a host would otherwise pass raw
   assert.equal(report.account?.name, 'A')
   assert.equal(report.plan?.name, 'Go')
   assert.equal(report.failures.length, 0)
-  assert.deepEqual(calls.sort(), ['/v1/billing/credits', '/v1/billing/subscriptions', '/v1/usage/summary', '/v1/whoami'])
+  assert.deepEqual(calls.sort(), ['/v1/billing/credits', '/v1/billing/subscriptions', '/v1/usage/summary', '/v1/usage/summary', '/v1/whoami'])
 })
 
 test('getUsage() classifies HTTP 200 with unreadable bodies as invalid-response', async () => {
@@ -9121,7 +9170,7 @@ test('getUsage() classifies HTTP 200 with unreadable bodies as invalid-response'
   })
   const report = await adapter.getUsage('user_test_key')
   assert.equal(report.blocked, 'invalid-response')
-  assert.equal(report.failures.length, 4)
+  assert.equal(report.failures.length, 5)
   assert.ok(report.failures.every((failure) => failure.includes('HTTP 200') && failure.includes('结构化数据解析失败')))
 })
 
@@ -9138,7 +9187,7 @@ test('getUsage() distinguishes an interrupted HTTP 200 body and preserves safe c
   })
   const report = await adapter.getUsage('user_test_key')
   assert.equal(report.blocked, 'invalid-response')
-  assert.equal(report.failures.length, 4)
+  assert.equal(report.failures.length, 5)
   for (const failure of report.failures) {
     assert.match(failure, /HTTP 200.*响应正文读取中断/)
     assert.match(failure, /TypeError.*ECONNRESET/)
@@ -9164,7 +9213,7 @@ test('getUsage() reports a body timeout after HTTP 200 without blaming JSON pars
     const report = await adapter.getUsage('user_test_key')
     assert.ok(Date.now() - started < 2_000)
     assert.equal(report.blocked, 'invalid-response')
-    assert.equal(report.failures.length, 4)
+    assert.equal(report.failures.length, 5)
     assert.ok(report.failures.every((failure) => /HTTP 200.*读取响应正文超时.*TimeoutError/.test(failure)))
     assert.ok(report.failures.every((failure) => !failure.includes('SyntaxError')))
   } finally {
@@ -9276,7 +9325,7 @@ test('getUsage() holds the account endpoints to the connection request budget, n
   const elapsed = Date.now() - started
   assert.ok(elapsed < 2_000, `the account fetch honored requestTimeoutMs (took ${elapsed}ms)`)
   assert.equal(report.blocked, 'network')
-  assert.equal(report.failures.length, 4)
+  assert.equal(report.failures.length, 5)
 })
 
 test('getUsage() leaves partial failures unclassified', async () => {
@@ -9292,7 +9341,7 @@ test('getUsage() leaves partial failures unclassified', async () => {
   const report = await adapter.getUsage('user_test_key')
   assert.equal(report.blocked, undefined)
   assert.notEqual(report.account, undefined)
-  assert.equal(report.failures.length, 3)
+  assert.equal(report.failures.length, 4)
 })
 
 // Terminal events are not proof that the model produced a usable answer.

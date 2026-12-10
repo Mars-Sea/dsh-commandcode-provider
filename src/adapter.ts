@@ -72,6 +72,7 @@ import { openRequestTiming, type RequestTiming, type RequestTimingSink } from '.
 import { THROTTLED_CODE } from './transient-retry.ts'
 import { isRecord, numberValue, stringValue, recordOrEmpty } from './wire-guards.ts'
 import { apiRoute, fallBackToLegacyApiRoutes } from './api-routes.ts'
+import { isUtcIsoDatetime, localDayStartIso } from './wire-shared.ts'
 
 import {
   KNOWN_EFFORTS,
@@ -1949,12 +1950,14 @@ interface CommandCodePlan {
 export type UsageBlockReason = 'invalid-key' | 'service-unavailable' | 'invalid-response' | 'network'
 
 /** Account endpoints fetched by one `getUsage()` run (see the classification there). */
-const USAGE_ENDPOINT_COUNT = 4
+const USAGE_ENDPOINT_COUNT = 5
 
 /** Everything the usage endpoints report, fetched together. */
 export interface CommandCodeUsageReport {
   account?: CommandCodeAccount
   usage?: CommandCodeUsage
+  /** Official today-so-far summary (`[local 00:00, now)`); omitted when unconfirmed. */
+  todayUsage?: CommandCodeUsage
   credits?: CommandCodeCredits
   plan?: CommandCodePlan
   /** Endpoint failures degrade the report instead of failing it. */
@@ -2170,9 +2173,9 @@ function classifyTotalFailure(
   failures: readonly string[],
   failed: readonly UsageEndpointFailure[],
 ): UsageBlockReason | undefined {
-  // Four endpoints are fetched (whoami, usage/summary, billing/credits,
-  // billing/subscriptions; the last may carry an orgId query, so the
-  // classification counts endpoints, not paths).
+  // Five endpoints are fetched (whoami, billing/credits, billing/subscriptions,
+  // billing-period usage/summary, and today's usage/summary; queries vary, so
+  // the classification counts endpoints, not paths).
   if (failures.length !== USAGE_ENDPOINT_COUNT) return undefined
   if (failed.every((item) => item.kind === 'http' && item.status === 401)) {
     return 'invalid-key'
@@ -3614,7 +3617,11 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
    * 60 s), not the catalog's 10 s probe budget, because on a slow link a 10 s
    * cap made every account query time out while chat kept working.
    */
-  async getUsage(apiKey?: string, capturedConnection?: C): Promise<CommandCodeUsageReport> {
+  async getUsage(
+    apiKey?: string,
+    capturedConnection?: C,
+    usageOptions?: { todaySince?: string | undefined },
+  ): Promise<CommandCodeUsageReport> {
     const connection = capturedConnection ?? { ...this.deps.options() }
     const base = connection.apiBase
     let key: string
@@ -3693,13 +3700,26 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
     const validStart = periodStart > 0 && Number.isFinite(new Date(periodStart).getTime())
     // 保留上游时间的字符串/毫秒表示，仅编码查询值，不重算日期或时区。
     const since = validStart ? String(rawStart) : undefined
+    // 官方 /v1/usage/summary?since= 只接受 Z 结尾的 UTC ISO 8601 字符串，
+    // 优先使用调用方（浏览器本地时区）传入的今日零点，缺失或非法时退回宿主本地零点。
+    const todaySince = isUtcIsoDatetime(usageOptions?.todaySince) ? usageOptions.todaySince : localDayStartIso()
+    const todayStartMs = Date.parse(todaySince)
     // Not shared: these are the numbers on the card, and the timestamp beside
     // them must describe when they were actually read.
-    const usage = await getJson(scopedPath(apiRoute('/usage/summary'), since), false)
+    const [usage, todayRaw] = await Promise.all([
+      getJson(scopedPath(apiRoute('/usage/summary'), since), false),
+      getJson(scopedPath(apiRoute('/usage/summary'), todaySince), false),
+    ])
 
     // usage/summary -> totals.
     const totals = parseUsageTotals(usage)
     if (totals !== undefined) report.usage = totals
+    // 只有服务端回显的 periodStart 与请求的今日零点一致时，才确认这是今日统计，
+    // 避免忽略 since 参数的旧端或代理把整月汇总误报为今日消费。
+    const todayTotals = parseUsageTotals(todayRaw)
+    if (todayTotals !== undefined && todayTotals.periodStart === todayStartMs) {
+      report.todayUsage = todayTotals
+    }
 
     // billing/credits -> credit + window limits.
     const limits = parseCreditLimits(credits)

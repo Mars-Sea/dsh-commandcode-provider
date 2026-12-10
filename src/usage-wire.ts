@@ -19,8 +19,10 @@ import type { CommandCodeCredits, CommandCodeUsageReport, UsageBlockReason } fro
 export type { CommandCodeUsageReport, UsageBlockReason }
 import type { InvocationDescriptor, TypertRemoteContribution, TypertSchema } from '@deepseek-ai/dsh-typert-protocol'
 import {
+  isUtcIsoDatetime,
   makeBoundaryValidator,
   makeRemoteDescriptor,
+  makeStrictCodec,
   REMOTE_PACKAGE,
 } from './wire-shared.ts'
 
@@ -111,22 +113,31 @@ function parseUsageReport(value: unknown): CommandCodeUsageReport {
     }
   }
 
-  if (source.usage !== undefined) {
-    const usage = record(source.usage, 'usage')
-    report.usage = {
-      totalCount: numberField(usage, 'totalCount', 'usage.totalCount'),
-      totalCost: numberField(usage, 'totalCost', 'usage.totalCost'),
-      successRate: numberField(usage, 'successRate', 'usage.successRate'),
-      completedCount: numberField(usage, 'completedCount', 'usage.completedCount'),
-      failedCount: numberField(usage, 'failedCount', 'usage.failedCount'),
-      totalTokensIn: numberField(usage, 'totalTokensIn', 'usage.totalTokensIn'),
-      totalTokensOut: numberField(usage, 'totalTokensOut', 'usage.totalTokensOut'),
-      totalCredits: numberField(usage, 'totalCredits', 'usage.totalCredits'),
-      periodBasis: stringField(usage, 'periodBasis', 'usage.periodBasis'),
+  const parseUsageSection = (value: unknown, field: string): NonNullable<CommandCodeUsageReport['usage']> => {
+    const usage = record(value, field)
+    const parsed: NonNullable<CommandCodeUsageReport['usage']> = {
+      totalCount: numberField(usage, 'totalCount', `${field}.totalCount`),
+      totalCost: numberField(usage, 'totalCost', `${field}.totalCost`),
+      successRate: numberField(usage, 'successRate', `${field}.successRate`),
+      completedCount: numberField(usage, 'completedCount', `${field}.completedCount`),
+      failedCount: numberField(usage, 'failedCount', `${field}.failedCount`),
+      totalTokensIn: numberField(usage, 'totalTokensIn', `${field}.totalTokensIn`),
+      totalTokensOut: numberField(usage, 'totalTokensOut', `${field}.totalTokensOut`),
+      totalCredits: numberField(usage, 'totalCredits', `${field}.totalCredits`),
+      periodBasis: stringField(usage, 'periodBasis', `${field}.periodBasis`),
     }
     if (usage.periodStart !== undefined) {
-      report.usage.periodStart = numberField(usage, 'periodStart', 'usage.periodStart')
+      parsed.periodStart = numberField(usage, 'periodStart', `${field}.periodStart`)
     }
+    return parsed
+  }
+
+  if (source.usage !== undefined) {
+    report.usage = parseUsageSection(source.usage, 'usage')
+  }
+
+  if (source.todayUsage !== undefined) {
+    report.todayUsage = parseUsageSection(source.todayUsage, 'todayUsage')
   }
 
   if (source.credits !== undefined) {
@@ -210,18 +221,35 @@ export const usageReportSchema: TypertSchema<CommandCodeAccountsReport> = {
   parse: parseAccountsReport,
 }
 
+/** Optional browser local-midnight UTC ISO timestamp for today's usage summary. */
+const reportTodaySinceSchema: TypertSchema<string | undefined> = {
+  parse(value: unknown): string | undefined {
+    if (value === undefined) return undefined
+    if (isUtcIsoDatetime(value)) return value
+    return reject('todaySince')
+  },
+}
+
 /**
  * The one invocation descriptor, shared verbatim by the Host registration and
  * the Client mount. `service` names the Cordis key the Gateway resolves the
  * receiver from; `namespace`/`method` name the wire endpoint.
  */
-export const USAGE_REPORT_DESCRIPTOR: InvocationDescriptor =
-  makeRemoteDescriptor<CommandCodeAccountsReport>(
+export const USAGE_REPORT_DESCRIPTOR: InvocationDescriptor = {
+  ...makeRemoteDescriptor<CommandCodeAccountsReport>(
     USAGE_REPORT_ENDPOINT,
     'report',
     `${USAGE_REMOTE_PACKAGE}#CommandCodeAccountsReport`,
     usageReportSchema,
-  )
+  ),
+  parameters: [{
+    name: 'todaySince',
+    wire: 'todaySince',
+    source: 'json',
+    codec: makeStrictCodec(`${USAGE_REMOTE_PACKAGE}#CommandCodeReportSince`, reportTodaySinceSchema),
+    acceptsUndefined: true,
+  }],
+}
 
 /** The Host-face contribution registered on `ctx.typert`. */
 export const USAGE_HOST_CONTRIBUTION = {

@@ -47,27 +47,32 @@ export const PANEL_CSS = `
    appearing between the two, so a restructured shell degrades to its own row
    rather than losing the fix. tests/styles.test.ts pins both halves. */
 [class*="_footArea"] [class*="_footerActions"]{flex-direction:column}
-.ccp-foot{box-sizing:border-box;flex:0 0 auto;width:100%;min-width:0;font:inherit;color:var(--dsw-alias-label-secondary);text-align:left;cursor:pointer;background:0 0;border:1px solid transparent;border-radius:10px;flex-direction:column;gap:8px;margin:0 0 4px;padding:9px;display:flex;transition:background-color 160ms cubic-bezier(0.23,1,0.32,1),border-color 160ms cubic-bezier(0.23,1,0.32,1),transform 160ms cubic-bezier(0.23,1,0.32,1)}
+.ccp-foot{box-sizing:border-box;flex:0 0 auto;width:100%;min-width:0;font:inherit;color:var(--dsw-alias-label-secondary);text-align:left;cursor:pointer;background:0 0;border:1px solid transparent;border-radius:10px;flex-direction:column;gap:7px;margin:0 0 4px;padding:9px 10px;display:flex;transition:background-color 160ms cubic-bezier(0.23,1,0.32,1),border-color 160ms cubic-bezier(0.23,1,0.32,1),transform 160ms cubic-bezier(0.23,1,0.32,1)}
 .ccp-foot:active{transform:scale(0.985)}
 .ccp-footCaution{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#d97706) 6%,transparent);border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#d97706) 24%,transparent)}
 .ccp-footError{background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 7%,transparent);border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 24%,transparent)}
 .ccp-footUnconfigured{border-style:dashed;border-color:var(--dsw-alias-border-l2)}
 .ccp-foot:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}
 .ccp-footTop{align-items:center;gap:5px;min-width:0;display:flex}
-.ccp-footName{white-space:nowrap;text-overflow:ellipsis;color:var(--dsw-alias-label-primary);min-width:0;overflow:hidden;font-size:12.5px;font-weight:600;line-height:18px;letter-spacing:-0.01em}
-.ccp-footPlan{flex:none;white-space:nowrap;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary);border-radius:999px;padding:0 6px;font-size:10.5px;font-weight:600;line-height:16px}
+.ccp-footName{white-space:nowrap;text-overflow:ellipsis;color:var(--dsw-alias-label-primary);min-width:0;overflow:hidden;font-size:12px;font-weight:600;line-height:16px;letter-spacing:-0.01em}
+.ccp-footPlan{flex:none;white-space:nowrap;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary);border-radius:999px;padding:0 5px;font-size:10px;font-weight:600;line-height:15px}
 .ccp-footStatus{flex:none;white-space:nowrap;color:var(--dsw-alias-label-tertiary);font-size:10.5px;font-weight:600;line-height:16px}
 .ccp-footStatusWarn{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary,#d97706))}
 .ccp-footStatusError{color:var(--dsw-alias-state-error-primary)}
 /* Option B compact 2-column meter grid: keeps the footer around ~84px tall so
    the session list above keeps breathing room; a 3rd window (monthly) or sole
    window spans both columns cleanly. */
+.ccp-footHero{display:flex;align-items:baseline;justify-content:space-between;gap:6px;min-width:0;font-variant-numeric:tabular-nums}
+.ccp-footHeroMain{display:inline-flex;align-items:baseline;gap:5px;min-width:0}
+.ccp-footHeroCost{color:var(--dsw-alias-label-primary);font-size:17px;font-weight:600;line-height:20px;letter-spacing:-0.025em}
+.ccp-footHeroTag{color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:15px}
+.ccp-footHeroTokens{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-tertiary);font-size:11px;font-weight:500;line-height:15px;text-align:right}
 .ccp-footGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 10px;min-width:0}
-.ccp-footCell{flex-direction:column;gap:4px;min-width:0;display:flex}
+.ccp-footCell{flex-direction:column;gap:3px;min-width:0;display:flex}
 .ccp-footCellSpan{grid-column:1 / -1}
-.ccp-footHead{align-items:baseline;gap:6px;min-width:0;display:flex;font-variant-numeric:tabular-nums}
-.ccp-footLabel{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:15px}
-.ccp-footAmount{color:var(--dsw-alias-label-tertiary);font-size:10.5px;line-height:14px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ccp-footHead{align-items:baseline;gap:4px;min-width:0;display:flex;font-variant-numeric:tabular-nums}
+.ccp-footLabel{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--dsw-alias-label-tertiary);font-size:10.5px;line-height:13px}
+.ccp-footAmount{color:var(--dsw-alias-label-tertiary);font-size:10px;line-height:12px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ccp-footAmountInline{flex:none}
 /* The full-width row prints both figures: what is LEFT leads in the label's
    own ink so it reads as the answer, the spend follows dimmer in the inline
@@ -78,11 +83,11 @@ export const PANEL_CSS = `
    an inline box ignores width outright, so the fill would collapse to 0x0 and
    the bar would show no usage. Track uses interactive-bg-hover so it stays
    visible on Light Mode's #F9FAFB sidebar (bg-layer-2 is pure white there). */
-.ccp-footBar{display:block;background:var(--dsw-alias-interactive-bg-hover);border-radius:999px;height:4px;overflow:hidden}
+.ccp-footBar{display:block;background:var(--dsw-alias-interactive-bg-hover);border-radius:999px;height:3.5px;overflow:hidden}
 .ccp-footFill{display:block;width:100%;height:100%;background:var(--dsw-alias-brand-primary);border-radius:999px;transform-origin:left center;transition:transform 220ms cubic-bezier(0.23,1,0.32,1)}
 .ccp-footFillCaution{background:var(--dsw-alias-state-warn-primary,#d97706)}
 .ccp-footFillWarn{background:var(--dsw-alias-state-error-primary)}
-.ccp-footPct{flex:none;color:var(--dsw-alias-label-primary);text-align:right;font-size:11px;font-weight:600;line-height:15px;font-variant-numeric:tabular-nums}
+.ccp-footPct{flex:none;color:var(--dsw-alias-label-primary);text-align:right;font-size:10.5px;font-weight:600;line-height:13px;font-variant-numeric:tabular-nums}
 .ccp-footPctCaution{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary,#d97706))}
 .ccp-footPctWarn{color:var(--dsw-alias-state-error-primary)}
 .ccp-footRate{flex:none;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;font-size:11px;font-weight:600;line-height:16px;color:color-mix(in srgb,var(--dsw-alias-state-success-primary,#16a34a) 72%,var(--dsw-alias-label-primary,#0f1115))}
@@ -120,7 +125,7 @@ export const PANEL_CSS = `
 
 /* ------------------------------------------------------------ dashboard */
 .ccp-main{background:var(--dsw-alias-bg-layer-1);width:100%;height:100%;overflow:auto;display:block}
-.ccp-mainInner{max-width:760px;margin:0 auto;padding:24px 20px 40px;flex-direction:column;gap:14px;display:flex;color:var(--dsw-alias-label-primary)}
+.ccp-mainInner{max-width:760px;margin:0 auto;padding:22px 20px 36px;flex-direction:column;gap:14px;display:flex;color:var(--dsw-alias-label-primary)}
 .ccp-header{align-items:center;gap:10px;display:flex;flex-wrap:wrap}
 .ccp-headerText{flex:1;flex-direction:column;gap:2px;min-width:0;display:flex}
 .ccp-title{min-width:0;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:18px;font-weight:600;line-height:1.4}
@@ -178,31 +183,46 @@ export const PANEL_CSS = `
 .ccp-cardIdentity{flex-direction:column;gap:1px;min-width:0;display:flex}
 .ccp-cardTitle{font-size:13px;font-weight:600;line-height:1.4}
 .ccp-cardOwner{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:220px}
-.ccp-block{flex-direction:column;gap:8px;display:flex}
-.ccp-blockTitle{margin:0;color:var(--dsw-alias-label-tertiary);font-size:12px;font-weight:600;line-height:1.5;text-transform:uppercase;letter-spacing:.04em}
+/* Editorial 2-column hero inside the center quota card (usage left, monthly balance right). */
+.ccp-hero{display:grid;grid-template-columns:1.15fr 1fr;gap:18px;padding:14px 16px;border-radius:12px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);font-variant-numeric:tabular-nums}
+.ccp-heroSingle{grid-template-columns:minmax(0,1fr)}
+.ccp-heroUsage{display:flex;flex-direction:column;gap:8px;min-width:0;padding-right:16px;border-right:1px solid var(--dsw-alias-border-l2)}
+.ccp-heroSingle .ccp-heroUsage{padding-right:0;border-right:0}
+.ccp-heroCredits{display:flex;flex-direction:column;justify-content:space-between;gap:8px;min-width:0}
+@media (max-width:580px){.ccp-hero{grid-template-columns:minmax(0,1fr);gap:14px}.ccp-heroUsage{padding-right:0;padding-bottom:14px;border-right:0;border-bottom:1px solid var(--dsw-alias-border-l2)}}
+.ccp-heroHead{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.ccp-heroLabel{color:var(--dsw-alias-label-tertiary);font-size:11.5px;font-weight:600;line-height:16px}
+.ccp-heroPct{color:var(--dsw-alias-label-primary);font-size:11.5px;font-weight:600;line-height:16px}
+.ccp-heroValueRow{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 8px;min-width:0}
+.ccp-heroValue{color:var(--dsw-alias-label-primary);font-size:24px;font-weight:600;line-height:28px;letter-spacing:-0.025em}
+.ccp-heroValueWarn{color:var(--dsw-alias-state-error-primary)}
+.ccp-heroSub{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
+.ccp-heroTokens{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
+.ccp-heroStrong{color:var(--dsw-alias-label-primary);font-weight:600}
+.ccp-heroMuted{color:var(--dsw-alias-label-tertiary);font-size:11.5px}
+.ccp-heroMeta{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;font-size:11.5px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
+.ccp-heroMetaSplit{justify-content:space-between}
+.ccp-seg{display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:8px;background:var(--dsw-alias-bg-layer-3);border:1px solid var(--dsw-alias-border-l2)}
+.ccp-segBtn{appearance:none;border:0;background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:11px;font-weight:500;line-height:16px;padding:1px 8px;border-radius:6px;cursor:pointer;white-space:nowrap}
+.ccp-segBtnActive{background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.ccp-segBtn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}
 .ccp-planRow{align-items:center;gap:8px;display:flex;flex-wrap:wrap}
 .ccp-fieldLabel{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:1.5}
 .ccp-planName{color:var(--dsw-alias-label-primary);font-size:13px;font-weight:600;line-height:1.5}
 
-/* The monthly credits and the usage totals share one grid. */
-.ccp-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px}
-.ccp-tile{border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);border-radius:8px;padding:8px 10px;flex-direction:column;gap:2px;display:flex;min-width:0}
-.ccp-tileLabel{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:1.5}
-.ccp-tileValue{color:var(--dsw-alias-label-primary);font-size:15px;font-weight:600;line-height:1.4;font-variant-numeric:tabular-nums}
-.ccp-tileSub{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:1.5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-
 /* Quota bars: the monthly bar and the two windows. */
-.ccp-windows{flex-direction:column;gap:14px;display:flex}
-.ccp-window{flex-direction:column;gap:6px;display:flex}
+.ccp-windows{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 18px}
+@media (max-width:520px){.ccp-windows{grid-template-columns:minmax(0,1fr)}}
+.ccp-window{flex-direction:column;gap:5px;display:flex;min-width:0}
 .ccp-windowHead{align-items:baseline;gap:8px;display:flex}
 .ccp-windowLabel{color:var(--dsw-alias-label-secondary);font-size:12px;font-weight:500;line-height:1.5}
 .ccp-windowValue{color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.5;font-variant-numeric:tabular-nums;white-space:nowrap}
 .ccp-windowPct{color:var(--dsw-alias-label-primary);min-width:38px;text-align:right;font-size:12px;font-weight:600;line-height:1.5;font-variant-numeric:tabular-nums}
 .ccp-warnTag{white-space:nowrap;background:var(--dsw-alias-state-warn-tertiary,var(--dsw-alias-bg-module-platform));color:var(--dsw-alias-state-warn-primary,var(--dsw-alias-label-secondary));border-radius:999px;padding:0 8px;font-size:12px;font-weight:600;line-height:17px}
-.ccp-bar{overflow:hidden;background:var(--dsw-alias-bg-layer-1);border-radius:999px;height:8px}
+.ccp-bar{overflow:hidden;background:var(--dsw-alias-bg-layer-1);border-radius:999px;height:5px}
 .ccp-barFill{background:var(--dsw-alias-brand-primary);border-radius:999px;height:100%;transition:width .3s ease}
 .ccp-barFillWarn{background:var(--dsw-alias-state-error-primary)}
-.ccp-windowReset{color:var(--dsw-alias-label-tertiary);margin:0;font-size:12px;line-height:1.5}
+.ccp-windowReset{color:var(--dsw-alias-label-tertiary);margin:0;font-size:11px;line-height:1.4}
 
 .ccp-badge{white-space:nowrap;background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-brand-primary);border-radius:999px;padding:1px 8px;font-size:12px;font-weight:600;line-height:17px}
 .ccp-badgeError{background:transparent;color:var(--dsw-alias-state-error-primary)}
@@ -220,6 +240,7 @@ export const PANEL_CSS = `
 .ccp-railButton:hover{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l2)}
 .ccp-statusOpen:hover{background:var(--dsw-alias-interactive-bg-hover)}
 .ccp-statusAction:hover{text-decoration:underline;text-underline-position:under}
+.ccp-segBtn:hover:not(.ccp-segBtnActive){color:var(--dsw-alias-label-primary)}
 }
 @media (prefers-reduced-motion:reduce){.ccp-foot,.ccp-railButton,.ccp-footFill,.ccp-barFill{transition:none}.ccp-foot:active,.ccp-railButton:active{transform:none}}
 /* 分析页继承设置页和宿主控件的语义变量；独立选择器不影响账号额度页面。 */

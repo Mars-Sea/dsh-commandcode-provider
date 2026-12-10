@@ -141,6 +141,10 @@ export interface PanelAccountView {
   /** Monthly credit state; undefined when neither endpoint reported it. */
   monthly: PanelMonthlyView | undefined
   windows: PanelWindowView[]
+  /** Official today-so-far stats; empty when unavailable or unconfirmed. */
+  todayStats: PanelStatView[]
+  /** Official today-so-far period caption; empty when `todayStats` is empty. */
+  todayPeriod: string
   stats: PanelStatView[]
   /** 官方统计周期；与订阅未对齐时显示未知，不能用账期截止日单独推断。 */
   usagePeriod: string
@@ -187,6 +191,12 @@ export interface PanelView {
    * tooltip and the accessible name instead.
    */
   cost: string
+  /** Today's compact spend + tokens summary (`$0.26 · 3.4M`); empty when unavailable. */
+  todaySummary: string
+  /** Today's short dollar spend (`$0.26`) for the sidebar Option-B hero; empty when unavailable. */
+  todayCost: string
+  /** Today's compact token count (`3.4M tok`) for the sidebar Option-B hero; empty when unavailable. */
+  todayTokens: string
   /**
    * The footer card's accessible name: the visible title plus every window's
    * figures in one line, so a screen reader states the whole card.
@@ -349,17 +359,12 @@ function monthlyView(report: CommandCodeUsageReport): PanelMonthlyView | undefin
 }
 
 /** Build one account's view. */
-function accountView(entry: CommandCodeAccountUsage, t: PanelTranslator): PanelAccountView {
-  const { report } = entry
-  const account = report.account
-  const plan = report.plan
-  const credits = report.credits
-  const usage = report.usage
-  const usageRange = formatUsageBillingPeriod(usage?.periodStart, plan?.currentPeriodStart, plan?.currentPeriodEnd)
-
-  const stats: PanelStatView[] = []
-  if (usage !== undefined) {
-    stats.push({
+function buildUsageStats(
+  usage: NonNullable<CommandCodeUsageReport['usage']>,
+  t: PanelTranslator,
+): PanelStatView[] {
+  return [
+    {
       label: 'requests',
       // 与设置页同一套紧凑规则：这里是同一份用量的另一个展示面，
       // 两边必须给出同一个数字的同一个写法。
@@ -370,19 +375,47 @@ function accountView(entry: CommandCodeAccountUsage, t: PanelTranslator): PanelA
         [t('completed'), usage.completedCount],
         [t('failed'), usage.failedCount],
       ] as const),
-    })
-    stats.push({ label: 'successRate', value: `${formatSuccessRate(usage.successRate)}%`, sub: '' })
-    stats.push({
+    },
+    { label: 'successRate', value: `${formatSuccessRate(usage.successRate)}%`, sub: '' },
+    {
       label: 'spend',
       value: formatMoneyExact(usage.totalCost),
       sub: `${formatMoney(usage.totalCredits)} credits`,
-    })
-    stats.push({
+    },
+    {
       label: 'tokens',
       value: formatTokensCompact(usage.totalTokensIn + usage.totalTokensOut),
       sub: `${formatTokensCompact(usage.totalTokensIn)} ${t('tokensIn')} / ${formatTokensCompact(usage.totalTokensOut)} ${t('tokensOut')}`,
-    })
-  }
+    },
+  ]
+}
+
+/** Local month/day + hour/minute for today's confirmed `periodStart`, or empty when absent. */
+function todayStartText(ms: number | undefined): string {
+  if (ms === undefined || ms <= 0 || !Number.isFinite(ms)) return ''
+  return new Date(ms).toLocaleString(undefined, {
+    month: 'numeric',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
+function accountView(entry: CommandCodeAccountUsage, t: PanelTranslator): PanelAccountView {
+  const { report } = entry
+  const account = report.account
+  const plan = report.plan
+  const credits = report.credits
+  const usage = report.usage
+  const todayUsage = report.todayUsage
+  const usageRange = formatUsageBillingPeriod(usage?.periodStart, plan?.currentPeriodStart, plan?.currentPeriodEnd)
+
+  const stats: PanelStatView[] = usage !== undefined ? buildUsageStats(usage, t) : []
+  const todayStats: PanelStatView[] = todayUsage !== undefined ? buildUsageStats(todayUsage, t) : []
+  const todayStart = todayStartText(todayUsage?.periodStart)
+  const todayPeriod = todayUsage === undefined ? '' : todayStart !== ''
+    ? `${t('todayUsagePeriod')} · ${todayStart} –`
+    : t('todayUsagePeriod')
 
   const windows: PanelWindowView[] = []
   // One row per window the endpoint actually REPORTED: an unlimited plan
@@ -411,6 +444,8 @@ function accountView(entry: CommandCodeAccountUsage, t: PanelTranslator): PanelA
     active: entry.active,
     monthly: monthlyView(report),
     windows,
+    todayStats,
+    todayPeriod,
     stats,
     usagePeriod: usage === undefined ? '' : usageRange
       ? `${t('usageBillingPeriod')} ${usageRange}`
@@ -515,6 +550,15 @@ export function buildPanelView(input: PanelViewInput): PanelView {
   // The card's one non-ratio figure: what this period has cost in dollars.
   const totalCost = selectedEntry?.report.usage?.totalCost
   const cost = totalCost === undefined ? '' : money(totalCost)
+  const todayUsage = selectedEntry?.report.todayUsage
+  const todayCost = todayUsage === undefined ? '' : money(todayUsage.totalCost)
+  const todayTokenCount = todayUsage === undefined
+    ? ''
+    : formatTokensCompact(todayUsage.totalTokensIn + todayUsage.totalTokensOut)
+  const todayTokens = todayTokenCount === '' ? '' : `${todayTokenCount} tok`
+  const todaySummary = todayUsage === undefined
+    ? ''
+    : `${todayCost} · ${todayTokenCount}`
 
   let status = ''
   if (entries.length > 0 && !entries.some(entry => entry.configured)) status = t('unconfigured')
@@ -537,6 +581,10 @@ export function buildPanelView(input: PanelViewInput): PanelView {
     titleParts.push(`${t(bar.label)} ${left}`)
     footRows.push({ label: bar.label, labelText: t(bar.label), value: left, warn: bar.warn })
   }
+  if (todaySummary !== '') {
+    titleParts.push(`${t('today')} ${todaySummary}`)
+    footRows.push({ label: 'today', labelText: t('today'), value: todaySummary, warn: false })
+  }
   // Spend is the one figure the card never draws, so it stays in the name.
   if (cost !== '') {
     titleParts.push(`${t('spend')} ${cost}`)
@@ -549,6 +597,9 @@ export function buildPanelView(input: PanelViewInput): PanelView {
     status,
     footerBars,
     cost,
+    todaySummary,
+    todayCost,
+    todayTokens,
     footTitle: titleParts.join(' · '),
     footRows,
     accounts,

@@ -382,17 +382,6 @@ export function ToggleField({
   )
 }
 
-/** Borderless stat cell in the concentric quota surface's telemetry strip. */
-function UsageStat({ label, value, sub, title }: { label: string; value: string; sub?: string | undefined; title?: string | undefined }) {
-  return (
-    <div className="cc-usageStat" title={title}>
-      <span className="cc-usageStatLabel">{label}</span>
-      <span className="cc-usageStatValue">{value}</span>
-      {sub !== undefined && sub !== '' ? <span className="cc-usageStatSub">{sub}</span> : null}
-    </div>
-  )
-}
-
 /** GPU-composited `translateX` window-limit progress bar. */
 function UsageWindow({
   label,
@@ -446,6 +435,7 @@ function AccountReport({ entry, fetchedAt, t, headless = false }: {
   t: Translate<SettingsCommandCodeKey>
   headless?: boolean
 }) {
+  const [usageScope, setUsageScope] = useState<'today' | 'period'>('today')
   const report = entry.report
   const account = report.account
   const accountName = account === undefined ? '' : account.userName || account.name
@@ -462,7 +452,16 @@ function AccountReport({ entry, fetchedAt, t, headless = false }: {
   const depleted = credits !== undefined && monthlyKnown && credits.monthlyCredits <= 0
   const hasBalance = label !== '' || updatedText !== ''
   const hasWindows = credits?.fiveHour !== undefined || credits?.weekly !== undefined
-  const hasStats = report.usage !== undefined
+  const hasStats = report.usage !== undefined || report.todayUsage !== undefined
+  const hasBothUsage = report.todayUsage !== undefined && report.usage !== undefined
+  const activeScope = report.todayUsage !== undefined && (usageScope === 'today' || report.usage === undefined) ? 'today' : 'period'
+  const activeUsage = activeScope === 'today' ? report.todayUsage : report.usage
+  const hasBothHero = hasBalance && activeUsage !== undefined
+  const usageTitle = activeUsage === undefined ? undefined : compactCountTitle([
+    [t('usageRequests'), activeUsage.totalCount],
+    [t('usageCompleted'), activeUsage.completedCount],
+    [t('usageFailed'), activeUsage.failedCount],
+  ] as const)
 
   return (
     <div className="cc-accountReport">
@@ -490,58 +489,76 @@ function AccountReport({ entry, fetchedAt, t, headless = false }: {
 
       {hasBalance || hasWindows || hasStats ? (
         <div className="cc-usageSurface">
-          {hasBalance ? (
-            <div className={depleted ? 'cc-balance cc-balanceEmpty' : 'cc-balance'}>
-              <div className="cc-balanceRow">
-                <span className="cc-balanceLabel">{label}</span>
-                {updatedText !== '' ? <span className="cc-balanceLabel">{updatedText}</span> : null}
-              </div>
-              {credits !== undefined ? (
-                <div className="cc-balanceRow">
-                  <span className="cc-balanceValue">{monthlyKnown ? formatMoney(Math.max(0, credits.monthlyCredits)) : '—'}</span>
-                  <span className="cc-balanceSub">
-                    {`${t('usagePurchased')} ${credits.purchasedReported === false ? '—' : formatMoney(credits.purchasedCredits)} · ${t('usageFree')} ${credits.freeReported === false ? '—' : formatMoney(credits.freeCredits)}`}
+          {hasBalance || activeUsage !== undefined ? (
+            <div className={hasBothHero ? 'cc-usageHero' : 'cc-usageHero cc-usageHeroSingle'}>
+              {hasBalance ? (
+                <div className={depleted ? 'cc-balance cc-balanceEmpty' : 'cc-balance'}>
+                  <div className="cc-balanceRow">
+                    <span className="cc-balanceLabel">{label}</span>
+                    {updatedText !== '' && !hasBothHero ? <span className="cc-balanceLabel">{updatedText}</span> : null}
+                  </div>
+                  {credits !== undefined ? (
+                    <>
+                      <span className="cc-balanceValue">{monthlyKnown ? formatMoney(Math.max(0, credits.monthlyCredits)) : '—'}</span>
+                      <span className="cc-balanceSub">
+                        {`${t('usagePurchased')} ${credits.purchasedReported === false ? '—' : formatMoney(credits.purchasedCredits)} · ${t('usageFree')} ${credits.freeReported === false ? '—' : formatMoney(credits.freeCredits)}`}
+                      </span>
+                    </>
+                  ) : null}
+                  {depleted ? <p className="cc-balanceNote" role="status">{t('usageMonthlyDepleted')}</p> : null}
+                </div>
+              ) : null}
+
+              {activeUsage !== undefined ? (
+                <div className="cc-usageHeroSpend">
+                  <div className="cc-usageStatsHead">
+                    <span className="cc-balanceLabel">{activeScope === 'today' ? t('usageToday') : t('usageCost')}</span>
+                    {hasBothUsage ? (
+                      <div className="cc-usageSeg" role="group" aria-label={t('usageToday')}>
+                        <button
+                          type="button"
+                          className={activeScope === 'today' ? 'cc-usageSegBtn cc-usageSegBtnActive' : 'cc-usageSegBtn'}
+                          aria-pressed={activeScope === 'today'}
+                          onClick={() => setUsageScope('today')}
+                        >
+                          {t('usageToday')}
+                        </button>
+                        <button
+                          type="button"
+                          className={activeScope === 'period' ? 'cc-usageSegBtn cc-usageSegBtnActive' : 'cc-usageSegBtn'}
+                          aria-pressed={activeScope === 'period'}
+                          onClick={() => setUsageScope('period')}
+                        >
+                          {t('usagePeriodSection')}
+                        </button>
+                      </div>
+                    ) : updatedText !== '' ? <span className="cc-balanceLabel">{updatedText}</span> : null}
+                  </div>
+                  <div className="cc-usageHeroValueRow">
+                    <span
+                      className="cc-balanceValue"
+                      title={Number(activeUsage.totalCost.toFixed(2)) !== Number(activeUsage.totalCost.toFixed(4)) ? formatMoneyExact(activeUsage.totalCost) : undefined}
+                    >
+                      {formatMoney(activeUsage.totalCost)}
+                    </span>
+                    <span className="cc-balanceSub">{formatTokensCompact(activeUsage.totalTokensIn + activeUsage.totalTokensOut)} tok</span>
+                  </div>
+                  <span className="cc-usageHeroMeta" title={usageTitle}>
+                    {`${formatCompactCount(activeUsage.totalCount)} ${t('usageRequests')} · ${formatSuccessRate(activeUsage.successRate)}% · ${formatTokensCompact(activeUsage.totalTokensIn)} ${t('usageTokensIn')} / ${formatTokensCompact(activeUsage.totalTokensOut)} ${t('usageTokensOut')}`}
                   </span>
                 </div>
               ) : null}
-              {depleted ? <p className="cc-balanceNote" role="status">{t('usageMonthlyDepleted')}</p> : null}
             </div>
           ) : null}
 
           {hasWindows && credits !== undefined ? (
-            <div className="cc-usageWindows">
+            <div className={hasBalance || activeUsage !== undefined ? 'cc-usageWindows cc-usageWindowsSplit' : 'cc-usageWindows'}>
               {credits.fiveHour !== undefined ? (
                 <UsageWindow label={t('usageFiveHour')} limit={credits.fiveHour} t={t} />
               ) : null}
               {credits.weekly !== undefined ? (
                 <UsageWindow label={t('usageWeekly')} limit={credits.weekly} t={t} />
               ) : null}
-            </div>
-          ) : null}
-
-          {report.usage !== undefined ? (
-            <div className="cc-usageStatsStrip">
-              <UsageStat
-                label={t('usageRequests')}
-                value={formatCompactCount(report.usage.totalCount)}
-                sub={`${t('usageFailed')} ${formatCompactCount(report.usage.failedCount)}`}
-                title={compactCountTitle([
-                  [t('usageRequests'), report.usage.totalCount],
-                  [t('usageCompleted'), report.usage.completedCount],
-                  [t('usageFailed'), report.usage.failedCount],
-                ] as const)}
-              />
-              <UsageStat label={t('usageSuccessRate')} value={`${formatSuccessRate(report.usage.successRate)}%`} />
-              <UsageStat
-                label={t('usageCost')}
-                value={formatMoneyExact(report.usage.totalCost)}
-                sub={`${formatMoney(report.usage.totalCredits)} credits`}
-              />
-              <UsageStat
-                label={t('usageTokens')}
-                value={formatTokensCompact(report.usage.totalTokensIn + report.usage.totalTokensOut)}
-                sub={`${formatTokensCompact(report.usage.totalTokensIn)} ${t('usageTokensIn')} / ${formatTokensCompact(report.usage.totalTokensOut)} ${t('usageTokensOut')}`}
-              />
             </div>
           ) : null}
         </div>

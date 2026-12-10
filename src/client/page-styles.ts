@@ -194,15 +194,23 @@ export const PAGE_CSS = `
 .cc-usagePlanStatus{flex:none;margin:0;white-space:nowrap;color:var(--dsw-alias-state-error-primary);font-size:12px;line-height:18px}
 .cc-usageHint{margin:0;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
 /* Concentric R10 quota surface inside R20 card: holds balance, windows and hairline telemetry strip. */
-.cc-usageSurface{border-radius:10px;background:var(--dsw-alias-bg-module-platform);flex-direction:column;gap:10px;padding:12px 14px;display:flex}
-.cc-balance{flex-direction:column;gap:2px;display:flex}
+.cc-usageSurface{border-radius:10px;background:var(--dsw-alias-bg-module-platform);flex-direction:column;gap:12px;padding:12px 14px;display:flex}
+.cc-usageHero{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;font-variant-numeric:tabular-nums}
+.cc-usageHeroSingle{grid-template-columns:minmax(0,1fr)}
+.cc-balance{flex-direction:column;gap:3px;min-width:0;display:flex}
+.cc-usageHero:not(.cc-usageHeroSingle) .cc-balance{padding-right:12px;border-right:1px solid var(--dsw-alias-border-l2)}
+.cc-usageHeroSpend{flex-direction:column;gap:3px;min-width:0;display:flex}
+.cc-usageHeroValueRow{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 8px;min-width:0}
+.cc-usageHeroMeta{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-tertiary);font-size:11.5px;line-height:17px}
+@container (max-width:460px){.cc-usageHero{grid-template-columns:minmax(0,1fr);gap:10px}.cc-usageHero:not(.cc-usageHeroSingle) .cc-balance{padding-right:0;padding-bottom:10px;border-right:0;border-bottom:1px solid var(--dsw-alias-border-l2)}}
 .cc-balanceRow{flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 16px;display:flex}
-.cc-balanceLabel{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px;font-variant-numeric:tabular-nums}
-.cc-balanceValue{color:var(--dsw-alias-label-primary);font-size:18px;font-weight:600;line-height:24px;letter-spacing:-.015em;font-variant-numeric:tabular-nums}
-.cc-balanceSub{color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;font-variant-numeric:tabular-nums}
+.cc-balanceLabel{color:var(--dsw-alias-label-tertiary);font-size:11.5px;line-height:17px;font-variant-numeric:tabular-nums}
+.cc-balanceValue{color:var(--dsw-alias-label-primary);font-size:20px;font-weight:600;line-height:26px;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.cc-balanceSub{color:var(--dsw-alias-label-secondary);font-size:11.5px;line-height:17px;font-variant-numeric:tabular-nums}
 .cc-balanceEmpty .cc-balanceValue{color:var(--dsw-alias-state-error-primary)}
 .cc-balanceNote{margin:0;color:var(--dsw-alias-state-error-primary);font-size:12px;line-height:18px}
 .cc-usageWindows{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;display:grid}
+.cc-usageWindowsSplit{padding-top:10px;border-top:1px solid var(--dsw-alias-border-l2)}
 @container (max-width:460px){.cc-usageWindows{grid-template-columns:minmax(0,1fr)}}
 .cc-usageWindow{flex-direction:column;gap:5px;display:flex}
 .cc-usageWindowHead{align-items:baseline;gap:8px;display:flex}
@@ -213,13 +221,11 @@ export const PAGE_CSS = `
 .cc-usageBarFill{width:100%;height:100%;border-radius:999px;background:var(--dsw-alias-brand-primary);transition:transform .24s var(--cc-ease-out)}
 .cc-usageBarFillWarn{background:var(--dsw-alias-state-error-primary)}
 .cc-usageWindowReset{margin:0;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px;font-variant-numeric:tabular-nums}
-/* Hairline telemetry strip: replaces 4 nested bordered boxes inside the card. */
-.cc-usageStatsStrip{grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;display:grid}
-@container (max-width:460px){.cc-usageStatsStrip{grid-template-columns:repeat(2,minmax(0,1fr))}}
-.cc-usageStat{min-width:0;flex-direction:column;gap:1px;display:flex}
-.cc-usageStatLabel{color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px}
-.cc-usageStatValue{color:var(--dsw-alias-label-primary);font-size:13px;font-weight:500;line-height:20px;font-variant-numeric:tabular-nums}
-.cc-usageStatSub{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px;font-variant-numeric:tabular-nums}
+.cc-usageStatsHead{align-items:center;justify-content:space-between;gap:8px;display:flex}
+.cc-usageSeg{display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:7px;background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l2)}
+.cc-usageSegBtn{appearance:none;border:0;background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:11px;font-weight:500;line-height:15px;padding:1px 7px;border-radius:5px;cursor:pointer;white-space:nowrap}
+.cc-usageSegBtnActive{background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-primary);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.cc-usageSegBtn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}
 .cc-usagePartial{margin:0;color:var(--dsw-alias-state-error-primary);font-size:12px;line-height:18px}
 /* Text actions under the account cards: one quiet weight, no button chrome. */
 .cc-accountActions{flex-wrap:wrap;align-items:center;gap:8px;display:flex}
@@ -283,6 +289,7 @@ export const PAGE_CSS = `
 .cc-iconButtonDanger:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary)}
 .cc-dangerButton:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger)}
 .cc-resetLink:hover:not(:disabled),.cc-reset:hover:not(:disabled){color:var(--dsw-alias-label-primary)}
+.cc-usageSegBtn:hover:not(.cc-usageSegBtnActive){color:var(--dsw-alias-label-primary)}
 .cc-disclosure:hover .cc-foldChevron,.cc-accountToggle:hover .cc-foldChevron{color:var(--dsw-alias-label-primary)}
 .cc-loginLink:hover{text-decoration:underline;text-underline-position:under}
 }

@@ -800,7 +800,7 @@ export function apply(ctx: Context, config: Config): void {
   // Per-account usage for the /commandcode dashboard and the settings
   // page's account card: every pool account (configured or not) gets one
   // entry, each fetched with its own key so plan/credit facts never mix.
-  const usageReports = async (): Promise<CommandCodeAccountsReport> => {
+  const usageReports = async (todaySince?: string): Promise<CommandCodeAccountsReport> => {
     const connection = options()
     const accounts = scopedPool(connection)
     // describeAccounts (not deduped) so two slots sharing one credential are
@@ -811,7 +811,7 @@ export function apply(ctx: Context, config: Config): void {
       const key = keyed.get(slot.id)
       if (key === undefined) return { failures: [] }
       try {
-        const report = await adapter.getUsage(key, connection)
+        const report = await adapter.getUsage(key, connection, { todaySince })
         // 先把报告里已超限的窗口记进账号池，再算徽标：否则卡片显示「每周 100%」，
         // 自动模式却仍把它当可用的第一个账号（issue #105）。
         if (report.credits !== undefined) {

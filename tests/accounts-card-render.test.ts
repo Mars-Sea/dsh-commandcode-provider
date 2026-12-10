@@ -696,3 +696,63 @@ test('自定义显示范围：搜索框由弹层承载，输入可见、可清�
   assert.equal(searchInput()!.props.value, '', '选中后搜索词必须自动清空')
   act(() => { root.unmount() })
 })
+
+test('账户卡片存在今日汇总时以单条紧凑统计配合今日/本账期切换展示', () => {
+  const props = makeProps([])
+  props.state = makeState({ anyAccountConfigured: true, apiKeyConfigured: true })
+  props.usage = {
+    status: 'ready',
+    error: undefined,
+    fetchedAt: Date.parse('2026-12-10T01:30:00Z'),
+    report: {
+      accounts: [{
+        id: 'default',
+        label: 'Default',
+        configured: true,
+        active: true,
+        mark: '',
+        cooldownUntil: 0,
+        report: {
+          failures: [],
+          todayUsage: {
+            totalCount: 18,
+            completedCount: 18,
+            failedCount: 0,
+            totalCost: 0.2631,
+            totalCredits: 0.26,
+            totalTokensIn: 3_380_000,
+            totalTokensOut: 64_000,
+            successRate: 100,
+            periodBasis: 'billing-period',
+            periodStart: Date.parse('2026-12-09T16:00:00.000Z'),
+          },
+          usage: {
+            totalCount: 120,
+            completedCount: 119,
+            failedCount: 1,
+            totalCost: 12.34,
+            totalCredits: 12.34,
+            totalTokensIn: 10_000_000,
+            totalTokensOut: 500_000,
+            successRate: 99.2,
+            periodBasis: 'billing-period',
+          },
+        },
+      }],
+    },
+  }
+  let root!: ReactTestRenderer
+  act(() => { root = create(createElement(AccountsCard, props)) })
+  assert.equal(root.root.findAll((node) => node.props.className === 'cc-usageHeroSpend').length, 1, '只渲染一个对称消费区，不垂直堆叠两条')
+  const segButtons = root.root.findAll((node) => node.type === 'button' && String(node.props.className).includes('cc-usageSegBtn'))
+  assert.deepEqual(segButtons.map((b) => textOf(b.props.children)), ['usageToday', 'usagePeriodSection'])
+  const todayValues = root.root.findAll((node) => node.props.className === 'cc-balanceValue')
+  assert.equal(textOf(todayValues.at(-1)?.props.children), '$0.26')
+  assert.equal(todayValues.at(-1)?.props.title, '$0.2631')
+  assert.match(JSON.stringify(root.toJSON()), /3\.4M/)
+  act(() => { segButtons[1]!.props.onClick() })
+  const periodValues = root.root.findAll((node) => node.props.className === 'cc-balanceValue')
+  assert.equal(textOf(periodValues.at(-1)?.props.children), '$12.34')
+  assert.equal(periodValues.at(-1)?.props.title, undefined)
+  act(() => { root.unmount() })
+})

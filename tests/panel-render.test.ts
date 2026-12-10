@@ -217,4 +217,92 @@ test('no component in the quota panel calls a hook after an early return (React 
   assert.deepEqual(offenders, [], 'a hook below an early return makes the hook count branch-dependent')
 })
 
+test('footer card and quota panel render today spend and tokens when todayUsage is present', t => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-12-10T01:30:00Z'))
+  const report = {
+    accounts: [{
+      id: 'acc-1',
+      label: 'Default',
+      configured: true,
+      active: true,
+      mark: '',
+      cooldownUntil: 0,
+      report: {
+        failures: [],
+        plan: { planId: 'pro', name: 'Pro', status: 'active', monthlyCredits: 50, currentPeriodStart: 0, currentPeriodEnd: 0 },
+        todayUsage: {
+          totalCount: 60,
+          completedCount: 60,
+          failedCount: 0,
+          totalCost: 0.2631,
+          totalCredits: 0.26,
+          totalTokensIn: 3_380_000,
+          totalTokensOut: 64_000,
+          successRate: 100,
+          periodBasis: 'billing-period',
+          periodStart: Date.parse('2026-12-09T16:00:00.000Z'),
+        },
+      },
+    }],
+  }
+  const baseProps = {
+    ...props(() => {}),
+    useCommandCodePanelMode: <T,>(select: (mode: 'quota' | 'analysis') => T) => select('quota'),
+    useCommandCodeUsage: <T,>(select: (state: import('../src/client/usage.ts').UsagePageState) => T) =>
+      select({ status: 'ready', report, error: undefined, fetchedAt: Date.now() }),
+    useCommandCodeSettings: <T,>(select: (state: SettingsPageState) => T) =>
+      select({ sidebarQuota: true, anyAccountConfigured: true } as SettingsPageState),
+    useCommandCodePrices: <T,>(select: (state: import('../src/client/prices.ts').SessionCostPricesState) => T) =>
+      select({ status: 'ready', table: { models: [], peakHours: [[1, 4]] }, error: undefined }),
+  }
+  let footer!: ReactTestRenderer
+  act(() => { footer = create(createElement(CommandCodeFooterEntry, { ...baseProps, wide: true })) })
+  t.after(() => act(() => { footer.unmount() }))
+  assert.deepEqual(footer.root.findByProps({ className: 'ccp-footHeroCost' }).children, ['$0.26'])
+  assert.deepEqual(footer.root.findByProps({ className: 'ccp-footHeroTag' }).children, ['Today'])
+  assert.deepEqual(footer.root.findByProps({ className: 'ccp-footHeroTokens' }).children, ['3.4M tok'])
+  assert.equal(footer.root.findAllByProps({ className: 'ccp-footAmount' }).length, 0, 'Option B keeps 2-col bars to 2 lines when today hero is present')
 
+  let panel!: ReactTestRenderer
+  act(() => { panel = create(createElement(CommandCodePanel, baseProps)) })
+  t.after(() => act(() => { panel.unmount() }))
+  const json = JSON.stringify(panel.toJSON())
+  assert.match(json, /Today's usage/)
+  assert.match(json, /\$0\.2631/)
+  assert.match(json, /3\.4M/)
+
+  // When both todayUsage and billing-period usage exist, the card renders one
+  // compact block with a Today / Period segmented toggle instead of two stacked blocks.
+  const bothReport = {
+    accounts: [{
+      ...report.accounts[0]!,
+      report: {
+        ...report.accounts[0]!.report,
+        usage: {
+          totalCount: 120,
+          completedCount: 119,
+          failedCount: 1,
+          totalCost: 12.34,
+          totalCredits: 12.34,
+          totalTokensIn: 10_000_000,
+          totalTokensOut: 500_000,
+          successRate: 99.2,
+          periodBasis: 'billing-period',
+        },
+      },
+    }],
+  }
+  act(() => {
+    panel.update(createElement(CommandCodePanel, {
+      ...baseProps,
+      useCommandCodeUsage: <T,>(select: (state: import('../src/client/usage.ts').UsagePageState) => T) =>
+        select({ status: 'ready', report: bothReport, error: undefined, fetchedAt: Date.now() }),
+    }))
+  })
+  assert.equal(panel.root.findAllByProps({ className: 'ccp-hero' }).length, 1)
+  const segButtons = panel.root.findAll((node) => node.type === 'button' && String(node.props.className).includes('ccp-segBtn'))
+  assert.equal(segButtons.length, 2)
+  assert.match(JSON.stringify(panel.toJSON()), /\$0\.2631/)
+  act(() => { segButtons[1]!.props.onClick() })
+  assert.match(JSON.stringify(panel.toJSON()), /\$12\.3400/)
+})
