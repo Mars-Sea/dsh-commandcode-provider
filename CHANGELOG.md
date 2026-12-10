@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.19.11] - 2026-12-10
+
+### Added
+
+- **Official today API usage & spend across every surface.** `CommandCodeAdapter.getUsage()` now fetches today-so-far spend, credits, token totals and request counts in parallel from `GET /v1/usage/summary?since=<local-midnight-UTC>` (verified live against `api.commandcode.ai`, which requires a `Z`-suffixed UTC ISO-8601 datetime). `report.todayUsage` is populated only when the server echoes the exact requested `periodStart`, degrading independently so a failure never hides billing-period data or mislabels monthly totals as today. The `commandcode/report` Remote accepts an optional strict `todaySince` parameter (defaulting to Host local midnight when omitted and automatically falling back to empty args against an un-restarted older Host). `/commandcode` also prints a bilingual Today section when confirmed.
+
+### Changed
+
+- **Redesign the sidebar quota card, center quota dashboard, and settings account card around today's usage.**
+  - **Sidebar footer card**: lifts today's dollar spend and compact token total into a crisp hero row above two slim 2-column window bars (remaining dollar details stay in the hover panel), keeping generous padding at ~80 px height. Clicking the card now opens **Settings → Command Code** directly via the `sidebar.settings` shell store (`openSection('commandcode')`), falling back to the center quota panel when that shell seam is absent.
+  - **Center quota panel**: replaces the 9–13 bordered tile grid with one 2-column editorial hero surface (usage spend/tokens with a **Today / Period** toggle on the left, monthly balance and bar on the right) over 2-column rolling windows.
+  - **Settings account card**: pairs monthly balance with a symmetric today/period spend hero formatted to two decimal places (`$0.00`, keeping 4-decimal exact spend on hover when non-zero) over 2-column rolling windows.
+
 ## [0.19.10] - 2026-12-09
 
 ### Fixed

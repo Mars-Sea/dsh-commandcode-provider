@@ -365,6 +365,8 @@ type UsageBlockReason = 'invalid-key' | 'service-unavailable' | 'invalid-respons
 interface CommandCodeUsageReport {
   account?: CommandCodeAccount;
   usage?: CommandCodeUsage;
+  /** Official today-so-far summary (`[local 00:00, now)`); omitted when unconfirmed. */
+  todayUsage?: CommandCodeUsage;
   credits?: CommandCodeCredits;
   plan?: CommandCodePlan;
   /** Endpoint failures degrade the report instead of failing it. */
@@ -710,7 +712,9 @@ declare class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Comman
    * 60 s), not the catalog's 10 s probe budget, because on a slow link a 10 s
    * cap made every account query time out while chat kept working.
    */
-  getUsage(apiKey?: string, capturedConnection?: C): Promise<CommandCodeUsageReport>;
+  getUsage(apiKey?: string, capturedConnection?: C, usageOptions?: {
+    todaySince?: string | undefined;
+  }): Promise<CommandCodeUsageReport>;
   /**
    * Probe one account's real usage windows from `/alpha/billing/credits`. The
    * multi-account pool calls this when every account is marked exhausted: an
@@ -2053,7 +2057,7 @@ interface CommandCodeUsageDeps<C extends CommandCodeConnectionOptions = CommandC
    * programmatic setups, the service falls back to a single default-account
    * entry around `adapter.getUsage()`.
    */
-  reports?: () => Promise<CommandCodeAccountsReport>;
+  reports?: (todaySince?: string) => Promise<CommandCodeAccountsReport>;
   /**
    * Model-catalog source for the settings page's model editors. Absent, the
    * `models` endpoint answers an empty list — the page's editors degrade to
@@ -2095,7 +2099,7 @@ declare class CommandCodeUsageService<C extends CommandCodeConnectionOptions = C
    * `report.failures`); throws `MISSING_CREDENTIAL` when no key resolves, which
    * the Gateway folds into the failure branch the page renders as a hint.
    */
-  report(): Promise<CommandCodeAccountsReport>;
+  report(todaySince?: string): Promise<CommandCodeAccountsReport>;
   /**
    * The full model catalog for the settings page's model editors. The browser
    * never calls the Command Code API directly — the Host serves the catalog
