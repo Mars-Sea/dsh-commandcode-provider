@@ -88,7 +88,7 @@ import {
   type CommandCodeBillingAccess,
 } from './capabilities.ts'
 
-import { GatewayFacts, catalogModelMaxTokens, modelOutputTokenLimit, learnedOutputLimit, outputCeilingRefusal, type CommandCodeModel } from './gateway-facts.ts'
+import { GatewayFacts, catalogModelMaxTokens, mergeCapabilityView, modelOutputTokenLimit, learnedOutputLimit, outputCeilingRefusal, type CommandCodeModel } from './gateway-facts.ts'
 export { DEFAULT_MAX_OUTPUT_TOKENS, MODEL_CATALOG_TTL_MS } from './gateway-facts.ts'
 
 // Producers own the newer engine's purpose registry. A forwarding adapter must
@@ -1325,8 +1325,12 @@ function messagesReasoningAt(
  * below is a compatibility shim, and sending it to a model whose contract we do
  * not know would be guessing.
  */
-function isReasoningModel(modelId: string | undefined): boolean {
+function isReasoningModel(modelId: string | undefined, liveLevels?: readonly string[] | null): boolean {
   if (modelId === undefined || modelId === '') return false
+  // A gateway-served level list proves it reasons on request. An empty or
+  // `null` list only says there is nothing SELECTABLE: a model can still think
+  // automatically, so the automatic-thinking snapshot keeps answering for it.
+  if (liveLevels !== undefined && liveLevels !== null && liveLevels.length > 0) return true
   if (KNOWN_THINKING_MODELS.has(modelId)) return true
   const efforts = KNOWN_EFFORTS[modelId]
   return Array.isArray(efforts) && efforts.length > 0
@@ -2257,6 +2261,13 @@ interface GenerateCallFacts {
    */
   effortIntent: string | undefined
   /**
+   * The gateway's own effort levels for this call's model, when the capability
+   * view was read: an array (possibly empty), or `null` when it serves none.
+   * Undefined leaves the snapshot in charge. Carried separately from
+   * {@link effortIntent} so a body builder can pair the two with its wire.
+   */
+  reasoningEfforts: readonly string[] | null | undefined
+  /**
    * True when the model publishes selectable effort levels, i.e. when thinking
    * is a choice this route can express. A model that neither offers levels nor
    * appears in `KNOWN_THINKING_MODELS` does not reason at all — the official
@@ -2412,9 +2423,19 @@ const MESSAGES_WIRE_EFFORTS: readonly string[] = ['low', 'medium', 'high', 'xhig
  * @param transport - wire the body is being built for.
  * @returns the level to send, or undefined to omit the field entirely.
  */
-function effortOnWire(intent: string | undefined, model: string, transport: EffortTransport): string | undefined {
+function effortOnWire(
+  intent: string | undefined,
+  model: string,
+  transport: EffortTransport,
+  liveLevels?: readonly string[] | null,
+): string | undefined {
   if (intent === undefined) return undefined
-  if (!KNOWN_EFFORTS[model]?.includes(intent)) return undefined
+  // The gateway's own list wins when the capability view was read; the snapshot
+  // answers otherwise (a failed capability read, or an older disk cache). `null`
+  // is the gateway saying "no selectable levels", which the snapshot must not
+  // override.
+  const levels: readonly string[] = liveLevels === undefined ? KNOWN_EFFORTS[model] ?? [] : liveLevels ?? []
+  if (!levels.includes(intent)) return undefined
   if (transport !== 'messages') return intent
   return MESSAGES_WIRE_EFFORTS.includes(intent) ? intent : undefined
 }
@@ -2463,9 +2484,9 @@ function titleEffortIntent(
 async function buildCliBody(
   options: GenerateOptions,
   connection: CommandCodeConnectionOptions,
-  facts: Pick<GenerateCallFacts, 'maxTokens' | 'omitMaxTokens' | 'effortIntent' | 'systemText' | 'readImage'>,
+  facts: Pick<GenerateCallFacts, 'maxTokens' | 'omitMaxTokens' | 'effortIntent' | 'reasoningEfforts' | 'systemText' | 'readImage'>,
 ): Promise<Record<string, unknown>> {
-  const effort = effortOnWire(facts.effortIntent, options.model, 'cli')
+  const effort = effortOnWire(facts.effortIntent, options.model, 'cli', facts.reasoningEfforts)
   return {
     config: {
       workingDir: connection.workingDir,
@@ -2493,7 +2514,7 @@ async function buildCliBody(
     permissionMode: 'standard',
     params: {
       model: options.model,
-      messages: await messagesToCC(options.messages, facts.readImage, isReasoningModel(options.model)),
+      messages: await messagesToCC(options.messages, facts.readImage, isReasoningModel(options.model, facts.reasoningEfforts)),
       tools: (options.tools ?? []).map((tool) => ({
         type: 'function',
         name: tool.name,
@@ -2516,12 +2537,12 @@ async function buildCliBody(
 /** Build the documented Provider Chat Completions request body for one call. */
 async function buildOpenAIBody(
   options: GenerateOptions,
-  facts: Pick<GenerateCallFacts, 'maxTokens' | 'omitMaxTokens' | 'effortIntent' | 'systemText' | 'readImage'>,
+  facts: Pick<GenerateCallFacts, 'maxTokens' | 'omitMaxTokens' | 'effortIntent' | 'reasoningEfforts' | 'systemText' | 'readImage'>,
 ): Promise<Record<string, unknown>> {
-  const effort = effortOnWire(facts.effortIntent, options.model, 'chat')
+  const effort = effortOnWire(facts.effortIntent, options.model, 'chat', facts.reasoningEfforts)
   const openAiMessages = [
     ...(facts.systemText ? [{ role: 'system', content: facts.systemText }] : []),
-    ...(await messagesToOpenAI(options.messages, facts.readImage, isReasoningModel(options.model))),
+    ...(await messagesToOpenAI(options.messages, facts.readImage, isReasoningModel(options.model, facts.reasoningEfforts))),
   ]
   const openAiTools = (options.tools ?? []).map((tool) => ({
     type: 'function',
@@ -2574,12 +2595,12 @@ async function buildOpenAIBody(
  */
 async function buildMessagesBody(
   options: GenerateOptions,
-  facts: Pick<GenerateCallFacts, 'maxTokens' | 'effortIntent' | 'selectableEffort' | 'systemText' | 'readImage'>,
+  facts: Pick<GenerateCallFacts, 'maxTokens' | 'effortIntent' | 'reasoningEfforts' | 'selectableEffort' | 'systemText' | 'readImage'>,
 ): Promise<Record<string, unknown>> {
   // `off` is a real level on the two `reasoning_effort` transports and is
   // absent from this endpoint's `output_config.effort`, so the same intent is
   // legal in a chat body and refused here; see {@link effortOnWire.}
-  const effort = effortOnWire(facts.effortIntent, options.model, 'messages')
+  const effort = effortOnWire(facts.effortIntent, options.model, 'messages', facts.reasoningEfforts)
   const body: Record<string, unknown> = {
     model: options.model,
     // Always sent, even under `maxOutputTokens: 0` (issue #74): this endpoint
@@ -2836,14 +2857,46 @@ interface RequestFacts<C> {
 }
 
 export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = CommandCodeConnectionOptions> extends LlmAdapter {
+  /**
+   * Read both catalog views and merge them into one routing list.
+   *
+   * `/provider/v1/models` is the routing view: it is the model list this
+   * adapter's plan filter, context and output budgets are keyed by, but since
+   * command-code@1.82.4 it carries NO capability fields. `reasoningEfforts`,
+   * `inputModalities`, `minimumPlan` and `zdr` live only in
+   * `?view=client` — the view the official CLI itself consumes (its own
+   * `getSupportedEfforts()` resolves through it), so it is the authoritative
+   * source for what the picker may offer.
+   *
+   * Only the fields this adapter reads are copied across, and only for ids the
+   * routing view already lists: the client view also carries retired `hidden`
+   * rows, which must not enter the picker. A failed capability read is not a
+   * failed catalog: the routing rows still serve, and every capability falls
+   * back to its snapshot (`KNOWN_EFFORTS` etc.) exactly as before.
+   */
   private readonly gatewayFacts = new GatewayFacts(async (source) => {
+    const headers = { accept: 'application/json', ...IDENTITY_ENCODING_HEADER, ...attributionHeaders() }
     const { status, record } = await this.fetchJson(
       `${source.apiBase}/provider/v1/models`,
-      { accept: 'application/json', ...IDENTITY_ENCODING_HEADER, ...attributionHeaders() },
+      headers,
       MODELS_TIMEOUT_MS,
     )
     if (status < 200 || status >= 300) throw new Error(`models endpoint returned ${status}`)
-    return record
+    if (record === undefined) return record
+    // The capability view is best-effort and identical in shape when it answers:
+    // a non-2xx or malformed body simply leaves the snapshot in charge.
+    let capabilities: unknown
+    try {
+      const probe = await this.fetchJson(
+        `${source.apiBase}/provider/v1/models?view=client`,
+        headers,
+        MODELS_TIMEOUT_MS,
+      )
+      if (probe.status >= 200 && probe.status < 300) capabilities = probe.record
+    } catch {
+      capabilities = undefined
+    }
+    return capabilities === undefined ? record : mergeCapabilityView(record, capabilities)
   })
   private readonly fetchImpl: typeof fetch
   private readonly resolveAttachments: ResolveAttachments | undefined
@@ -3211,7 +3264,14 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
       ? undefined
       : (disambiguatedModelNames(catalog).get(entry.id) ?? entry.name)
 
-    const efforts = KNOWN_EFFORTS[model]
+    // The gateway's own list (from the capability view) wins over the snapshot:
+    // it is what the official CLI resolves `getSupportedEfforts()` through, so
+    // a model the snapshot has not caught up with still gets its picker. `null`
+    // means the gateway serves no selectable levels, and the snapshot must not
+    // re-add some. Undefined (capability read failed, or an older disk cache)
+    // falls back to the snapshot exactly as before.
+    const liveEfforts = entry?.reasoningEfforts
+    const efforts = liveEfforts === undefined ? KNOWN_EFFORTS[model] : liveEfforts ?? []
     const vision = KNOWN_IMAGE_MODELS.has(model)
     // 自定义上下文长度（issue #86）：目录条目存在时，宣告给宿主的窗口按
     // 「按模型覆盖 → 全局值 → 目录公布值」解析；未知模型没有条目，保持
@@ -3247,8 +3307,10 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
           }
         : {}),
       // Omit `reasoning` entirely for models without known effort support:
-      // the harness then treats the model as having no selectable efforts.
-      ...(efforts
+      // the harness then treats the model as having no selectable efforts. An
+      // empty list (the gateway serving none) is omitted too, never advertised:
+      // the host refuses `efforts: []` as invalid metadata.
+      ...(efforts !== undefined && efforts.length > 0
         ? {
             reasoning: {
               efforts: efforts.map((effort) => ({
@@ -3966,7 +4028,8 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
     let maxTokens = Math.min(budget.max, learnedOutputLimit(connection.apiBase, options.model))
     const builtMaxTokens = maxTokens
 
-    const supported = KNOWN_EFFORTS[options.model]
+    const liveEfforts = modelEntry?.reasoningEfforts
+    const supported = liveEfforts === undefined ? KNOWN_EFFORTS[options.model] : liveEfforts ?? []
     // The intention for this call. Which level may actually travel is decided
     // per body by {@link effortOnWire}, which pairs the snapshot with the wire
     // the body is being built for. Keeping the steps apart is what lets `off`
@@ -4009,6 +4072,7 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
         maxTokens,
         omitMaxTokens,
         effortIntent,
+        reasoningEfforts: liveEfforts,
         // Reuse the lookup `stream()` already did: a model with no effort
         // levels offers nothing for the thinking switch to control.
         selectableEffort: supported !== undefined && supported.length > 0,

@@ -21,6 +21,13 @@ export interface CommandCodeModel {
   /** 保留来源公布值，派生预算不能作为持久化的权威上限。 */
   publishedMaxTokens?: number
   supportedEndpoints: readonly string[]
+  /**
+   * The gateway's own selectable effort levels for this row, when the
+   * capability view was read: an array (possibly empty), `null` when the
+   * gateway explicitly serves none, and absent when unknown (an older disk
+   * cache). `./capabilities.ts` falls back to its snapshot only for absent.
+   */
+  reasoningEfforts?: readonly string[] | null
 }
 const learned = new Map<string, Map<string, number>>()
 const published = new Map<string, Map<string, number>>()
@@ -62,11 +69,49 @@ function normalizeModel(raw: unknown, apiBase: string, disk: boolean): CommandCo
   if (!id || !name || contextWindow === undefined || !Number.isFinite(contextWindow) || contextWindow <= 0) return undefined
   const limit = numberValue(disk ? raw.publishedMaxTokens : raw.max_output_tokens)
   const endpoints = disk ? raw.supportedEndpoints : raw.supported_endpoints
+  const efforts = reasoningEfforts(raw.reasoningEfforts)
   return {
     id, name, contextWindow,
     maxTokens: Math.min(contextWindow, validLimit(limit) ? limit : fallbackLimit(id), learnedOutputLimit(apiBase, id)),
     ...(validLimit(limit) ? { publishedMaxTokens: limit } : {}),
     supportedEndpoints: Array.isArray(endpoints) ? endpoints.filter((item): item is string => typeof item === 'string') : [],
+    ...(efforts === undefined ? {} : { reasoningEfforts: efforts }),
+  }
+}
+
+/**
+ * The `reasoningEfforts` field of one capability-view row: a string array when
+ * the gateway serves selectable levels, `null` when it serves none, and
+ * undefined when the field is absent or malformed (unknown, not "none").
+ */
+function reasoningEfforts(raw: unknown): readonly string[] | null | undefined {
+  if (raw === null) return null
+  return Array.isArray(raw) && raw.every((item): item is string => typeof item === 'string') ? raw : undefined
+}
+
+/**
+ * Copy the capability fields this adapter reads from the `?view=client` view
+ * onto the routing view's rows, in place of a separate model list.
+ *
+ * The routing view is the authority for WHICH models exist (it omits retired
+ * rows); the client view is the authority for what each of them can do. Rows
+ * only in the client view are therefore dropped, and a capability the client
+ * view does not name stays absent so the snapshot keeps answering for it.
+ */
+export function mergeCapabilityView(routing: unknown, capabilities: unknown): unknown {
+  if (!isRecord(routing) || !Array.isArray(routing.data) || !isRecord(capabilities) || !Array.isArray(capabilities.data)) return routing
+  const byId = new Map<string, Record<string, unknown>>()
+  for (const row of capabilities.data) {
+    if (isRecord(row) && typeof row.id === 'string') byId.set(row.id, row)
+  }
+  return {
+    ...routing,
+    data: routing.data.map((row) => {
+      if (!isRecord(row) || typeof row.id !== 'string') return row
+      const served = byId.get(row.id)
+      if (served === undefined || !('reasoningEfforts' in served)) return row
+      return { ...row, reasoningEfforts: served.reasoningEfforts }
+    }),
   }
 }
 function parseCatalog(value: unknown, apiBase: string): CommandCodeModel[] {
@@ -107,7 +152,11 @@ interface CatalogState {
   inflight?: Promise<CommandCodeModel[]>
 }
 function copyRows(rows: readonly CommandCodeModel[]): CommandCodeModel[] {
-  return rows.map(row => ({ ...row, supportedEndpoints: [...row.supportedEndpoints] }))
+  return rows.map(row => ({
+    ...row,
+    supportedEndpoints: [...row.supportedEndpoints],
+    ...(row.reasoningEfforts === undefined ? {} : { reasoningEfforts: row.reasoningEfforts === null ? null : [...row.reasoningEfforts] }),
+  }))
 }
 
 export class GatewayFacts {

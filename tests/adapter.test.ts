@@ -3016,7 +3016,9 @@ test('catalog and window probes ask for uncompressed Command Code responses', as
   const adapter = makeAdapter({ fetchImpl })
   await adapter.listModels('commandcode', { unfiltered: true })
   assert.deepEqual(await adapter.probeWindowLimits('user_test_key'), { exceeded: false, resetAt: 0 })
-  assert.deepEqual(paths, ['/provider/v1/models', '/v1/billing/credits'])
+  // Two model reads: the routing list, then the capability view that supplies
+  // each row's reasoningEfforts. Both must ask for identity encoding.
+  assert.deepEqual(paths, ['/provider/v1/models', '/provider/v1/models', '/v1/billing/credits'])
 })
 
 // ---------------------------------------------------------------------------
@@ -5125,8 +5127,9 @@ function deepseekMessagesAdapter(
         ] }), { status: 200, headers: { 'content-type': 'application/json' } })
       }
       const path = new URL(url).pathname
-      // 账单、配额等旁路端点与断言无关。
-      if (path !== '/v1/generate' && !path.startsWith('/provider/v1/')) {
+      // 账单、配额等旁路端点与断言无关；目录读取（含能力视图）同样不是
+      // 「这次调用走了哪个传输」的证据，只记录真正的生成端点。
+      if (path === '/provider/v1/models' || (path !== '/v1/generate' && !path.startsWith('/provider/v1/'))) {
         return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })
       }
       paths.push(path)
@@ -10385,7 +10388,15 @@ test('目录刷新合并并发等待，单个调用取消不会影响其他调�
   let release!: (response: Response) => void
   const adapter = makeAdapter({
     options: () => ({ ...OPENAI_OPTIONS(), modelsCachePath: path }),
-    fetchImpl: (() => { calls++; return new Promise<Response>((resolve) => { release = resolve }) }) as typeof fetch,
+    fetchImpl: ((input: RequestInfo | URL) => {
+      calls++
+      // The routing list is the one the test holds open; the capability view
+      // that follows it answers immediately so the merged refresh can finish.
+      if (String(input).endsWith('?view=client')) {
+        return Promise.resolve(new Response(JSON.stringify({ object: 'list', data: [{ id: 'm', reasoningEfforts: ['low', 'high'] }] })))
+      }
+      return new Promise<Response>((resolve) => { release = resolve })
+    }) as typeof fetch,
   })
   const controller = new AbortController()
   const cancelled = adapter.resolveModel('commandcode', 'm', controller.signal)
@@ -10395,8 +10406,11 @@ test('目录刷新合并并发等待，单个调用取消不会影响其他调�
   await rejected
   release(new Response(JSON.stringify({ object: 'list', data: [{ id: 'm', name: 'm', context_length: 1000 }] })))
   assert.equal((await listing).length, 1)
+  // The capability view reached the row: the gateway's own levels, not the snapshot.
+  const resolved = await adapter.resolveModel('commandcode', 'm')
+  assert.deepEqual(resolved.reasoning?.efforts.map((effort) => effort.id), ['low', 'high'])
   await adapter.listModels('commandcode', { unfiltered: true })
-  assert.equal(calls, 1)
+  assert.equal(calls, 2)
 })
 
 test('目录有效期到期或网关地址变化后重新获取', async (t) => {
@@ -10413,15 +10427,22 @@ test('目录有效期到期或网关地址变化后重新获取', async (t) => {
       return new Response(JSON.stringify({ object: 'list', data: [{ id: base, name: base, context_length: 1000 }] }))
     }) as typeof fetch,
   })
+  // Each refresh reads the routing list plus the capability view, so a refresh
+  // that happened costs two calls; TTL and gateway changes are judged on that.
+  // A TTL-expired read still answers from the warm rows and refreshes behind the
+  // caller, so drain the microtask queue before counting.
+  const settled = () => new Promise<void>((resolve) => { setImmediate(resolve) })
   await adapter.listModels('commandcode', { unfiltered: true })
-  await adapter.listModels('commandcode', { unfiltered: true })
-  assert.equal(calls, 1)
-  now += 5 * 60_000 + 1
   await adapter.listModels('commandcode', { unfiltered: true })
   assert.equal(calls, 2)
+  now += 5 * 60_000 + 1
+  await adapter.listModels('commandcode', { unfiltered: true })
+  await settled()
+  assert.equal(calls, 4)
   base = 'https://second.invalid'
   assert.equal((await adapter.listModels('commandcode', { unfiltered: true }))[0]?.id, base)
-  assert.equal(calls, 3)
+  await settled()
+  assert.equal(calls, 6)
 })
 
 test('every new-arrival model carries an output ceiling or is left to runtime learning', () => {
@@ -10640,4 +10661,118 @@ test('getUsage() 对超时不重试：调用方预算已经花完，再发一次
   const report = await adapter.getUsage('user_test_key')
   assert.equal(whoamiCalls, 1, '超时不重试')
   assert.equal(report.failures.length, 1)
+})
+
+test('目录服务端公布的 effort 列表直接进入 resolveModel()，快照不再是唯一来源', async () => {
+  // The reported gap: the host builds the effort picker from resolveModel()
+  // alone, and that used to read only the hand-synced snapshot. A model the
+  // gateway serves levels for must get its picker even when the snapshot has
+  // no row for it (a catalog-first arrival), and the gateway's exact list wins
+  // over a stale snapshot row.
+  const cachePath = join(tmpdir(), `cc-live-efforts-${process.pid}-${Date.now()}.json`)
+  try {
+    const routing = {
+      object: 'list',
+      data: [
+        { id: 'catalog-first/model', name: 'Catalog First', context_length: 1_000_000 },
+        { id: 'subquadratic/subq-savant-1.4:free', name: 'SubQ Savant 1.4', context_length: 4_194_304 },
+        { id: 'no-levels/model', name: 'No Levels', context_length: 1_000_000 },
+      ],
+    }
+    const client = {
+      object: 'list',
+      data: [
+        { id: 'catalog-first/model', reasoningEfforts: ['medium', 'high'] },
+        // The snapshot says low/high/max; the gateway now says two of them.
+        { id: 'subquadratic/subq-savant-1.4:free', reasoningEfforts: ['low', 'max'] },
+        { id: 'no-levels/model', reasoningEfforts: null },
+        // Retired hidden row the routing view does not list: never offered.
+        { id: 'retired/model', hidden: true, reasoningEfforts: ['max'] },
+      ],
+    }
+    const adapter = makeAdapter({
+      fetchImpl: (async (input: RequestInfo | URL) => {
+        const url = String(input)
+        return Response.json(url.endsWith('?view=client') ? client : routing)
+      }) as typeof fetch,
+      options: () => ({
+        apiBase: 'https://api.commandcode.ai',
+        workingDir: '/tmp/project',
+        modelsCachePath: cachePath,
+        requestTimeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
+        streamIdleTimeoutMs: DEFAULT_STREAM_IDLE_TIMEOUT_MS,
+      }),
+    })
+    const levels = async (id: string) => (await adapter.resolveModel('commandcode', id)).reasoning?.efforts.map((effort) => effort.id)
+    assert.deepEqual(await levels('catalog-first/model'), ['medium', 'high'], 'a catalog-first model gets its picker')
+    assert.deepEqual(await levels('subquadratic/subq-savant-1.4:free'), ['low', 'max'], 'the gateway list wins over the snapshot')
+    assert.equal(await levels('no-levels/model'), undefined, 'an explicit null advertises no picker')
+    assert.equal(await levels('retired/model'), undefined, 'a hidden row the routing view omits is never offered')
+  } finally {
+    rmSync(cachePath, { force: true })
+  }
+})
+
+test('能力视图读取失败时 effort 回落到快照，目录本身照常可用', async () => {
+  const cachePath = join(tmpdir(), `cc-efforts-fallback-${process.pid}-${Date.now()}.json`)
+  try {
+    const adapter = makeAdapter({
+      fetchImpl: (async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url.endsWith('?view=client')) return new Response('boom', { status: 500 })
+        return Response.json({ object: 'list', data: [{ id: 'subquadratic/subq-savant-1.4:free', name: 'SubQ Savant 1.4', context_length: 4_194_304 }] })
+      }) as typeof fetch,
+      options: () => ({
+        apiBase: 'https://api.commandcode.ai',
+        workingDir: '/tmp/project',
+        modelsCachePath: cachePath,
+        requestTimeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
+        streamIdleTimeoutMs: DEFAULT_STREAM_IDLE_TIMEOUT_MS,
+      }),
+    })
+    const models = await adapter.listModels('commandcode', { unfiltered: true })
+    assert.equal(models.length, 1)
+    assert.deepEqual((await adapter.resolveModel('commandcode', 'subquadratic/subq-savant-1.4:free')).reasoning?.efforts.map((effort) => effort.id), ['low', 'high', 'max'])
+  } finally {
+    rmSync(cachePath, { force: true })
+  }
+})
+
+test('服务端公布 effort 的模型才会把该档位发到线上', async () => {
+  // The picker is only half the contract: a level must also reach the wire.
+  // `catalog-first/model` has no snapshot row, so before the capability view it
+  // could neither be offered nor sent.
+  const cachePath = join(tmpdir(), `cc-efforts-wire-${process.pid}-${Date.now()}.json`)
+  try {
+    const sent: Array<Record<string, unknown>> = []
+    const adapter = makeAdapter({
+      fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        if (url.endsWith('?view=client')) return Response.json({ object: 'list', data: [{ id: 'catalog-first/model', reasoningEfforts: ['low', 'high'] }] })
+        if (url.endsWith('/provider/v1/models')) return Response.json({ object: 'list', data: [{ id: 'catalog-first/model', name: 'Catalog First', context_length: 1_000_000 }] })
+        sent.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
+        return new Response('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
+      }) as typeof fetch,
+      options: () => ({
+        apiBase: 'https://api.commandcode.ai',
+        workingDir: '/tmp/project',
+        modelsCachePath: cachePath,
+        protocol: 'openai' as const,
+        requestTimeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
+        streamIdleTimeoutMs: DEFAULT_STREAM_IDLE_TIMEOUT_MS,
+      }),
+    })
+    const send = async (reasoningEffort: string) => collect(adapter.stream({
+      provider: 'commandcode', model: 'catalog-first/model', reasoningEffort: ReasoningEffortId(reasoningEffort), messages: [userMessage('hi')],
+    }))
+    // The host resolves the model before it sends a turn, which is what warms the
+    // catalog; the request path itself only reads the local snapshot.
+    await adapter.resolveModel('commandcode', 'catalog-first/model')
+    await send('high')
+    await send('medium')
+    assert.equal(sent[0]?.reasoning_effort, 'high', 'a served level reaches the wire')
+    assert.equal(sent[1]?.reasoning_effort, undefined, 'an unserved level is still dropped')
+  } finally {
+    rmSync(cachePath, { force: true })
+  }
 })
