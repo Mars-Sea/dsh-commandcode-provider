@@ -392,6 +392,23 @@ interface CommandCodeUsageReport {
 type SessionTitleEffort = 'off' | 'low' | 'inherit';
 declare class CommandCodeAdapter<C extends CommandCodeConnectionOptions = CommandCodeConnectionOptions> extends LlmAdapter {
   private readonly deps;
+  /**
+   * Read both catalog views and merge them into one routing list.
+   *
+   * `/provider/v1/models` is the routing view: it is the model list this
+   * adapter's plan filter, context and output budgets are keyed by, but since
+   * command-code@1.82.4 it carries NO capability fields. `reasoningEfforts`,
+   * `inputModalities`, `minimumPlan` and `zdr` live only in
+   * `?view=client` — the view the official CLI itself consumes (its own
+   * `getSupportedEfforts()` resolves through it), so it is the authoritative
+   * source for what the picker may offer.
+   *
+   * Only the fields this adapter reads are copied across, and only for ids the
+   * routing view already lists: the client view also carries retired `hidden`
+   * rows, which must not enter the picker. A failed capability read is not a
+   * failed catalog: the routing rows still serve, and every capability falls
+   * back to its snapshot (`KNOWN_EFFORTS` etc.) exactly as before.
+   */
   private readonly gatewayFacts;
   private readonly fetchImpl;
   private readonly resolveAttachments;

@@ -4,7 +4,7 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { providerError } from '../src/llm-error.ts'
-import { GatewayFacts, modelOutputTokenLimit, outputCeilingRefusal } from '../src/gateway-facts.ts'
+import { GatewayFacts, mergeCapabilityView, modelOutputTokenLimit, outputCeilingRefusal } from '../src/gateway-facts.ts'
 
 const model = 'synthetic/facts'
 const source = (name: string) => ({ apiBase: `https://${name}.invalid`, modelsCachePath: '' })
@@ -167,4 +167,90 @@ test('loaded() 返回独立副本，调用方改写不会污染内部目录', as
   const again = facts.loaded(s)!
   assert.equal(again[0]?.maxTokens, 90000)
   assert.deepEqual(again[0]?.supportedEndpoints, ['/messages'])
+})
+
+test('能力视图合并只取路由视图已有的行，并保留隐藏行之外的能力字段', () => {
+  const routing = { object: 'list', data: [
+    { id: 'kept/model', name: 'Kept', context_length: 1000 },
+    { id: 'no-capabilities', name: 'Plain', context_length: 2000 },
+  ] }
+  const capabilities = { object: 'list', data: [
+    { id: 'kept/model', reasoningEfforts: ['low', 'high'] },
+    { id: 'no-capabilities', reasoningEfforts: null },
+    // A retired hidden row: not in the routing view, so it must not be added.
+    { id: 'retired/model', hidden: true, reasoningEfforts: ['max'] },
+  ] }
+  const merged = mergeCapabilityView(routing, capabilities) as { data: Array<Record<string, unknown>> }
+  assert.deepEqual(merged.data.map(row => row.id), ['kept/model', 'no-capabilities'])
+  assert.deepEqual(merged.data[0]?.reasoningEfforts, ['low', 'high'])
+  assert.equal(merged.data[1]?.reasoningEfforts, null)
+  // The routing fields survive the merge untouched.
+  assert.equal(merged.data[0]?.context_length, 1000)
+})
+
+test('能力视图缺失或形状错误时只保留路由视图', async t => {
+  const routing = { object: 'list', data: [{ id: 'm', name: 'M', context_length: 1000 }] }
+  assert.equal(mergeCapabilityView(routing, undefined), routing)
+  assert.equal(mergeCapabilityView(routing, { data: 'not-a-list' }), routing)
+  // A row whose capability field is absent keeps the snapshot in charge: the
+  // merged row must not gain the key at all.
+  const merged = mergeCapabilityView(routing, { object: 'list', data: [{ id: 'm' }] }) as { data: Array<Record<string, unknown>> }
+  assert.equal(Object.hasOwn(merged.data[0]!, 'reasoningEfforts'), false)
+  // A malformed list is copied through as-is and normalized to "unknown" when
+  // the row is read, never to "none" (which would suppress the snapshot).
+  const dir = await mkdtemp(join(tmpdir(), 'gateway-malformed-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const s = { ...source('facts-malformed'), modelsCachePath: join(dir, 'models.json') }
+  const facts = new GatewayFacts(async () => ({ object: 'list', data: [{ id: model, name: '合成模型', context_length: 1000, reasoningEfforts: 'high' }] }))
+  assert.equal((await facts.refresh(s))[0]?.reasoningEfforts, undefined)
+})
+
+test('目录能力字段随磁盘缓存往返，旧缓存缺少该字段时仍然可读', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'gateway-efforts-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const s = { ...source('facts-efforts'), modelsCachePath: join(dir, 'models.json') }
+  const served = { object: 'list', data: [
+    { id: model, name: '合成模型', context_length: 1000000, reasoningEfforts: ['low', 'max'] },
+    { id: 'no-levels', name: '无档位', context_length: 1000000, reasoningEfforts: null },
+  ] }
+  const facts = new GatewayFacts(async () => served)
+  const rows = await facts.refresh(s)
+  assert.deepEqual(rows[0]?.reasoningEfforts, ['low', 'max'])
+  assert.equal(rows[1]?.reasoningEfforts, null)
+  // The copy is detached: mutating the served array must not leak back.
+  ;(rows[0]!.reasoningEfforts as string[]).push('tampered')
+  assert.deepEqual((await facts.snapshot(s))[0]?.reasoningEfforts, ['low', 'max'])
+  // A fresh instance reads the same facts off disk, including the explicit null.
+  const reread = await new GatewayFacts(async () => { throw new Error('offline') }).snapshot(s)
+  assert.deepEqual(reread[0]?.reasoningEfforts, ['low', 'max'])
+  assert.equal(reread[1]?.reasoningEfforts, null)
+  // An older cache row without the field stays readable and reports unknown.
+  await writeFile(s.modelsCachePath, JSON.stringify({ version: 3, apiBase: s.apiBase, models: [{ id: model, name: '旧缓存', contextWindow: 1000, maxTokens: 1, supportedEndpoints: [] }] }))
+  const legacy = await new GatewayFacts(async () => { throw new Error('offline') }).snapshot({ ...s, modelsCachePath: s.modelsCachePath })
+  assert.equal(legacy[0]?.reasoningEfforts, undefined)
+})
+
+test('reasoningEfforts() 拒绝空串与空白串，并复制数组', async () => {
+  const shared = ['low', 'high']
+  const served = mergeCapabilityView(
+    { object: 'list', data: [
+      { id: 'ok', name: 'Ok', context_length: 1000 },
+      { id: 'blank', name: 'Blank', context_length: 1000 },
+      { id: 'spacy', name: 'Spacy', context_length: 1000 },
+    ] },
+    { object: 'list', data: [
+      { id: 'ok', reasoningEfforts: shared },
+      { id: 'blank', reasoningEfforts: ['low', ''] },
+      { id: 'spacy', reasoningEfforts: ['  '] },
+    ] },
+  )
+  const facts = new GatewayFacts(async () => served)
+  const rows = await facts.refresh({ apiBase: 'https://efforts-spacy.invalid', modelsCachePath: '' })
+  assert.deepEqual(rows[0]?.reasoningEfforts, ['low', 'high'])
+  // The copy is detached: mutating a served row must not leak into the caller's
+  // capability view or the facts' own rows.
+  ;(rows[0]!.reasoningEfforts as string[]).push('tampered')
+  assert.deepEqual(shared, ['low', 'high'])
+  assert.equal(rows[1]?.reasoningEfforts, undefined, 'a blank member reads as unknown, not none')
+  assert.equal(rows[2]?.reasoningEfforts, undefined, 'a whitespace-only member reads as unknown, not none')
 })

@@ -1,7 +1,6 @@
 /** 可选宿主历史服务：读实时优先的完整语料库，绝不加载会话为实时或写回日志。 */
 import type { Context } from '@deepseek-ai/cordis'
 import type { CommandCodeAdapter } from './adapter.ts'
-import { KNOWN_EFFORTS } from './capabilities.ts'
 import { buildAnalytics, foldRequests, type AnalyticsLog, type RequestFact, type ScenarioModel } from './analytics.ts'
 import { parseAnalyticsQuery, type AnalyticsQuery, type AnalyticsReport } from './analytics-wire.ts'
 import { modelPriceTable } from './model-prices.ts'
@@ -66,7 +65,7 @@ export function createAnalyticsReader(ctx: Context, adapter: Pick<CommandCodeAda
         const available = await adapter.listModels('commandcode', { catalogNames: true })
         return Promise.all(available.map(async m => {
           const resolved = await adapter.resolveModel('commandcode', m.id)
-          return { id: m.id, name: m.name, contextWindow: resolved.context?.contextWindow ?? null, images: resolved.inputModalities?.includes('image') ?? false, efforts: [...(KNOWN_EFFORTS[m.id] ?? [])] }
+          return { id: m.id, name: m.name, contextWindow: resolved.context?.contextWindow ?? null, images: resolved.inputModalities?.includes('image') ?? false, efforts: resolved.reasoning?.efforts.map((effort) => effort.id) ?? [] }
         }))
       }, signal)
     } finally { busy = false }
