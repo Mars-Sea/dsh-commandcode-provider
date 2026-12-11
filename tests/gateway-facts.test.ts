@@ -229,3 +229,28 @@ test('目录能力字段随磁盘缓存往返，旧缓存缺少该字段时仍�
   const legacy = await new GatewayFacts(async () => { throw new Error('offline') }).snapshot({ ...s, modelsCachePath: s.modelsCachePath })
   assert.equal(legacy[0]?.reasoningEfforts, undefined)
 })
+
+test('reasoningEfforts() 拒绝空串与空白串，并复制数组', async () => {
+  const shared = ['low', 'high']
+  const served = mergeCapabilityView(
+    { object: 'list', data: [
+      { id: 'ok', name: 'Ok', context_length: 1000 },
+      { id: 'blank', name: 'Blank', context_length: 1000 },
+      { id: 'spacy', name: 'Spacy', context_length: 1000 },
+    ] },
+    { object: 'list', data: [
+      { id: 'ok', reasoningEfforts: shared },
+      { id: 'blank', reasoningEfforts: ['low', ''] },
+      { id: 'spacy', reasoningEfforts: ['  '] },
+    ] },
+  )
+  const facts = new GatewayFacts(async () => served)
+  const rows = await facts.refresh({ apiBase: 'https://efforts-spacy.invalid', modelsCachePath: '' })
+  assert.deepEqual(rows[0]?.reasoningEfforts, ['low', 'high'])
+  // The copy is detached: mutating a served row must not leak into the caller's
+  // capability view or the facts' own rows.
+  ;(rows[0]!.reasoningEfforts as string[]).push('tampered')
+  assert.deepEqual(shared, ['low', 'high'])
+  assert.equal(rows[1]?.reasoningEfforts, undefined, 'a blank member reads as unknown, not none')
+  assert.equal(rows[2]?.reasoningEfforts, undefined, 'a whitespace-only member reads as unknown, not none')
+})

@@ -254,3 +254,45 @@ test('浏览器丢弃旧查询和卸载后结果，缺失接口明确降级', as
   await new Promise(resolve => setImmediate(resolve)); assert.equal(c.state().status, 'loading')
   const old = new AnalyticsController({}); old.refresh(); assert.match(old.state().error!, /更新插件/)
 })
+
+test('analytics catalog efforts come from resolveModel(), including catalog-first models', async () => {
+  const ctx = new Context()
+  const adapter = {
+    async listModels() {
+      return [
+        { id: 'catalog-first/model', name: 'Catalog First' },
+        { id: 'deepseek/deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash' },
+      ]
+    },
+    async resolveModel(_provider: string, model: string) {
+      if (model === 'catalog-first/model') {
+        return {
+          provider: 'commandcode', id: model, name: 'Catalog First', inputModalities: ['text'],
+          reasoning: { efforts: [{ id: 'low', name: 'low' }, { id: 'max', name: 'max' }] },
+        }
+      }
+      // The gateway now serves none for this id while the snapshot still lists
+      // levels: the report must follow the resolved answer, not the snapshot.
+      return { provider: 'commandcode', id: model, name: 'DeepSeek V4.1 Flash', inputModalities: ['text'] }
+    },
+  }
+  const read = createAnalyticsReader(ctx, adapter as never)
+  class History extends Service {
+    constructor(c: Context) { super(c, 'sessionQuery') }
+    async listSessions() { return [{ header: { id: 's' } }] }
+    async readSession() { return { inheritedEventCount: 0, events: [] } }
+  }
+  const fiber = ctx.plugin({ apply(c: Context) { new History(c) } })
+  try {
+    await new Promise(resolve => setTimeout(resolve, 5))
+    const report = await read(recent)
+    assert.equal(report.status, 'ready')
+    // Efforts ride on the per-model `scenarios` rows (built from the catalog),
+    // while `models` carries only aggregates.
+    const byId = new Map(report.scenarios.map(model => [model.id, model]))
+    assert.deepEqual(byId.get('catalog-first/model')?.efforts, ['low', 'max'])
+    assert.deepEqual(byId.get('deepseek/deepseek-v4.1-flash')?.efforts, [])
+  } finally {
+    await fiber.dispose()
+  }
+})

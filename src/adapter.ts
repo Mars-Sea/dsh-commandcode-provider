@@ -1327,10 +1327,15 @@ function messagesReasoningAt(
  */
 function isReasoningModel(modelId: string | undefined, liveLevels?: readonly string[] | null): boolean {
   if (modelId === undefined || modelId === '') return false
-  // A gateway-served level list proves it reasons on request. An empty or
-  // `null` list only says there is nothing SELECTABLE: a model can still think
-  // automatically, so the automatic-thinking snapshot keeps answering for it.
-  if (liveLevels !== undefined && liveLevels !== null && liveLevels.length > 0) return true
+  // A gateway-served answer replaces the effort snapshot wholesale: levels
+  // mean it reasons on request, and an explicit `null`/empty list means it
+  // publishes no selectable effort — consulting `KNOWN_EFFORTS` again would
+  // resurrect snapshot levels the gateway no longer serves, disagreeing with
+  // `resolveModel()` and `effortOnWire()`. Automatic thinking is a separate
+  // fact, so `KNOWN_THINKING_MODELS` still applies either way.
+  if (liveLevels !== undefined) {
+    return (liveLevels !== null && liveLevels.length > 0) || KNOWN_THINKING_MODELS.has(modelId)
+  }
   if (KNOWN_THINKING_MODELS.has(modelId)) return true
   const efforts = KNOWN_EFFORTS[modelId]
   return Array.isArray(efforts) && efforts.length > 0
@@ -2876,26 +2881,23 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
    */
   private readonly gatewayFacts = new GatewayFacts(async (source) => {
     const headers = { accept: 'application/json', ...IDENTITY_ENCODING_HEADER, ...attributionHeaders() }
-    const { status, record } = await this.fetchJson(
-      `${source.apiBase}/provider/v1/models`,
-      headers,
-      MODELS_TIMEOUT_MS,
-    )
+    // Both views are asked for together: awaiting the capability probe after
+    // the routing read would add a full round trip (and up to a second timeout
+    // budget) to every cold start and TTL refresh. `allSettled` keeps the
+    // failure semantics separate — a failed routing read still throws so the
+    // caller falls back to the warm/disk catalog, while a failed capability
+    // probe only leaves the snapshots in charge.
+    const [routing, probe] = await Promise.allSettled([
+      this.fetchJson(`${source.apiBase}/provider/v1/models`, headers, MODELS_TIMEOUT_MS),
+      this.fetchJson(`${source.apiBase}/provider/v1/models?view=client`, headers, MODELS_TIMEOUT_MS),
+    ])
+    if (routing.status === 'rejected') throw routing.reason
+    const { status, record } = routing.value
     if (status < 200 || status >= 300) throw new Error(`models endpoint returned ${status}`)
     if (record === undefined) return record
-    // The capability view is best-effort and identical in shape when it answers:
-    // a non-2xx or malformed body simply leaves the snapshot in charge.
-    let capabilities: unknown
-    try {
-      const probe = await this.fetchJson(
-        `${source.apiBase}/provider/v1/models?view=client`,
-        headers,
-        MODELS_TIMEOUT_MS,
-      )
-      if (probe.status >= 200 && probe.status < 300) capabilities = probe.record
-    } catch {
-      capabilities = undefined
-    }
+    const capabilities = probe.status === 'fulfilled' && probe.value.status >= 200 && probe.value.status < 300
+      ? probe.value.record
+      : undefined
     return capabilities === undefined ? record : mergeCapabilityView(record, capabilities)
   })
   private readonly fetchImpl: typeof fetch

@@ -86,7 +86,9 @@ function normalizeModel(raw: unknown, apiBase: string, disk: boolean): CommandCo
  */
 function reasoningEfforts(raw: unknown): readonly string[] | null | undefined {
   if (raw === null) return null
-  return Array.isArray(raw) && raw.every((item): item is string => typeof item === 'string') ? raw : undefined
+  // A blank member is a malformed list, read as unknown rather than "none":
+  // answering "no levels" from garbage would suppress a working picker.
+  return Array.isArray(raw) && raw.every((item): item is string => typeof item === 'string' && item.trim() !== '') ? [...raw] : undefined
 }
 
 /**

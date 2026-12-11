@@ -15,7 +15,6 @@ import { brotliCompressSync } from 'node:zlib'
 
 import { requestImageTarget } from '../src/image-request.ts'
 import { resetApiRoutePrefix, usingLegacyApiRoutes } from '../src/api-routes.ts'
-import { CLIENT_CATALOG_EFFORTS } from './catalog-efforts-fixture.ts'
 
 import {
   CommandCodeAdapter,
@@ -7697,31 +7696,19 @@ test('known thinking snapshot covers reasoning models without effort levels', ()
   assert.ok(!KNOWN_THINKING_MODELS.has('xiaomi/mimo-v2.5'))
 })
 
-test('every catalog-served effort list is mirrored by the snapshot (2026-12-10 client catalog)', () => {
-  // The guard for the SubQ Savant 1.4 report: KNOWN_EFFORTS is hand-synced, so
-  // each row `?view=client` serves `reasoningEfforts` for must either be
-  // mirrored exactly (same levels, same order) or be a retired `hidden` row
-  // that stays out of the picker-facing map. The fixture is the captured
-  // catalog reduced to id / reasoningEfforts / hidden
-  // (tests/catalog-efforts-fixture.ts).
-  assert.equal(CLIENT_CATALOG_EFFORTS.length, 135, 'fixture must hold the full client view')
-  assert.equal(CLIENT_CATALOG_EFFORTS.filter((row) => row.reasoningEfforts !== null).length, 99)
-  assert.equal(CLIENT_CATALOG_EFFORTS.filter((row) => row.hidden === true).length, 20)
-  const sameLevels = (known: readonly string[] | undefined, served: readonly string[]): boolean =>
-    known !== undefined && known.length === served.length && known.every((level, index) => level === served[index])
-  const mismatches: string[] = []
-  for (const row of CLIENT_CATALOG_EFFORTS) {
-    const served = row.reasoningEfforts
-    if (served === null || served.length === 0) continue
-    const known = KNOWN_EFFORTS[row.id]
-    if (sameLevels(known, served)) continue
-    // A hidden row is retired: absent from the default catalog view the adapter
-    // fetches, so the snapshot deliberately keeps it out. An entry would only
-    // give `resolveModel()` efforts for a model the picker cannot list.
-    if (row.hidden === true && known === undefined) continue
-    mismatches.push(`${row.id}: catalog ${JSON.stringify(served)}, snapshot ${JSON.stringify(known)}${row.hidden === true ? ' (hidden)' : ''}`)
+test('the effort snapshot only contains well-formed level lists', () => {
+  // Structural invariant instead of a captured-catalog pin: pinning all 135
+  // served rows would break on every upstream sync that adds a model. What
+  // must always hold here is that every row is a non-empty list of the level
+  // spellings the transports know, so `resolveModel()` never advertises a
+  // blank or invented level. Live levels come from the catalog view at
+  // runtime; this guards the snapshot fallback.
+  const knownLevels = new Set(['off', 'low', 'medium', 'high', 'xhigh', 'max'])
+  for (const [id, levels] of Object.entries(KNOWN_EFFORTS)) {
+    assert.ok(levels.length > 0, `${id} must not advertise an empty list`)
+    assert.equal(new Set(levels).size, levels.length, `${id} must not repeat a level`)
+    for (const level of levels) assert.ok(knownLevels.has(level), `${id} publishes unknown level ${JSON.stringify(level)}`)
   }
-  assert.deepEqual(mismatches, [])
 })
 
 test('the effort and automatic-thinking snapshots stay disjoint', () => {
@@ -9439,8 +9426,8 @@ test('用量卡片与选择器共享同一份账户事实，但用量汇总必�
   // 选择器的套餐过滤：卡片刚读过的身份与订阅事实直接复用。
   await adapter.listModels('commandcode')
   const added = calls.slice(afterCard).map((call) => call.path)
-  assert.deepEqual(added, ['/provider/v1/models', '/v1/billing/credits'],
-    'whoami 与 subscriptions 必须复用卡片那一份；credits 的 URL 带不带 orgId 取决于调用方，不是同一份记录')
+  assert.deepEqual(added, ['/provider/v1/models', '/provider/v1/models', '/v1/billing/credits'],
+    'whoami 与 subscriptions 必须复用卡片那一份；credits 的 URL 带不带 orgId 取决于调用方，不是同一份记录；目录读取包含路由视图与能力视图两次请求')
 
   // 卡片再刷新：身份与套餐事实可以复用，用量汇总必须重新发出。
   const second = await adapter.getUsage('user_test_key')
@@ -10772,6 +10759,61 @@ test('服务端公布 effort 的模型才会把该档位发到线上', async () 
     await send('medium')
     assert.equal(sent[0]?.reasoning_effort, 'high', 'a served level reaches the wire')
     assert.equal(sent[1]?.reasoning_effort, undefined, 'an unserved level is still dropped')
+  } finally {
+    rmSync(cachePath, { force: true })
+  }
+})
+
+test('#144: an explicitly empty gateway list overrides the snapshot for the replay placeholder', async () => {
+  // Review item on PR #153: `resolveModel()` and `effortOnWire()` honor an
+  // explicit `reasoningEfforts: null`/`[]` from the gateway, so the replay
+  // gate must answer the same way. Falling back to `KNOWN_EFFORTS` here would
+  // synthesize a reasoning part for a model the gateway no longer lists as
+  // effort-capable, disagreeing with the picker on the same turn.
+  const cachePath = join(tmpdir(), `cc-live-null-${process.pid}-${Date.now()}.json`)
+  try {
+    let capturedBody: Record<string, unknown> | undefined
+    const adapter = makeAdapter({
+      fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        if (url.endsWith('?view=client')) {
+          return Response.json({ object: 'list', data: [{ id: 'deepseek/deepseek-v4.1-flash', reasoningEfforts: null }] })
+        }
+        if (url.endsWith('/provider/v1/models')) {
+          return Response.json({ object: 'list', data: [{ id: 'deepseek/deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', context_length: 1_000_000 }] })
+        }
+        capturedBody = JSON.parse(String(init?.body)) as Record<string, unknown>
+        return new Response('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', { status: 200, headers: { 'content-type': 'text/event-stream' } })
+      }) as typeof fetch,
+      options: () => ({
+        apiBase: 'https://api.commandcode.ai',
+        workingDir: '/tmp/project',
+        modelsCachePath: cachePath,
+        requestTimeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
+        streamIdleTimeoutMs: DEFAULT_STREAM_IDLE_TIMEOUT_MS,
+        protocol: 'openai' as const,
+      }),
+    })
+    // Warm the catalog the way the host does before a turn.
+    await adapter.resolveModel('commandcode', 'deepseek/deepseek-v4.1-flash')
+    await collect(adapter.stream({
+      provider: 'commandcode',
+      model: 'deepseek/deepseek-v4.1-flash',
+      messages: [
+        userMessage('hi'),
+        {
+          id: messageId(),
+          role: 'assistant',
+          content: [{ type: 'text', text: 'answered before' }],
+          source: { kind: 'model', provider: 'commandcode', model: 'm' },
+        },
+        userMessage('go on'),
+      ],
+    }))
+    const wireMessages = capturedBody!.messages as Record<string, unknown>[]
+    const assistant = wireMessages.find((m) => m.role === 'assistant')!
+    assert.equal(assistant.reasoning_content, undefined, 'the explicit null must win over the snapshot row')
+    assert.equal(assistant.content, 'answered before')
   } finally {
     rmSync(cachePath, { force: true })
   }
