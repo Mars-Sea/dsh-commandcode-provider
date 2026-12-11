@@ -1281,18 +1281,39 @@ interface MessageCodec {
 }
 
 /**
- * The signature recorded for the reasoning block at `position` of a
- * historical assistant message, or undefined when the message was produced
- * by another route or an older plugin version.
+ * The replay metadata recorded for the reasoning block at `position`, or
+ * undefined when the block cannot be replayed as a thinking block.
+ *
+ * The signature is the part that must survive the round trip: the endpoint
+ * silently discards a replayed `thinking` block without one. The envelope is
+ * adapter-private, so every field is validated before it is trusted — a
+ * mismatched protocol, a block count that does not line up with the message
+ * content, or an entry that is not a signed reasoning block all mean "no
+ * metadata", and the caller omits the reasoning instead of attaching a
+ * signature to the wrong block. This mirrors the validation
+ * `@deepseek-ai/dsh-llm-deepseek` applies to its own envelope.
+ *
+ * `redacted` marks an Anthropic `redacted_thinking` passthrough: its
+ * `signature` is the gateway's opaque encrypted payload, and the wire branch
+ * that sends it back is `redacted_thinking`, not `thinking`.
  */
-function messagesSignatureAt(
+function messagesReasoningAt(
   message: Extract<RequestMessage, { role: 'assistant' }>,
   position: number,
-): string | undefined {
+): { signature: string; redacted: boolean } | undefined {
   const replay = message.source?.replayState
-  if (!isRecord(replay) || !Array.isArray(replay.blocks)) return undefined
+  if (!isRecord(replay)) return undefined
+  const response = isRecord(replay.response) ? replay.response : undefined
+  if (response?.protocol !== 'messages') return undefined
+  if (!Array.isArray(replay.blocks)) return undefined
+  // DSH drops the whole envelope when the lengths disagree, so a mismatch here
+  // means the metadata belongs to a different block layout.
+  if (replay.blocks.length !== message.content.length) return undefined
   const entry = replay.blocks[position]
-  return isRecord(entry) ? stringValue(entry.signature) : undefined
+  if (!isRecord(entry) || entry.type !== 'reasoning') return undefined
+  const signature = stringValue(entry.signature)
+  if (signature === undefined || signature === '') return undefined
+  return { signature, redacted: entry.redacted === true }
 }
 
 /**
@@ -1622,11 +1643,12 @@ function parseToolArguments(raw: string): Record<string, unknown> {
  *   `text` block was repeated back — so the block is discarded at the
  *   gateway. Those lost signatures are the whole cost of this transport:
  *   nothing in history is replayed, and the model loses that context with no
- *   error to observe (issue #145). Dropping the block client-side is
- *   therefore equivalent to sending it, and is the honest spelling: it makes
- *   the loss explicit instead of pretending the request carried the
- *   reasoning. An empty thinking text with a blank signature is likewise
- *   accepted (200, same run).
+ *   error to observe (issue #145). The provider therefore never sends an
+ *   unsigned `thinking` block, and never converts one to `text` either: a
+ *   signed block is replayed as `thinking`, and everything without a usable
+ *   signature is left out of the request — the omission rule documented on
+ *   `encodeAssistant` below. An empty thinking text with a blank signature is
+ *   likewise accepted (200, same run).
  * - The conversation must end with a user turn; the endpoint refuses an
  *   assistant prefill (`This model does not support assistant message
  *   prefill`), which `convertMessages` already guarantees for a tool loop.
@@ -1637,19 +1659,38 @@ const messagesMessageCodec: MessageCodec = {
   encodeUser: (parts) => ({ role: 'user', content: parts }),
   encodeAssistant: (message, paired, wireIds) => {
     const parts: unknown[] = []
-    let position = 0
-    for (const block of message.content) {
+    // Iterate with the content index rather than a separate counter: an
+    // unpaired tool call does not advance a counter, so a later reasoning
+    // block would read the wrong replay entry and lose its signature.
+    for (const [position, block] of message.content.entries()) {
       if (block.type === 'text') {
         parts.push({ type: 'text', text: block.text })
-        position++
         continue
       }
       if (block.type === 'reasoning') {
-        const signature = messagesSignatureAt(message, position)
-        if (signature !== undefined) {
-          parts.push({ type: 'thinking', thinking: block.text, signature })
+        // Only a block that goes back byte-identical to what the gateway sent
+        // is replayed: a signed one as `thinking`, a redacted one with its
+        // payload as `redacted_thinking`. Everything else is left out of the
+        // request rather than sent as `text`:
+        // - Unsigned reasoning: the endpoint silently discards an unsigned
+        //   `thinking` block (issue #145), so replaying one would lose the
+        //   reasoning with no error to observe, and sending it as assistant
+        //   prose would present the model's scratchpad as something it said.
+        //   The signature fixes above are what keep this path rare.
+        // - A `redacted_thinking` entry with no payload: the opaque payload is
+        //   the content, so there is nothing to preserve, and its stored text
+        //   is the `[Reasoning redacted]` display marker, which must never
+        //   become assistant prose.
+        const reasoning = messagesReasoningAt(message, position)
+        if (reasoning?.redacted === true) {
+          // Anthropic's opaque encrypted payload is not thinking text: it goes
+          // back as `redacted_thinking`, carrying the payload verbatim.
+          parts.push({ type: 'redacted_thinking', data: reasoning.signature })
+        } else if (reasoning !== undefined) {
+          // A signed block's text must stay byte-identical to what the gateway
+          // signed, so it is never normalized here.
+          parts.push({ type: 'thinking', thinking: block.text, signature: reasoning.signature })
         }
-        position++
         continue
       }
       if (block.type === 'tool-call' && paired.has(block.id)) {
@@ -1659,7 +1700,6 @@ const messagesMessageCodec: MessageCodec = {
           name: block.name,
           input: parseToolArguments(block.arguments),
         })
-        position++
       }
     }
     return parts.length > 0 ? { role: 'assistant', content: parts } : undefined
