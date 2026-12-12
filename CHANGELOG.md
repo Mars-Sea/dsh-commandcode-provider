@@ -4,6 +4,22 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.20.0] - 2026-12-12
+
+### Added
+
+- **DeepSeek Harness `0.3.0-alpha.1` support** ([#154](https://github.com/Mars-Sea/dsh-commandcode-provider/issues/154)). The plugin now installs and loads on the `alpha` channel alongside the `latest` line, so a `dsh` upgraded to `0.3.0-alpha.1` no longer rejects the bundle at the compatibility preflight. `engines.dsh` and `dsh.compatibility.dsh` accept `>=0.2.2-rc.1 <0.2.3-0 || >=0.3.0-alpha.1 <0.3.1-0`, every `@deepseek-ai/dsh-*` peer lists the exact six released engines it was verified against, and `dshReleases` records the same set. The matrix is now `0.2.2-rc.1` … `rc.5` plus `0.3.0-alpha.1` — the `0.2.3-alpha.*` builds stay rejected because they never shipped the projection and session-data APIs this plugin builds on.
+- **Admit the new `cordis` and `schemastery` peer ranges** ([#146](https://github.com/Mars-Sea/dsh-commandcode-provider/issues/146)). `0.3.0-alpha.1` moved its dependency line to `cordis@4.2.0-alpha.4` and `schemastery@3.20.0-alpha.4`, both of which sat outside the previously pinned peers and made a correct install look unsatisfiable. `cordis` is imported for types only, and the `schemastery` APIs this plugin calls (`object`/`string`/`number`/`boolean`/`array`/`dict`/`union`, `default`, `role`, `min`/`max`/`step`, `.volatile()`) were re-verified against the alpha build directly before widening the range rather than assumed compatible.
+
+### Changed
+
+- **Engine smoke tests cover the `0.3` line.** `scripts/verify-engine-load.mjs` and the release list in `tests/package.test.ts` now derive from the six-version matrix, and the runner asserts that `0.2.3-alpha.4` and `0.3.1-alpha.1` are *rejected* so a widened range cannot silently swallow an unverified engine.
+
+### Fixed
+
+- **The reasoning-effort picker follows the gateway catalog** ([#153](https://github.com/Mars-Sea/dsh-commandcode-provider/pull/153)). The picker was built only from the hand-synced `KNOWN_EFFORTS` snapshot, while the routing catalog (`/provider/v1/models`) has carried no capability fields since `command-code@1.82.4`; a model the snapshot had not caught up with got no picker even though the gateway served its levels (reported for `subquadratic/subq-savant-1.4:free`). The adapter now reads `?view=client` — the view the official CLI resolves `getSupportedEfforts()` through — merges each listed row's `reasoningEfforts` into the routing catalog, and prefers the served levels over the snapshot in `resolveModel()`, in all three request bodies and in the reasoning-replay decision. An explicit `null` advertises no picker, an empty list omits `reasoning` entirely because the host refuses `[]`, and a failed capability read falls back to the snapshot exactly as before.
+- **Messages no longer replay a placeholder reasoning block, and signed thinking survives the round trip** ([#152](https://github.com/Mars-Sea/dsh-commandcode-provider/pull/152)). The transport stops fabricating reasoning for turns that have none, and preserves a genuinely signed `thinking` block across replay instead of discarding it.
+
 ## [0.19.11] - 2026-12-10
 
 ### Added

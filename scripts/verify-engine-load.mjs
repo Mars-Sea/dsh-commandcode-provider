@@ -428,7 +428,7 @@ async function checkEngineAdmission(engineRoot, version) {
   let issue
   try {
     issue = evaluate(manifest, undefined, version)
-    for (const unsupported of ['0.2.1-rc.5', '0.2.2-alpha.3', '0.2.3-alpha.1', '0.2.4-alpha.1']) {
+    for (const unsupported of ['0.2.1-rc.5', '0.2.2-alpha.3', '0.2.3-alpha.1', '0.2.4-alpha.1', '0.2.3-alpha.4', '0.3.1-alpha.1']) {
       const refusal = evaluate(manifest, undefined, unsupported)
       if (refusal?.requirements?.['engines.dsh'] !== manifest.engines.dsh || refusal.exempted) {
         fail(`host compatibility preflight did not reject unsupported dsh ${unsupported}`)
@@ -1013,7 +1013,7 @@ async function sessionModules(layer, load) {
  * @param modules - result of {@link sessionModules}.
  * @returns the factory the probes call.
  */
-function sessionFactory(ctx, modules) {
+function sessionFactory(ctx, modules, data) {
   if (modules === undefined) {
     return (id, meta, seed, inheritedEventCount) => (seed === undefined && meta === undefined)
       ? ctx.sessions.prepare(id)
@@ -1021,8 +1021,13 @@ function sessionFactory(ctx, modules) {
   }
   const { buildSessionHeader, checkSessionLog } = modules.session
   const { ArraySessionData } = modules.data
+  // dsh 0.3 binds the creating `sessionData` service into the data; without it
+  // every projection read on the Session throws. Older engines take the log alone.
+  const bindsService = Object.getPrototypeOf(ArraySessionData.prototype).constructor.length >= 2
   return (id, meta, seed, inheritedEventCount) => ctx.sessions.prepare(
-    new ArraySessionData(checkSessionLog(id, buildSessionHeader(id, meta), seed, inheritedEventCount, 'snapshot')),
+    bindsService
+      ? new ArraySessionData(checkSessionLog(id, buildSessionHeader(id, meta), seed, inheritedEventCount, 'snapshot'), data())
+      : new ArraySessionData(checkSessionLog(id, buildSessionHeader(id, meta), seed, inheritedEventCount, 'snapshot')),
     { mode: 'create' },
   )
 }
@@ -1040,9 +1045,15 @@ async function memorySessionData(load) {
     load('dsh-session'),
     load('dsh-session-data'),
   ])
+  // dsh 0.3 makes `ArraySessionData` take the service that created it as a second
+  // argument (state reads go through it); older engines take the log alone.
+  // `ArraySessionData` declares no constructor of its own, so its `length` is 0 —
+  // read the inherited arity through the prototype chain.
+  const bindsService = Object.getPrototypeOf(ArraySessionData.prototype).constructor.length >= 2
   return class MemorySessionData extends SessionDataService {
     async createData(header, options) {
-      return new ArraySessionData(checkSessionLog(header.id, header, options.seed, options.inheritedEventCount, 'snapshot'))
+      const log = checkSessionLog(header.id, header, options.seed, options.inheritedEventCount, 'snapshot')
+      return bindsService ? new ArraySessionData(log, this) : new ArraySessionData(log)
     }
 
     async open(id) {
@@ -1063,8 +1074,11 @@ async function checkAnalyticsHistory(staged, engineModules) {
     import(pathToFileURL(join(staged, 'lib', 'index.js')).href),
   ])
   const sessionLayerModules = await sessionModules(layer, load)
+  const memoryData = sessionLayerModules === undefined
+    ? undefined
+    : await memorySessionData(name => load(`${SCOPE}/${name}`))
   const ctx = new Context(), savedFetch = globalThis.fetch, stored = new Map()
-  const prepareSession = sessionFactory(ctx, sessionLayerModules)
+  const prepareSession = sessionFactory(ctx, sessionLayerModules, () => ctx.sessionData)
   const peer = await engineOwnerPeer(ctx, load)
   globalThis.fetch = async () => { throw new Error('合成统计检查不访问网络') }
   class ProbeLlm extends Service {
@@ -1092,6 +1106,7 @@ async function checkAnalyticsHistory(staged, engineModules) {
     new ReadStorage(ctx)
     await pluginEngineRemoteAccess(ctx, load)
     await ctx.plugin(SessionStore)
+    if (memoryData !== undefined) await ctx.plugin(memoryData)
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SessionQuery)
     await ctx.plugin(TypertRegistry)
@@ -1151,8 +1166,11 @@ async function checkCostProjection(staged, engineModules) {
     import(pathToFileURL(join(staged, 'lib', 'index.js')).href),
   ])
   const sessionLayerModules = await sessionModules(layer, load)
+  const memoryData = sessionLayerModules === undefined
+    ? undefined
+    : await memorySessionData(name => load(`${SCOPE}/${name}`))
   const ctx = new Context(), savedFetch = globalThis.fetch
-  const prepareSession = sessionFactory(ctx, sessionLayerModules)
+  const prepareSession = sessionFactory(ctx, sessionLayerModules, () => ctx.sessionData)
   await engineOwnerPeer(ctx, load)
   globalThis.fetch = async () => { throw new Error('合成费用投影检查不访问网络') }
   class ProbeLlm extends Service {
@@ -1172,6 +1190,7 @@ async function checkCostProjection(staged, engineModules) {
     new EmptyStorage(ctx)
     await pluginEngineRemoteAccess(ctx, load)
     await ctx.plugin(SessionStore)
+    if (memoryData !== undefined) await ctx.plugin(memoryData)
     await ctx.plugin(SessionQuery)
     await ctx.plugin(TypertRegistry)
     await ctx.plugin(TypertGatewayService, {})
