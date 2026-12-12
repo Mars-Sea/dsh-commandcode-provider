@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - **Engine smoke tests cover the `0.3` line.** `scripts/verify-engine-load.mjs` and the release list in `tests/package.test.ts` now derive from the six-version matrix, and the runner asserts that `0.2.3-alpha.4` and `0.3.1-alpha.1` are *rejected* so a widened range cannot silently swallow an unverified engine.
+- **`tests/cost-projection.test.ts` runs against the real 0.3 Session layer again.** The registry-replay test mounted `SessionStore` from `@deepseek-ai/dsh-session`, which on 0.3 is a type-only library — the store moved to `@deepseek-ai/dsh-session-store`, a package the repo never declared. The suite had been green against a stale `0.2.3-alpha.2` lock, so the gap went unseen until the lock was re-resolved to a real `0.3.0-alpha.1`. The dependency is now declared, the test builds its Session through `ctx.sessionData` + `prepare`/`enter`/`announce`, and it asserts the same facts through `getProjections()` since `restore()`/`viewCheckpoint()` no longer exist. Its synthetic log also had to satisfy 0.3 event validation (`request/header` needs `reason`, `assistant/message` needs an identified `message` with a `model` source, a `stream` array and a top-level `surfaceOp`).
 
 ### Fixed
 

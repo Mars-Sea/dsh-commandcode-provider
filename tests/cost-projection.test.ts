@@ -1,7 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
-import SessionStore from '@deepseek-ai/dsh-session'
+import { ArraySessionData, SessionDataService } from '@deepseek-ai/dsh-session-data'
+import { checkSessionLog } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { createCostProjection, createTurnCostProjection, installCostProjection } from '../src/cost-projection.ts'
 import { modelPriceTable } from '../src/model-prices.ts'
@@ -223,35 +225,78 @@ test('old Hosts and mismatched projection cuts do not produce invented costs', (
   assert.equal(buildSessionCostView({ usage: { uncachedInputTokens: 101 }, facts: h.state().facts, table, selection: undefined, now: off }), undefined)
   assert.equal(buildSessionCostView({ usage: { uncachedInputTokens: 100 }, facts: h.state().facts, table: { ...table, peakHours: [] }, selection: undefined, now: off }), undefined)
 })
+/**
+ * The sessionData provider the projection test mounts: it only ever creates a
+ * fresh Session from a synthetic log, never opens stored data.
+ *
+ * dsh 0.3 makes ArraySessionData take the service that created it as a second
+ * argument (state reads go through it), while older engines take the log alone.
+ * ArraySessionData declares no constructor of its own, so its length is 0 — the
+ * inherited arity is the only way to tell the two shapes apart.
+ */
+function memorySessionData() {
+  const bindsService = Object.getPrototypeOf(ArraySessionData.prototype).constructor.length >= 2
+  return class extends SessionDataService {
+    protected async createData(header: any, options: any) {
+      const log = checkSessionLog('cost-facts' as never, header, options.seed, options.inheritedEventCount, 'snapshot')
+      return bindsService ? new ArraySessionData(log, this as never) : new ArraySessionData(log as never, this as never)
+    }
+    async open(): Promise<any> { throw new Error('the projection test only creates sessions') }
+  }
+}
+
 
 test('real registry replays history, checkpoints/forks and removes the optional projection', async () => {
   const ctx = new Context()
   const store = await ctx.plugin(SessionStore)
+  // dsh 0.3 turned `dsh-session` into a library: the Session the store owns is now
+  // built from `ctx.sessionData` data (`prepare` + `enter` + `announce`) instead of
+  // from a Store-side id. memorySessionData() mounts that data provider.
+  const data = await ctx.plugin(memorySessionData())
   const projections = await ctx.plugin(SessionProjectionRegistry)
   const fiber = await ctx.plugin({ apply: installCostProjection })
   await new Promise(resolve => setTimeout(resolve, 0))
   const unit = createCostProjection()
   const registry = ctx.sessionProjections
-  const session = ctx.sessions.create()
-  // Restore drives actual persisted log values; no browser/session-memory accumulator is used.
+  // Replaying the persisted log is what the projection folds; no browser or
+  // session-memory accumulator stands in for the recorded usage.
   const events = [
     { type: 'step/start', time: off, seq: 0, data: { turn: 1, step: 1 } },
-    { type: 'request/header', time: off, seq: 1, data: { header: { config: { provider: 'commandcode', model: 'gpt-5.6-luna' } } } },
-    { type: 'assistant/message', time: off, seq: 2, data: { turn: 1, step: 1, usage: { inputTokens: 100, outputTokens: 0 } } },
+    { type: 'request/header', time: off, seq: 1, data: { reason: 'initial', header: { config: { provider: 'commandcode', model: 'gpt-5.6-luna' } } } },
+    {
+      type: 'assistant/message',
+      time: off,
+      seq: 2,
+      surfaceOp: 'append',
+      data: {
+        turn: 1,
+        step: 1,
+        stream: [],
+        usage: { inputTokens: 100, outputTokens: 0 },
+        message: {
+          id: 'm1',
+          role: 'assistant',
+          source: { kind: 'model', provider: 'commandcode', model: 'gpt-5.6-luna' },
+          content: [{ type: 'text', text: 'ok' }],
+        },
+      },
+    },
     { type: 'turn/end', time: off, seq: 3, data: { turn: 1, reason: { kind: 'completed' } } },
   ]
-  const restored = registry.restore({}, events as never, 0 as never, session.header, 0 as never)
-  const facts = (restored.snapshot.values as Record<string, unknown>).commandCodeCost
-  assert.ok(facts)
-  assert.deepEqual((registry.viewCheckpoint(restored.checkpoint) as Record<string, unknown>).commandCodeCost, facts)
-  const turnCosts = (restored.snapshot.values as Record<string, unknown>).commandCodeTurnCost
-  assert.deepEqual(turnCosts, { 1: .00002 })
-  assert.deepEqual((registry.viewCheckpoint(restored.checkpoint) as Record<string, unknown>).commandCodeTurnCost, turnCosts)
+  const log = checkSessionLog('cost-facts' as never, undefined, events as never, 0 as never, 'snapshot')
+  const session = ctx.sessions.prepare(new ArraySessionData(log as never, ctx.sessionData as never), { mode: 'create' })
+  const detach = ctx.sessions.enter(session)
+  ctx.sessions.announce(session)
+  const values = registry.getProjections(session).values as Record<string, unknown>
+  assert.ok(values.commandCodeCost)
+  assert.deepEqual(values.commandCodeTurnCost, { 1: .00002 })
   assert.throws(() => unit.stateSchema.parse({ facts: { pricingKey: 1, groups: [{ tokens: { outputTokens: -1 } }] } }))
   await fiber.dispose()
   assert.equal((registry.snapshot(session).values as Record<string, unknown>).commandCodeCost, undefined)
   assert.equal((registry.snapshot(session).values as Record<string, unknown>).commandCodeTurnCost, undefined)
+  detach()
   await projections.dispose()
+  await data.dispose()
   await store.dispose()
 })
 
