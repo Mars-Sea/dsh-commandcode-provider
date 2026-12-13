@@ -196,6 +196,54 @@ function makeReport(failures: string[] = []): CommandCodeAccountsReport {
   }
 }
 
+/** 报告里的一条账户行；`id` 由宿主给定：有引用名就是引用名，字面量账号是 `account-N`。 */
+function reportRow(id: string, label: string): CommandCodeAccountsReport['accounts'][number] {
+  return { id, label, configured: true, active: false, mark: '', cooldownUntil: 0, report: { failures: [] } }
+}
+
+/** 账户卡一行一个 `cc-accountName`；`t` 返回 key 本身，所以默认行读作 `accountDefault`。 */
+function accountLabels(root: ReactTestRenderer): string[] {
+  return root.root.findAll((node) => typeof node.type === 'string' && String(node.props.className ?? '').split(' ').includes('cc-accountName'))
+    .map((node) => textOf(node.props.children))
+}
+
+test('设置文档里没有的按引用名账户不再画成幽灵行', (t) => {
+  // 报告是删除之前发出的快照（或镜像还没收到那次变更）。设置文档只承认 B，
+  // 把 A 画出来只会得到一行没有重命名、没有移除入口的「幽灵」。
+  const props = makeProps([])
+  props.state = makeState({ accounts: [{ id: 'B_KEY', ref: 'B_KEY', label: 'B', configured: true, credentialKnown: true, writable: true }] })
+  props.usage = {
+    status: 'ready', error: undefined, fetchedAt: 1,
+    report: { accounts: [makeReport().accounts[0]!, reportRow('B_KEY', 'B'), reportRow('A_KEY', 'A')] },
+  }
+  let root!: ReactTestRenderer
+  act(() => { root = create(createElement(AccountsCard, props)) })
+  t.after(() => { act(() => { root.unmount() }) })
+  assert.deepEqual(accountLabels(root), ['accountDefault', 'B'])
+})
+
+test('没有引用名的字面量账户仍然靠报告展示', (t) => {
+  // 宿主给这类账号编号为 `account-N`，设置文档里没有它们对应的行——它们只能从
+  // 报告里来，不能和上面的幽灵行一起被过滤掉。
+  const props = makeProps([])
+  props.usage = { status: 'ready', error: undefined, fetchedAt: 1, report: { accounts: [makeReport().accounts[0]!, reportRow('account-2', 'Literal')] } }
+  let root!: ReactTestRenderer
+  act(() => { root = create(createElement(AccountsCard, props)) })
+  t.after(() => { act(() => { root.unmount() }) })
+  assert.deepEqual(accountLabels(root), ['accountDefault', 'Literal'])
+})
+
+test('设置文档还没到时照常显示报告里的账户行', (t) => {
+  // 首屏两次读取不同步：这时「文档里没有」还说明不了任何事，过滤会让行闪一下。
+  const props = makeProps([])
+  props.state = makeState({ available: false })
+  props.usage = { status: 'ready', error: undefined, fetchedAt: 1, report: { accounts: [makeReport().accounts[0]!, reportRow('A_KEY', 'A')] } }
+  let root!: ReactTestRenderer
+  act(() => { root = create(createElement(AccountsCard, props)) })
+  t.after(() => { act(() => { root.unmount() }) })
+  assert.deepEqual(accountLabels(root), ['accountDefault', 'A'])
+})
+
 test('错误状态首屏会复检，并按 30 秒节奏继续重试', (t) => {
   // 旧行为是只在 idle 时读一次：一次失败就永久挂在卡片上（用户读作「经常出错」）。
   // 现在 error 也算待复检，节奏由 USAGE_AUTO_RETRY_MS 约束、由 controller 的冷却窗兜底。
@@ -746,6 +794,11 @@ test('账户卡片存在今日汇总时以单条紧凑统计配合今日/本账�
   assert.equal(root.root.findAll((node) => node.props.className === 'cc-usageHeroSpend').length, 1, '只渲染一个对称消费区，不垂直堆叠两条')
   const segButtons = root.root.findAll((node) => node.type === 'button' && String(node.props.className).includes('cc-usageSegBtn'))
   assert.deepEqual(segButtons.map((b) => textOf(b.props.children)), ['usageToday', 'usagePeriodSection'])
+  // 消费列自己的标签说明这列数字是今日花费；切换按钮只写作用域（今日/本账期）。
+  const statsHead = root.root.findAll((node) => node.props.className === 'cc-usageStatsHead')
+  assert.equal(statsHead.length, 1)
+  const spendLabels = statsHead[0]!.findAll((node) => node.props.className === 'cc-balanceLabel')
+  assert.deepEqual(spendLabels.map((node) => textOf(node.props.children)), ['usageTodaySpend'])
   const todayValues = root.root.findAll((node) => node.props.className === 'cc-balanceValue')
   assert.equal(textOf(todayValues.at(-1)?.props.children), '$0.26')
   assert.equal(todayValues.at(-1)?.props.title, '$0.2631')

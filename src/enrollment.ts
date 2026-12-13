@@ -42,6 +42,18 @@ interface Task {
 }
 const terminal = (state: EnrollmentState) => ['finished', 'cancelled', 'failed', 'cleanup-needed', 'naming'].includes(state.phase)
 
+/**
+ * Whether one settings write was refused for a stale fence.
+ *
+ * The settings service throws `SettingsConflictError` (`code` is
+ * `SETTINGS_CONFLICT`) from INSIDE the write's critical section, before anything
+ * is committed: the revision is re-checked there so that two writers cannot both
+ * land. That makes a re-read-then-write retry safe, and it is what keeps a
+ * concurrent save from stranding a fully-keyed account on a `pending` record.
+ */
+const isRevisionConflict = (error: unknown): boolean =>
+  typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'SETTINGS_CONFLICT'
+
 export class AccountEnrollmentManager {
   private readonly tasks = new Map<string, Task>()
   private writes: Promise<unknown> = Promise.resolve()
@@ -140,6 +152,15 @@ export class AccountEnrollmentManager {
     const record = this.records().find((item) => item.id === id)
     if (!record) return this.status(owner, id)
     if (record.phase === 'naming' || existing?.state.phase === 'naming') return this.name(owner, id, name)
+    // 记录停在 `pending` 而凭据其实已经写好：命名阶段的登记被并发保存挤掉了。
+    // 这是一个可用的账号，不是待收尾的失败过程——按待命名处理，否则恢复路径会
+    // 删掉密钥，把「页面看不到」变成「账号真的没了」。
+    if (record.phase === 'pending' && await this.keyStored(record.ref)) {
+      try {
+        await this.change((value) => ({ accountEnrollmentTasks: (value.accountEnrollmentTasks ?? []).map((item) => item.id === id ? { ...item, phase: 'naming' } : item) }))
+      } catch { /* 阶段仍写不进去时，交给 name 的失败分支保留账号。 */ }
+      return this.name(owner, id, name)
+    }
     const task = existing ?? { owner, cancelled: true, writeStarted: true, state: this.recovered(record) }
     this.tasks.set(id, task)
     task.work = this.cleanup(task).catch(() => { task.state = { ...task.state, phase: 'cleanup-needed', messageKey: 'enrollmentCleanupFailed' } })
@@ -255,12 +276,28 @@ export class AccountEnrollmentManager {
     return settings
   }
   private records(): EnrollmentRecord[] { return this.deps.settings()?.read().value.accountEnrollmentTasks ?? [] }
+  /** 凭据是否真的已写入；读不到事实时按未写入处理（沿用原来的补偿判据）。 */
+  private async keyStored(ref: string): Promise<boolean> {
+    try { return (await this.deps.describe(ref)).configured } catch { return false }
+  }
   private change(patch: (value: EnrollmentConfig) => Record<string, unknown> | Promise<Record<string, unknown>>): Promise<void> {
     const work = this.writes.catch(() => {}).then(async () => {
-      const settings = this.settings()
-      const { value, revision } = settings.read()
-      const fields = await patch(value)
-      await settings.mutate(Object.entries(fields).map(([key, item]) => ({ op: 'set', path: [key], value: item })), revision)
+      for (let attempt = 0; ; attempt += 1) {
+        const settings = this.settings()
+        const { value, revision } = settings.read()
+        const fields = await patch(value)
+        try {
+          await settings.mutate(Object.entries(fields).map(([key, item]) => ({ op: 'set', path: [key], value: item })), revision)
+          return
+        } catch (error: unknown) {
+          // 页面保存、另一个标签页或第二条开通流程在 read 与 mutate 之间提交时，
+          // 宿主以版本冲突拒绝本次写入——这一次拒绝发生在落盘之前，所以重读后再写
+          // 一次是安全的。不重试的话，凭据已经写好的账户会停在没有最终名字的
+          // `pending` 记录上：页面按阶段把它过滤掉，宿主报告也排除它，用户看到的是
+          // 「添加成功但账号不在」。只重试一次，避免和持续写入者互踢。
+          if (attempt >= 1 || !isRevisionConflict(error)) throw error
+        }
+      }
     })
     this.writes = work
     return work

@@ -258,10 +258,13 @@ test('footer card and quota panel render today spend and tokens when todayUsage 
   let footer!: ReactTestRenderer
   act(() => { footer = create(createElement(CommandCodeFooterEntry, { ...baseProps, wide: true })) })
   t.after(() => act(() => { footer.unmount() }))
-  assert.deepEqual(footer.root.findByProps({ className: 'ccp-footHeroCost' }).children, ['$0.26'])
-  assert.deepEqual(footer.root.findByProps({ className: 'ccp-footHeroTag' }).children, ['Today'])
-  assert.deepEqual(footer.root.findByProps({ className: 'ccp-footHeroTokens' }).children, ['3.4M tok'])
-  assert.equal(footer.root.findAllByProps({ className: 'ccp-footAmount' }).length, 0, 'Option B keeps 2-col bars to 2 lines when today hero is present')
+  // The plan arrived without the billing balance: the card leads with the dash
+  // (muted, never an invented $0.00) and today's spend follows it.
+  assert.deepEqual(footer.root.findByProps({ className: 'ccp-footHeroCost ccp-footHeroCostMuted' }).children, ['—'])
+  assert.deepEqual(footer.root.findAllByProps({ className: 'ccp-footHeroTag' }).map((node) => node.children), [['Remaining'], ["Today's spend"]])
+  assert.deepEqual(footer.root.findByProps({ className: 'ccp-footHeroTodayCost' }).children, ['$0.26'])
+  assert.equal(footer.root.findAllByProps({ className: 'ccp-footHeroTokens' }).length, 0, 'tokens leave the card for the hover panel')
+  assert.equal(footer.root.findAllByProps({ className: 'ccp-footAmount' }).length, 0, 'Option B keeps 2-col bars to 2 lines when the hero is present')
 
   let panel!: ReactTestRenderer
   act(() => { panel = create(createElement(CommandCodePanel, baseProps)) })

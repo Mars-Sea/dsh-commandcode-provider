@@ -220,20 +220,24 @@ test('the hover panel gets one row per figure, localized, not one wrapped string
     apiKeyConfigured: true,
   }
   const english = buildPanelView(input)
-  // A ROW per window plus spend: the projection hands the component structure
-  // (label / value / warn) so the panel can align figures instead of relying on
-  // the browser to wrap one long native title.
-  assert.deepEqual(english.footRows.map((row) => row.label), ['fiveHourShort', 'weeklyShort', 'monthly', 'spend'])
+  // A ROW per window: the projection hands the component structure (label /
+  // value / warn) so the panel can align figures instead of relying on the
+  // browser to wrap one long native title.
+  assert.deepEqual(english.footRows.map((row) => row.label), ['fiveHourShort', 'weeklyShort', 'monthly'])
   // The remainder ALONE: the card already draws the bar share and the
   // percentage, so a denominator in the panel would repeat a visible number.
-  assert.deepEqual(english.footRows.map((row) => row.value), ['$0.00', '$4.68', '$60.00', '$1.32'])
-  assert.deepEqual(english.footRows.map((row) => row.warn), [true, false, false, false])
-  assert.deepEqual(english.footRows.map((row) => row.labelText), ['5-hour', 'Weekly', 'Monthly', 'Spend'])
+  assert.deepEqual(english.footRows.map((row) => row.value), ['$0.00', '$4.68', '$60.00'])
+  assert.deepEqual(english.footRows.map((row) => row.warn), [true, false, false])
+  assert.deepEqual(english.footRows.map((row) => row.labelText), ['5-hour', 'Weekly', 'Monthly'])
+  // The period total is deliberately NOT a row: listed under the monthly
+  // remainder it reads like one more limit. It stays in the accessible name.
+  assert.ok(!english.footRows.some((row) => row.label === 'spend'))
+  assert.match(english.footTitle, /Spend \$1\.32/)
 
   // The label is resolved INSIDE the projection: a translator that only reached
   // `text` would leave the rendered panel English.
   const chinese = buildPanelView({ ...input, t: (key) => PANEL_COPY_ZH[key] })
-  assert.deepEqual(chinese.footRows.map((row) => row.labelText), ['5 小时', '每周', '月额度', '花费'])
+  assert.deepEqual(chinese.footRows.map((row) => row.labelText), ['5 小时', '每周', '月额度'])
   // Figures are language-free, so both halves must agree.
   assert.deepEqual(chinese.footRows.map((row) => row.value), english.footRows.map((row) => row.value))
 })
@@ -776,6 +780,11 @@ test('omitted purchased and free balances remain unknown while explicit zero is 
   assert.equal(view.noKey, false, 'Host-resolved literal or CLI keys override an absent browser credential ref')
   assert.equal(view.accounts[0]?.monthly?.purchased, '$0.00')
   assert.equal(view.accounts[0]?.monthly?.free, '—')
+  // No plan total means no monthly bar in the card, but the balance itself is
+  // known: the hero prints it, so the accessible name has to carry it too.
+  assert.equal(view.remaining, '$60.00')
+  assert.equal(view.remainingReported, true)
+  assert.match(view.footTitle, /Remaining \$60\.00/)
   const missing = buildPanelView({ apiKeyConfigured: true, usage: usage({ report: { accounts: [entry({ configured: false })] } }) })
   assert.equal(missing.noKey, true, 'only the Host can establish that no usable key exists')
 })
@@ -832,18 +841,22 @@ test('todayUsage projects todayStats, footer summary, hover row, and bilingual l
     },
   }
   const en = buildPanelView({ usage: usage({ report: { accounts: [entry({ report })] } }), apiKeyConfigured: true })
-  assert.equal(en.todaySummary, '$0.26 · 3.4M')
+  assert.equal(en.todaySummary, '$0.26 · 3.4M tok')
   assert.equal(en.todayCost, '$0.26')
-  assert.equal(en.todayTokens, '3.4M tok')
-  assert.deepEqual(en.footRows.map((row) => row.label), ['fiveHourShort', 'weeklyShort', 'monthly', 'today', 'spend'])
-  assert.equal(en.footRows.find((row) => row.label === 'today')?.value, '$0.26 · 3.4M')
-  assert.match(en.footTitle, /Today \$0\.26 · 3\.4M/)
+  assert.equal(en.remaining, '$60.00')
+  assert.equal(en.remainingReported, true)
+  assert.deepEqual(en.footRows.map((row) => row.label), ['fiveHourShort', 'weeklyShort', 'monthly', 'today'])
+  assert.equal(en.footRows.find((row) => row.label === 'today')?.labelText, "Today's spend")
+  assert.equal(en.footRows.find((row) => row.label === 'today')?.value, '$0.26 · 3.4M tok')
+  assert.match(en.footTitle, /Today's spend \$0\.26 · Spend \$12\.34/)
+  assert.ok(!en.footTitle.includes('tok'), 'tokens ride the hover rows the card is described by')
   assert.equal(en.selected?.todayStats.find((stat) => stat.label === 'spend')?.value, '$0.2631')
   assert.equal(en.selected?.todayStats.find((stat) => stat.label === 'tokens')?.value, '3.4M')
   assert.match(en.selected?.todayPeriod ?? '', /^Official today summary/)
 
   const zh = buildPanelView({ usage: usage({ report: { accounts: [entry({ report })] } }), apiKeyConfigured: true, t: (key) => PANEL_COPY_ZH[key] })
-  assert.equal(zh.footRows.find((row) => row.label === 'today')?.labelText, '今日')
-  assert.match(zh.footTitle, /今日 \$0\.26 · 3\.4M/)
+  assert.equal(zh.footRows.find((row) => row.label === 'today')?.labelText, '今日花费')
+  assert.match(zh.footTitle, /今日花费 \$0\.26 · 花费 \$12\.34/)
+  assert.ok(!zh.footTitle.includes('tok'), 'tokens ride the hover rows the card is described by')
   assert.match(zh.selected?.todayPeriod ?? '', /^官方今日汇总/)
 })

@@ -20,7 +20,34 @@ import { createSnapshotStore, type SnapshotStore } from './snapshot-store.ts'
 import { readableErrorText } from '../readable-error.ts'
 
 /** Result envelope of one current Typert Remote call. */
-type Envelope<T> = { ok: true; value: T } | { ok: false; error?: { message?: string } | undefined }
+type Envelope<T> = {
+  ok: true
+  value: T
+} | {
+  ok: false
+  /**
+   * The Host's failure. `code` is the machine-readable half (`settings/conflict`,
+   * `settings/rejected`, `gateway/*`); `message` is human text and is used only
+   * for diagnostics. Classification reads `code` (see {@link isConflict}).
+   */
+  error?: { message?: string; code?: string } | undefined
+}
+
+/**
+ * Whether one write refusal means "someone else changed this namespace first".
+ *
+ * The Host answers a stale fence with `RemoteError('settings/conflict', ...)`
+ * whose message is prose (`settings namespace "x" changed since it was read
+ * (expected revision 3, now 4)`) — the old check grepped that prose for
+ * `SETTINGS_CONFLICT`, a code the wire never carries, so every real conflict was
+ * reported as "unconfirmed" and the dedicated copy never appeared. The code is
+ * the contract; the message check stays as a fallback for a Host that predates
+ * the taxonomy.
+ */
+function isConflict(error: { message?: string; code?: string } | undefined): boolean {
+  if (error === undefined) return false
+  return error.code === 'settings/conflict' || error.code === 'SETTINGS_CONFLICT' || error.message?.includes('SETTINGS_CONFLICT') === true
+}
 
 /** One path-addressed form edit — the `SettingsPathOp` wire shape. */
 export interface SettingsPathOp {
@@ -275,8 +302,12 @@ class SettingsDescribeMirror {
             error: outcome.failure,
           })
           // Nothing held → nothing can heal this but a retry (see
-          // SETTINGS_DESCRIBE_RETRY_MS); a held view needs none.
-          if (held.view === null) this.scheduleRetry()
+          // SETTINGS_DESCRIBE_RETRY_MS). A held view is no reason to give up
+          // either: it is the document the failed read was trying to replace, and
+          // a dropped `settings/document-updated` or another surface's write
+          // leaves it stale with nothing else to re-read it. The ladder is the
+          // same and still bounded.
+          this.scheduleRetry()
         }
         if (!this.rerun) break
       }
@@ -385,7 +416,7 @@ class RemoteSettingsScope<T> implements SettingsScope<T> {
       if (!response.ok) {
         await this.recover(generation)
         const message = response.error?.message
-        return message?.includes('SETTINGS_CONFLICT') ? mutationReport('conflict', message) : mutationReport('failed', message)
+        return isConflict(response.error) ? mutationReport('conflict', message) : mutationReport('failed', message)
       }
       const row = response.value
       if (row?.ns !== this.namespace || decodeRow(row.value) === undefined || typeof row.revision !== 'number') {

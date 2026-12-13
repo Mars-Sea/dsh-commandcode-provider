@@ -4,6 +4,7 @@ import { AccountEnrollmentManager, type EnrollmentConfig, type EnrollmentDeps, t
 import { AccountEnrollmentController, type EnrollmentRemote } from '../src/client/enrollment.ts'
 import { ENROLLMENT_DESCRIPTORS, parseEnrollmentInput, parseEnrollmentState, type EnrollmentInput, type EnrollmentState } from '../src/enrollment-wire.ts'
 import type { CommandCodeLoginStatus } from '../src/login-wire.ts'
+import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import { Context } from '@deepseek-ai/cordis'
 import { CommandCodeUsageService } from '../src/usage-remote.ts'
@@ -26,6 +27,9 @@ function harness(initial: EnrollmentConfig = {}) {
   const changes: EnrollmentConfig[] = []
   const calls: string[] = []
   let mutateHook: ((ops: { path: string[]; value: unknown }[]) => Promise<void>) | undefined
+  /** Mutate calls (1-based) that are refused as if another writer had committed first. */
+  const conflictCalls = new Set<number>()
+  let mutateCalls = 0
   let setHook: (() => Promise<void>) | undefined
   let unsetFails = false
   let describeFails = false
@@ -47,6 +51,14 @@ function harness(initial: EnrollmentConfig = {}) {
       read: () => ({ value: structuredClone(value), revision }),
       mutate: async (ops, expected) => {
         assert.equal(expected, revision)
+        mutateCalls += 1
+        // 模拟「另一个写入者在 read 与 mutate 之间提交」：版本前进，本次写入在落盘前被拒。
+        if (conflictCalls.delete(mutateCalls)) {
+          revision += 1
+          const error = new Error('settings revision changed') as Error & { code: string }
+          error.code = 'SETTINGS_CONFLICT'
+          throw error
+        }
         await mutateHook?.(ops)
         assert.equal(expected, revision)
         for (const op of ops) (value as Record<string, unknown>)[op.path[0]!] = structuredClone(op.value)
@@ -62,6 +74,8 @@ function harness(initial: EnrollmentConfig = {}) {
   const manager = new AccountEnrollmentManager(deps)
   return {
     manager, deps, keys, changes, calls, value: () => value,
+    conflictAt: (...calls: number[]) => { for (const call of calls) conflictCalls.add(call) },
+    mutateCount: () => mutateCalls,
     mutateHook: (hook: typeof mutateHook) => { mutateHook = hook }, setHook: (hook: typeof setHook) => { setHook = hook },
     unsetFails: (fail: boolean) => { unsetFails = fail }, describeFails: (fail: boolean) => { describeFails = fail }, writable: (state: boolean) => { writable = state },
     succeed: async () => {
@@ -289,6 +303,48 @@ test('恢复记录的键按待命名与待收尾分开', () => {
   assert.equal(pending[1]?.messageKey, 'enrollmentRecordCleanup')
 })
 
+test('命名登记撞上并发保存：重读后重试一次，账号不会停在待登记记录上', async () => {
+  // 页面保存、另一个标签页或第二条开通流程都可能在这两步之间提交。宿主的版本
+  // 冲突是在落盘之前拒绝的，所以重读再写一次是安全的——不重试就会留下一条
+  // `pending` 记录：页面按阶段过滤掉这个账号，宿主报告也排除它。
+  const h = harness({ accounts: [{ label: '组合账号', apiKey: 'literal-composition-key' }] })
+  h.conflictAt(2)
+  h.manager.begin(owner, input())
+  assert.equal((await settled(h)).phase, 'finished')
+  assert.deepEqual(h.value().accountEnrollmentTasks, [])
+  assert.equal(h.value().accounts?.[1]?.apiKeyEnv, 'COMMANDCODE_API_KEY_2')
+  assert.ok(h.mutateCount() >= 4, '冲突后重读并重试，而不是放弃这次写入')
+})
+test('记录停在待登记阶段但凭据已写入：恢复按待命名处理，不删除账号', async () => {
+  // 这是命名登记被挤掉之后的现场。旧行为把它当成「待收尾」失败过程，第一步就是
+  // 删除凭据——用户看到的是账号真的没了，而不只是页面看不到。
+  const h = harness({
+    accounts: [{ label: '浏览器账号', apiKeyEnv: 'COMMANDCODE_API_KEY_2' }],
+    accountEnrollmentTasks: [{ id, ref: 'COMMANDCODE_API_KEY_2', phase: 'pending', label: '浏览器账号' }],
+  })
+  h.keys.set('COMMANDCODE_API_KEY_2', 'stored-key')
+  const state = await h.manager.retry(owner, id, '用户确认的名称')
+  assert.equal(state.phase, 'finished')
+  assert.equal(h.keys.get('COMMANDCODE_API_KEY_2'), 'stored-key', '已写入的密钥不能被恢复过程删掉')
+  assert.deepEqual(h.value().accountEnrollmentTasks, [])
+  assert.equal(h.value().accounts?.[0]?.label, '用户确认的名称')
+  assert.deepEqual(h.calls, [], '恢复过程既不重写也不清理凭据')
+})
+test('恢复记录没有对应凭据时仍然按待收尾补偿', async () => {
+  const h = harness({
+    accounts: [{ label: '旧账号', apiKeyEnv: 'COMMANDCODE_API_KEY_2' }],
+    accountEnrollmentTasks: [{ id, ref: 'COMMANDCODE_API_KEY_2', phase: 'pending', label: '旧账号' }],
+  })
+  // 宿主把用户主动放弃的补偿收束记为 cancelled（见 cleanup 的终态键）。
+  const state = await h.manager.retry(owner, id)
+  assert.equal(state.phase, 'cancelled')
+  assert.deepEqual(h.calls, [], '没有已写入的凭据可删，只做配置层清理')
+  assert.deepEqual(h.value().accounts, [])
+})
+
+/** 一个真实的网关失败结果：RemoteResult 的错误分支必须是 RemoteError 本身。 */
+const refused = (message: string) => ({ ok: false as const, error: new RemoteError('gateway/internal', message, {}) })
+
 function clientRemote(overrides: Partial<EnrollmentRemote> = {}): EnrollmentRemote {
   const state: EnrollmentState = { id, ref: 'KEY_2', phase: 'waiting', messageKey: 'enrollmentWaiting' }
   const result = async (): Promise<RemoteResult<EnrollmentState>> => ({ ok: true, value: state })
@@ -388,5 +444,86 @@ test('观察流未建立不会开始写入，失败后可重新尝试且页面�
   assert.ok(!JSON.stringify(controller.store.getSnapshot()).includes('synthetic-key'))
   // 观察流未建立时这一侧直接给出语义键，不再靠匹配中文子串来判断失败原因。
   assert.equal(controller.store.getSnapshot().error, 'enrollmentBeginFailed')
+  controller.dispose()
+})
+test('begin 回复丢失：按 id 对账并停在宿主的结果上，不报开通失败', async () => {
+  const cancels: string[] = []
+  const remote = clientRemote({
+    enrollmentBegin: async () => (refused('aborted after dispatch')),
+    enrollmentStatus: async () => ({ ok: true, value: { id, ref: 'KEY_2', phase: 'finished', messageKey: 'enrollmentFinished' } }),
+    enrollmentCancel: async (action) => { cancels.push(action.id); return { ok: true, value: { id, ref: 'KEY_2', phase: 'cancelled', messageKey: 'enrollmentCancelled' } } },
+  })
+  const controller = new AccountEnrollmentController(() => remote, () => {}, 2, () => id)
+  await controller.begin({ mode: 'manual', label: '账号', automaticName: false, key: 'synthetic-key' })
+  assert.equal(controller.store.getSnapshot().active?.phase, 'finished')
+  assert.equal(controller.store.getSnapshot().error, undefined, '宿主已经建好，不能报失败')
+  assert.deepEqual(cancels, [], '对账成功就不补偿取消')
+  controller.dispose()
+})
+test('begin 的 id 宿主也不认识时才报开通失败', async () => {
+  const cancels: string[] = []
+  const remote = clientRemote({
+    enrollmentBegin: async () => (refused('aborted after dispatch')),
+    enrollmentStatus: async () => (refused('unknown enrollment')),
+    enrollmentCancel: async (action) => { cancels.push(action.id); return { ok: true, value: { id, ref: 'KEY_2', phase: 'cancelled', messageKey: 'enrollmentCancelled' } } },
+  })
+  const controller = new AccountEnrollmentController(() => remote, () => {}, 2, () => id)
+  await controller.begin({ mode: 'manual', label: '账号', automaticName: false, key: 'synthetic-key' })
+  assert.equal(controller.store.getSnapshot().error, 'enrollmentBeginFailed')
+  assert.equal(controller.store.getSnapshot().active, undefined)
+  assert.deepEqual(cancels, [id])
+  controller.dispose()
+})
+test('一次被拒绝的状态读取不会把面板锁死：重试到宿主给出结果', async () => {
+  // 冲突或重连会让某一读返回 {ok:false}。直接放弃就把页面留在乐观的 creating 阶段，
+  // 而宿主其实已经写完了——这就是「提示失败、重开又在了」。
+  let calls = 0
+  const remote = clientRemote({
+    enrollmentBegin: async () => ({ ok: true, value: { id, ref: 'KEY_2', phase: 'creating', messageKey: 'enrollmentCreating' } }),
+    enrollmentStatus: async () => {
+      calls += 1
+      return calls === 1
+        ? refused('gateway blip')
+        : { ok: true, value: { id, ref: 'KEY_2', phase: 'finished', messageKey: 'enrollmentFinished' } }
+    },
+  })
+  const controller = new AccountEnrollmentController(() => remote, () => {}, 2, () => id)
+  await controller.begin({ mode: 'manual', label: '账号', automaticName: false, key: 'synthetic-key' })
+  await until(() => controller.store.getSnapshot().active?.phase === 'finished')
+  assert.equal(calls, 2)
+  assert.equal(controller.store.getSnapshot().error, undefined, '落地后清掉临时错误')
+  controller.dispose()
+})
+test('宿主持续拒绝读取时放弃并解锁面板，保留语义错误键', async () => {
+  const remote = clientRemote({
+    enrollmentBegin: async () => ({ ok: true, value: { id, ref: 'KEY_2', phase: 'creating', messageKey: 'enrollmentCreating' } }),
+    enrollmentStatus: async () => (refused('refused')),
+  })
+  const controller = new AccountEnrollmentController(() => remote, () => {}, 1, () => id)
+  await controller.begin({ mode: 'manual', label: '账号', automaticName: false, key: 'synthetic-key' })
+  await until(() => controller.store.getSnapshot().active === undefined)
+  assert.equal(controller.store.getSnapshot().error, 'enrollmentHostUnavailable')
+  controller.dispose()
+})
+test('观察流断开：页面读宿主的结论，不报连接失败', async () => {
+  // 宿主在页面离开时会取消过程；已经进入待命名阶段的过程则被直接接受。两种结果
+  // 都该照实显示，而不是先报「连接已断开」再让用户重开页面发现账号在。
+  let endStream: (() => void) | undefined
+  const remote = clientRemote({
+    enrollmentWatch: () => {
+      const ended = deferred<IteratorResult<boolean>>()
+      let first = true
+      const iterator = { next: async (): Promise<IteratorResult<boolean>> => { if (first) { first = false; return { done: false, value: true } }; return ended.promise } }
+      endStream = () => ended.resolve({ done: true, value: undefined })
+      return { [Symbol.asyncIterator]: () => iterator, send: () => {}, end: () => {}, dispose: () => endStream?.() }
+    },
+    enrollmentBegin: async () => ({ ok: true, value: { id, ref: 'KEY_2', phase: 'writing', messageKey: 'enrollmentWriting' } }),
+    enrollmentStatus: async () => ({ ok: true, value: { id, ref: 'KEY_2', phase: 'naming', messageKey: 'enrollmentNaming' } }),
+  })
+  const controller = new AccountEnrollmentController(() => remote, () => {}, 200, () => id)
+  await controller.begin({ mode: 'manual', label: '账号', automaticName: false, key: 'synthetic-key' })
+  endStream?.()
+  await until(() => controller.store.getSnapshot().active?.phase === 'naming')
+  assert.equal(controller.store.getSnapshot().error, undefined)
   controller.dispose()
 })

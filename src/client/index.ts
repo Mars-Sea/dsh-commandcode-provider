@@ -507,6 +507,9 @@ function applyClientSurfaces(
     discard: () => controller.discard(),
     refreshCredentials: () => void controller.refreshCredentials(),
     refreshUsage: () => void usageController.refresh(),
+    // Opening the panel re-reads the document: the controller outlives the page,
+    // so an update that landed while it was closed is otherwise never seen.
+    refreshSettings: () => scope.refresh(),
     // First paint only: nobody asked, so it may coalesce with a read another
     // surface just made. The button above never coalesces.
     refreshUsageAuto: () => void usageController.refresh({ auto: true }),
@@ -518,7 +521,12 @@ function applyClientSurfaces(
     renameAccount: (ref: string, label: string) => controller.renameAccount(ref, label),
     removeAccount: (ref: string) => controller.removeAccount(ref).then((ok) => {
       // 配置可能已移除、凭据清理仍失败；用量页也应立即跟随新的账户列表。
-      if (ok || !controller.state().accounts.some((account) => account.ref === ref)) void usageController.refresh()
+      const gone = !controller.state().accounts.some((account) => account.ref === ref)
+      if (!ok && !gone) return false
+      // 迁移中的用量报告是在删除之前发出的，仍然带着这个账户；删除已获确认，
+      // 就先把这一行从报告里去掉，再用一次新的读取校正其余字段。
+      usageController.forgetAccount(ref)
+      void usageController.refresh()
       return ok
     }),
     retryCredentialCleanup: (ref: string) => controller.retryCredentialCleanup(ref).then(refreshUsageOn),

@@ -54,6 +54,8 @@ export type PanelKey =
   | 'credits'
   | 'limits'
   | 'today'
+  | 'todaySpend'
+  | 'remainingSpend'
   | 'todayUsage'
   | 'todayUsagePeriod'
   | 'billingPeriodShort'
@@ -139,6 +141,8 @@ export const PANEL_COPY_ZH: Record<PanelKey, string> = {
   credits: '额度',
   limits: '配额窗口',
   today: '今日',
+  todaySpend: '今日花费',
+  remainingSpend: '剩余额度',
   todayUsage: '今日用量',
   todayUsagePeriod: '官方今日汇总',
   billingPeriodShort: '本账期',
@@ -211,6 +215,8 @@ export const PANEL_COPY_EN: Record<PanelKey, string> = {
   credits: 'Credits',
   limits: 'Quota windows',
   today: 'Today',
+  todaySpend: "Today's spend",
+  remainingSpend: 'Remaining',
   todayUsage: "Today's usage",
   todayUsagePeriod: 'Official today summary',
   billingPeriodShort: 'Period',

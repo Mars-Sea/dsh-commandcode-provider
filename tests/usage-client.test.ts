@@ -101,7 +101,7 @@ test('a throwing remote call lands in the error branch', async () => {
   assert.match(controller.state().error ?? '', /carrier exploded/)
 })
 
-test('concurrent refreshes collapse onto one in-flight request', async () => {
+test('concurrent auto refreshes collapse onto one in-flight request', async () => {
   let release!: () => void
   const gate = new Promise<void>((resolve) => { release = resolve })
   const remote = makeRemote(async () => {
@@ -109,12 +109,60 @@ test('concurrent refreshes collapse onto one in-flight request', async () => {
     return { ok: true, value: makeReport() }
   })
   const controller = new CommandCodeUsageController(remote)
-  const first = controller.refresh()
-  const second = controller.refresh()
+  const first = controller.refresh({ auto: true })
+  const second = controller.refresh({ auto: true })
   release()
   await Promise.all([first, second])
   assert.equal(remote.calls, 1)
   assert.equal(controller.state().status, 'ready')
+})
+
+test('an explicit refresh during an in-flight read runs once more instead of being dropped', async () => {
+  // 账户删除后触发的读取必须真的发出：前一个请求是在删除之前发出的，它的答案里
+  // 还带着已删账号；把这次显式刷新丢掉，卡片就会一直显示那一行。
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  const remote = makeRemote(async () => {
+    if (remote.calls === 1) await gate
+    return { ok: true, value: remote.calls === 1 ? makeReport() : { accounts: [] } }
+  })
+  const controller = new CommandCodeUsageController(remote)
+  const first = controller.refresh()
+  const second = controller.refresh()
+  release()
+  await Promise.all([first, second])
+  assert.equal(remote.calls, 2, '第二次读取在第一次落地后发出')
+  assert.deepEqual(controller.state().report?.accounts, [])
+})
+
+test('several explicit requests behind one in-flight read collapse into a single extra read', async () => {
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  const remote = makeRemote(async () => {
+    if (remote.calls === 1) await gate
+    return { ok: true, value: makeReport() }
+  })
+  const controller = new CommandCodeUsageController(remote)
+  const first = controller.refresh()
+  const others = [controller.refresh(), controller.refresh(), controller.refresh()]
+  release()
+  await Promise.all([first, ...others])
+  assert.equal(remote.calls, 2)
+})
+
+test('forgetAccount drops one confirmed-removed row and nothing else', async () => {
+  const report = makeReport()
+  report.accounts.push({ ...report.accounts[0]!, id: 'COMMANDCODE_API_KEY_2', label: '第二账号' })
+  const controller = new CommandCodeUsageController(makeRemote(async () => ({ ok: true, value: report })))
+  await controller.refresh()
+  const seen: string[] = []
+  controller.subscribe(() => seen.push((controller.state().report?.accounts ?? []).map((account) => account.id).join(',')))
+  controller.forgetAccount('COMMANDCODE_API_KEY_2')
+  assert.deepEqual(controller.state().report?.accounts.map((account) => account.id), ['default'])
+  // 幂等：报告里没有这一行时不再通知，避免重复渲染。
+  controller.forgetAccount('COMMANDCODE_API_KEY_2')
+  controller.forgetAccount('unknown-account')
+  assert.deepEqual(seen, ['default'])
 })
 
 test('an error retains the last good report', async () => {

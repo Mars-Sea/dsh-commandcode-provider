@@ -1967,6 +1967,8 @@ declare class AccountEnrollmentManager {
   private cleanup;
   private settings;
   private records;
+  /** 凭据是否真的已写入；读不到事实时按未写入处理（沿用原来的补偿判据）。 */
+  private keyStored;
   private change;
   private owned;
   private publish;

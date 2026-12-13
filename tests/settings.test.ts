@@ -32,6 +32,33 @@ import { modelIsVisible } from '../src/model-visibility.ts'
 
 // Helpers
 
+/**
+ * dsh-settings' own `applyPathOp` semantics: a numeric segment indexes (or
+ * splices) an array element, everything else walks plain objects. The page now
+ * edits ONE account in place (`['accounts','1','label']`, `unset ['accounts','1']`)
+ * because a whole-array rewrite drops every redacted `apiKey` in it, so the fake
+ * scope has to apply paths the way the Host does.
+ */
+function applyPathOp(section: Record<string, unknown>, op: SettingsPathOp): Record<string, unknown> {
+  const edit = (input: unknown, path: readonly string[]): unknown => {
+    const [head, ...rest] = path
+    if (head === undefined) return op.op === 'set' ? op.value : undefined
+    if (Array.isArray(input)) {
+      const result = [...input]
+      const index = Number(head)
+      if (rest.length === 0 && op.op === 'unset') result.splice(index, 1)
+      else result[index] = edit(input[index], rest)
+      return result
+    }
+    const result = { ...(input !== null && typeof input === 'object' ? input as Record<string, unknown> : {}) }
+    const child = edit(result[head], rest)
+    if (child === undefined) delete result[head]
+    else result[head] = child
+    return result
+  }
+  return edit(section, op.path) as Record<string, unknown>
+}
+
 /** A scope whose value/user layers we control directly (mirrors the wire shape). */
 function makeScope(init: {
   status?: 'ready' | 'unavailable'
@@ -75,12 +102,21 @@ function makeScope(init: {
     },
     async mutate(ops: readonly SettingsPathOp[], revision?: number): Promise<SettingsMutationReport> {
       if (revision !== undefined && revision !== state.revision) return { result: 'conflict' as const }
-      const value = { ...state.value }
-      const user = { ...(state.user ?? {}) }
+      let value = { ...state.value }
+      let user = { ...(state.user ?? {}) }
       for (const op of ops) {
-        const field = op.path[0]!
-        if (op.op === 'set') { value[field] = op.value; user[field] = op.value }
-        else { delete user[field]; if (init.base && Object.hasOwn(init.base, field)) value[field] = init.base[field]; else delete value[field] }
+        // 顶层 unset 回落到基础层；其余按宿主的路径语义逐个字段落盘。
+        if (op.path.length === 1 && op.op === 'unset') {
+          const field = op.path[0]!
+          delete user[field]
+          const next = { ...value }
+          if (init.base && Object.hasOwn(init.base, field)) next[field] = init.base[field]
+          else delete next[field]
+          value = next
+          continue
+        }
+        user = applyPathOp(user, op)
+        value = applyPathOp(value, op)
       }
       state.value = value
       state.user = user
@@ -653,6 +689,42 @@ test('renameAccount rewrites only that entry', async () => {
   assert.deepEqual(scope.state.value.accounts, [...TWO_ACCOUNTS, { label: 'Go #3', apiKeyEnv: 'COMMANDCODE_API_KEY_3' }])
   assert.equal(await controller.renameAccount('COMMANDCODE_API_KEY_3', '   '), false)
   assert.equal(controller.state().accountFailed, 'rename')
+})
+
+test('rename writes one label path instead of the whole table', async () => {
+  const literal = 'test-literal-key-one'
+  // 整表重写会把 `accounts[].apiKey` 一起发出去，而它在 wire 上已被脱敏：
+  // 那些字面密钥（组合配置里的写法）会被这次改名顺手抹掉。
+  const accounts = [
+    { label: 'second', apiKeyEnv: 'COMMANDCODE_API_KEY_2' },
+    { label: 'third', apiKey: literal, apiKeyEnv: 'COMMANDCODE_API_KEY_3' },
+  ]
+  const scope = makeScope({ value: { accounts }, user: { accounts } })
+  const sent: SettingsPathOp[][] = []
+  const mutate = scope.mutate
+  scope.mutate = async (ops, revision) => { sent.push(structuredClone([...ops])); return mutate(ops, revision) }
+  const { controller } = makeController({ scope })
+  assert.equal(await controller.renameAccount('COMMANDCODE_API_KEY_3', 'Third!'), true)
+  assert.deepEqual(sent[0], [{ op: 'set', path: ['accounts', '1', 'label'], value: 'Third!' }])
+  const stored = scope.state.user?.accounts as { apiKey?: string; label?: string }[]
+  assert.equal(stored[1]?.apiKey, literal, '另一个账号的字面密钥不受影响')
+  assert.equal(stored[1]?.label, 'Third!')
+})
+
+test('remove splices one entry and leaves the other account with its literal key', async () => {
+  const literal = 'test-literal-key-two'
+  const accounts = [
+    { label: 'second', apiKey: literal, apiKeyEnv: 'COMMANDCODE_API_KEY_2' },
+    { label: 'third', apiKeyEnv: 'COMMANDCODE_API_KEY_3' },
+  ]
+  const scope = makeScope({ value: { accounts }, user: { accounts } })
+  const sent: SettingsPathOp[][] = []
+  const mutate = scope.mutate
+  scope.mutate = async (ops, revision) => { sent.push(structuredClone([...ops])); return mutate(ops, revision) }
+  const { controller } = makeController({ scope })
+  assert.equal(await controller.removeAccount('COMMANDCODE_API_KEY_3'), true)
+  assert.deepEqual(sent[0]?.[0], { op: 'unset', path: ['accounts', '1'] })
+  assert.deepEqual(scope.state.user?.accounts, [{ label: 'second', apiKey: literal, apiKeyEnv: 'COMMANDCODE_API_KEY_2' }])
 })
 
 test('removeAccount drops the key, the row, its dedicated models and a pin naming it', async () => {

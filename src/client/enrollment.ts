@@ -32,6 +32,19 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
  */
 export interface EnrollmentPageState { active: EnrollmentState | undefined; pending: EnrollmentState[]; error: EnrollmentMessageKey | undefined }
 const live = (state: EnrollmentState) => ['creating', 'waiting', 'writing', 'cancelling'].includes(state.phase)
+/**
+ * How many CONSECUTIVE refused reads the page retries before it stops asking.
+ *
+ * A refused read is not a verdict on the enrollment. The Host keys a task by
+ * `peer.id:pageId`, so a reconnect, a re-mounted contribution or a task that was
+ * momentarily not owned answers `{ok:false}` while the account is already being
+ * written — the exact shape of "the page says it failed, reopening shows it was
+ * added". Retrying is what lets the page end on the Host's own answer; the bound
+ * keeps a permanently refused id (a pruned task, an older Host) from polling
+ * forever. 20 reads at the default 750 ms cadence is 15 seconds — longer than a
+ * write plus a credential confirm, far shorter than a user's patience.
+ */
+export const ENROLLMENT_STATUS_RETRY_LIMIT = 20
 export class AccountEnrollmentController {
   readonly store = createSnapshotStore<EnrollmentPageState>({ active: undefined, pending: [], error: undefined })
   private id: string | undefined
@@ -41,6 +54,8 @@ export class AccountEnrollmentController {
   private watch: RemoteStreamHandle<boolean, never> | undefined
   private ready: Promise<void> | undefined
   private openedPage = false
+  /** Consecutive refused reads for the current enrollment (see the limit). */
+  private statusFailures = 0
   constructor(private readonly remote: () => EnrollmentRemote, private readonly changed: () => void, private readonly pollMs = 750, private readonly newId = randomId, private readonly openPage = openLoginPage) { this.pageId = newId() }
   /** 支持 React 开发模式的挂载检查；每次挂载仍重新读取宿主事实。 */
   activate(): void { if (this.disposed) this.pageId = this.newId(); this.disposed = false; void this.refresh() }
@@ -59,19 +74,31 @@ export class AccountEnrollmentController {
     this.openedPage = false
     // 本地先行显示的状态与宿主同键，避免同一条状态在两侧各写一份文案。
     this.store.set({ ...this.store.getSnapshot(), error: undefined, active: { id, ref: '', phase: 'creating', messageKey: 'enrollmentCreating' } })
+    let sent = false
     try {
       await this.ensureWatch()
       if (this.disposed || this.id !== id || this.pageId !== pageId) return
+      sent = true
       const result = await this.remote().enrollmentBegin({ ...input, id, pageId })
       if (this.disposed || this.id !== id) {
         // begin 回复晚到时再取消一次，覆盖传输层乱序或早到的取消失败。
         await this.remote().enrollmentCancel({ id, pageId })
         return
       }
+      // A refused begin is no more a verdict than a lost one: the Host may have
+      // accepted the enrollment before answering. Reconcile, don't fail.
+      if (!result.ok) { await this.reconcileBegin(id); return }
       this.receive(id, result)
     } catch {
-      if (this.id === id) this.cancel()
-      this.failure('enrollmentBeginFailed')
+      // The reply was lost, not the request: ask the Host whether it knows this
+      // id before reporting a failure it may already have contradicted. A begin
+      // that never left (no watch) has nothing to reconcile.
+      if (!sent) {
+        this.cancel()
+        this.failure('enrollmentBeginFailed')
+        return
+      }
+      await this.reconcileBegin(id)
     }
   }
   /** 页面可立即离开；宿主仍等待写入和补偿收尾。 */
@@ -116,8 +143,11 @@ export class AccountEnrollmentController {
           if (this.watch === handle && !this.disposed) {
             this.watch = undefined
             this.ready = undefined
-            this.cancel()
-            this.failure('enrollmentDisconnected')
+            // The Host reacts to a page leaving by cancelling the task — or by
+            // ACCEPTING it when the enrollment already reached its naming phase.
+            // Read that outcome instead of reporting a connection failure the
+            // account itself disproves a second later.
+            void this.reconcileWatchLoss()
           }
         }
       })()
@@ -126,7 +156,12 @@ export class AccountEnrollmentController {
   }
   private receive(id: string, result: RemoteResult<EnrollmentState>): void {
     if (this.disposed || this.id !== id) return
-    if (!result.ok) { this.failure('enrollmentHostUnavailable'); return }
+    if (!result.ok) {
+      this.failure('enrollmentHostUnavailable')
+      this.retryStatus(id)
+      return
+    }
+    this.statusFailures = 0
     const active = result.value
     // 地址可能由后续轮询返回；只接受仍属于当前页面过程的地址，且每次过程只打开一次。
     if (active.phase === 'waiting' && active.authUrl && !this.openedPage) {
@@ -148,8 +183,64 @@ export class AccountEnrollmentController {
     try { this.receive(id, await this.remote().enrollmentStatus({ id, pageId: this.pageId })) }
     catch {
       this.failure('enrollmentStatusUnavailable')
-      if (!this.disposed && this.id === id) this.timer = setTimeout(() => { void this.poll(id) }, this.pollMs)
+      this.retryStatus(id)
     }
+  }
+  /**
+   * Schedule the next look at one enrollment after a refused/failed read, up to
+   * {@link ENROLLMENT_STATUS_RETRY_LIMIT} consecutive failures. Giving up ends
+   * the page's own progress (the panel unlocks for a fresh attempt) and asks for
+   * the recovery records, which are the only facts the page can still obtain.
+   */
+  private retryStatus(id: string): void {
+    if (this.disposed || this.id !== id) return
+    this.stopTimer()
+    this.statusFailures += 1
+    if (this.statusFailures > ENROLLMENT_STATUS_RETRY_LIMIT) {
+      this.statusFailures = 0
+      this.id = undefined
+      // Nothing more can be learned about this attempt from here: unlock the
+      // panel (the notice keeps saying why) instead of leaving it in the
+      // optimistic in-flight posture forever.
+      this.store.set({ ...this.store.getSnapshot(), active: undefined })
+      void this.refresh()
+      return
+    }
+    this.timer = setTimeout(() => { void this.poll(id) }, this.pollMs)
+  }
+  /**
+   * The `begin` reply was lost. The Host may have accepted the enrollment (its
+   * write runs whether or not the answer arrives), so adopt whatever it reports
+   * for this id; only when it does not know the id is there anything to fail.
+   */
+  private async reconcileBegin(id: string): Promise<void> {
+    if (this.disposed || this.id !== id) return
+    try {
+      const status = await this.remote().enrollmentStatus({ id, pageId: this.pageId })
+      if (this.disposed || this.id !== id) return
+      if (status.ok) { this.receive(id, status); return }
+    } catch { /* fall through to the failure path */ }
+    if (this.disposed || this.id !== id) return
+    this.cancel()
+    this.failure('enrollmentBeginFailed')
+  }
+  /**
+   * The page's watch stream ended without the page asking. The Host's own
+   * reaction (cancel, or accept-when-naming) is the authoritative outcome, so
+   * read it and keep polling; only an unreadable Host earns the disconnect copy.
+   */
+  private async reconcileWatchLoss(): Promise<void> {
+    const id = this.id
+    // Nothing in flight: a dropped stream is not news the page has to deliver.
+    if (id === undefined) return
+    try {
+      const status = await this.remote().enrollmentStatus({ id, pageId: this.pageId })
+      if (this.disposed) return
+      if (status.ok && this.id === id) { this.receive(id, status); return }
+    } catch { /* fall through */ }
+    if (this.disposed) return
+    this.cancel()
+    this.failure('enrollmentDisconnected')
   }
   /** 记下要显示的语义键；文案在渲染处按界面语言取，本控制器不接触成品文本。 */
   private failure(key: EnrollmentMessageKey): void { if (!this.disposed) this.store.set({ ...this.store.getSnapshot(), error: key }) }

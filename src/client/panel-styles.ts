@@ -66,7 +66,13 @@ export const PANEL_CSS = `
 .ccp-footHeroMain{display:inline-flex;align-items:baseline;gap:5px;min-width:0}
 .ccp-footHeroCost{color:var(--dsw-alias-label-primary);font-size:17px;font-weight:600;line-height:20px;letter-spacing:-0.025em}
 .ccp-footHeroTag{color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:15px}
-.ccp-footHeroTokens{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-tertiary);font-size:11px;font-weight:500;line-height:15px;text-align:right}
+/* The hero's trailing figure: same line, one size down, in secondary ink —
+   weight and size carry the hierarchy, so both figures stay legible. */
+.ccp-footHeroToday{display:inline-flex;align-items:baseline;gap:4px;min-width:0;flex:none}
+.ccp-footHeroTodayCost{color:var(--dsw-alias-label-secondary);font-size:13px;font-weight:600;line-height:16px;font-variant-numeric:tabular-nums}
+/* An unreported balance is a dash, not a number: keep it muted so the card
+   never dresses "we do not know" up as a figure. */
+.ccp-footHeroCostMuted{color:var(--dsw-alias-label-tertiary)}
 .ccp-footGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 10px;min-width:0}
 .ccp-footCell{flex-direction:column;gap:3px;min-width:0;display:flex}
 .ccp-footCellSpan{grid-column:1 / -1}

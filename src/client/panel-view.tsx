@@ -725,7 +725,10 @@ export function CommandCodeFooterEntry(props: CommandCodeFooterEntryProps) {
         ? 'ccp-foot ccp-footUnconfigured'
         : 'ccp-foot'
   const hasSpanRow = gridBars.length === 1
-  const hasTodayHero = view.todayCost !== ''
+  // The hero leads with the balance left, so it exists whenever EITHER figure
+  // does: an account whose billing balance never arrived still gets the dash
+  // plus today's spend rather than losing the row altogether.
+  const hasHero = view.remaining !== '' || view.todayCost !== ''
 
   return (
     <>
@@ -767,13 +770,23 @@ export function CommandCodeFooterEntry(props: CommandCodeFooterEntryProps) {
         ) : null}
       </span>
 
-      {hasTodayHero ? (
+      {/* Two figures, one line: what is LEFT leads at full size, today's spend
+          follows a size down. Tokens left the card for the hover panel, so the
+          row no longer competes for the right edge. */}
+      {hasHero ? (
         <span className="ccp-footHero">
-          <span className="ccp-footHeroMain">
-            <span className="ccp-footHeroCost">{view.todayCost}</span>
-            <span className="ccp-footHeroTag">{text('today')}</span>
-          </span>
-          <span className="ccp-footHeroTokens">{view.todayTokens}</span>
+          {view.remaining !== '' ? (
+            <span className="ccp-footHeroMain">
+              <span className={view.remainingReported ? 'ccp-footHeroCost' : 'ccp-footHeroCost ccp-footHeroCostMuted'}>{view.remaining}</span>
+              <span className="ccp-footHeroTag">{text('remainingSpend')}</span>
+            </span>
+          ) : null}
+          {view.todayCost !== '' ? (
+            <span className="ccp-footHeroToday">
+              <span className="ccp-footHeroTodayCost">{view.todayCost}</span>
+              <span className="ccp-footHeroTag">{text('todaySpend')}</span>
+            </span>
+          ) : null}
         </span>
       ) : null}
 
@@ -803,10 +816,10 @@ export function CommandCodeFooterEntry(props: CommandCodeFooterEntryProps) {
                 <span className="ccp-footBar">
                   <span className={fillClass} style={{ transform: `scaleX(${scale})` }} />
                 </span>
-                {/* Option B: when the today hero is present, keep the 2-col bars
-                    cleanly to 2 lines (label/pct + bar); remaining dollars stay
-                    in the hover panel so the card keeps generous breathing room. */}
-                {!hasTodayHero ? (
+                {/* With a hero row present, keep the 2-col bars cleanly to 2
+                    lines (label/pct + bar); remaining dollars stay in the
+                    hover panel so the card keeps generous breathing room. */}
+                {!hasHero ? (
                   bar.remaining !== '' ? (
                     <span className={spanFull ? 'ccp-footAmount ccp-footRemaining' : 'ccp-footAmount'}>{bar.remaining}</span>
                   ) : !spanFull && bar.detail !== '' ? (

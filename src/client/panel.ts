@@ -161,7 +161,7 @@ export interface PanelFailureView {
 
 /** One label/value line in the footer card's hover panel. */
 export interface PanelFootRow {
-  /** Row label key (`Monthly`, `Spend`, …). */
+  /** Row label key (`Monthly`, `Today`, …). */
   label: PanelKey
   /** The same label already localized, for the rendered panel. */
   labelText: string
@@ -186,17 +186,28 @@ export interface PanelView {
   footerBars: PanelFooterBar[]
   /**
    * This period's spend in dollars; empty when the usage endpoint reported
-   * nothing. NOT drawn as its own row — the card's visible figures are the two
-   * windows' own spend (see {@link PanelFooterBar.detail}) — so it rides the
-   * tooltip and the accessible name instead.
+   * nothing. Neither the card nor its hover panel draws it as a row — a
+   * billing-period total listed under the monthly remainder reads like one more
+   * limit — so it rides the accessible name only.
    */
   cost: string
-  /** Today's compact spend + tokens summary (`$0.26 · 3.4M`); empty when unavailable. */
+  /**
+   * Monthly credits still available (`$35.39`) — the hero's LEADING figure.
+   * The card exists to answer "how much is left", so the period balance leads
+   * and today's spend follows it. Empty when the account carries no billing
+   * data at all, which keeps an unconfigured card free of a hero row.
+   */
+  remaining: string
+  /**
+   * `remaining` is a reported balance rather than the {@link UNREPORTED} dash.
+   * The card prints the dash muted instead of dressing a missing figure up as
+   * a number.
+   */
+  remainingReported: boolean
+  /** Today's spend plus tokens for the hover row (`$0.26 · 3.4M tok`); empty when unavailable. */
   todaySummary: string
-  /** Today's short dollar spend (`$0.26`) for the sidebar Option-B hero; empty when unavailable. */
+  /** Today's short dollar spend (`$0.26`), the hero's trailing figure; empty when unavailable. */
   todayCost: string
-  /** Today's compact token count (`3.4M tok`) for the sidebar Option-B hero; empty when unavailable. */
-  todayTokens: string
   /**
    * The footer card's accessible name: the visible title plus every window's
    * figures in one line, so a screen reader states the whole card.
@@ -547,7 +558,7 @@ export function buildPanelView(input: PanelViewInput): PanelView {
     })
   }
 
-  // The card's one non-ratio figure: what this period has cost in dollars.
+  // The period total: the one figure that never becomes a row (see below).
   const totalCost = selectedEntry?.report.usage?.totalCost
   const cost = totalCost === undefined ? '' : money(totalCost)
   const todayUsage = selectedEntry?.report.todayUsage
@@ -556,9 +567,14 @@ export function buildPanelView(input: PanelViewInput): PanelView {
     ? ''
     : formatTokensCompact(todayUsage.totalTokensIn + todayUsage.totalTokensOut)
   const todayTokens = todayTokenCount === '' ? '' : `${todayTokenCount} tok`
+  // Tokens left the card for the hover panel, so this row is the only place
+  // they are printed: it has to carry the unit, and a day with no recorded
+  // tokens must not leave a dangling " · " behind.
   const todaySummary = todayUsage === undefined
     ? ''
-    : `${todayCost} · ${todayTokenCount}`
+    : todayTokens === ''
+      ? todayCost
+      : `${todayCost} · ${todayTokens}`
 
   let status = ''
   if (entries.length > 0 && !entries.some(entry => entry.configured)) status = t('unconfigured')
@@ -581,14 +597,24 @@ export function buildPanelView(input: PanelViewInput): PanelView {
     titleParts.push(`${t(bar.label)} ${left}`)
     footRows.push({ label: bar.label, labelText: t(bar.label), value: left, warn: bar.warn })
   }
-  if (todaySummary !== '') {
-    titleParts.push(`${t('today')} ${todaySummary}`)
-    footRows.push({ label: 'today', labelText: t('today'), value: todaySummary, warn: false })
+  // The hero leads with the balance, so the name must state it too — unless the
+  // monthly bar above already carries that same figure (`monthlyCredits` is
+  // both), which would read it out twice.
+  const remaining = monthly?.remaining ?? ''
+  const remainingReported = remaining !== '' && remaining !== UNREPORTED
+  if (remainingReported && monthly?.known !== true) {
+    titleParts.push(`${t('remainingSpend')} ${remaining}`)
   }
-  // Spend is the one figure the card never draws, so it stays in the name.
+  if (todaySummary !== '') {
+    // Spend only: the tokens ride the hover rows the card is described by.
+    titleParts.push(`${t('todaySpend')} ${todayCost}`)
+    footRows.push({ label: 'today', labelText: t('todaySpend'), value: todaySummary, warn: false })
+  }
+  // Spend is the one figure neither the card nor its hover panel draws: a
+  // billing-period total listed under the monthly remainder reads like one
+  // more limit, so it rides the accessible name only.
   if (cost !== '') {
     titleParts.push(`${t('spend')} ${cost}`)
-    footRows.push({ label: 'spend', labelText: t('spend'), value: cost, warn: false })
   }
 
   return {
@@ -597,9 +623,10 @@ export function buildPanelView(input: PanelViewInput): PanelView {
     status,
     footerBars,
     cost,
+    remaining,
+    remainingReported,
     todaySummary,
     todayCost,
-    todayTokens,
     footTitle: titleParts.join(' · '),
     footRows,
     accounts,

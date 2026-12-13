@@ -38,39 +38,39 @@ interface FakeRemote {
   mountSettings(): void
   describeCalls: () => number
   mutateCalls: () => Array<{ ns: string; ops: readonly SettingsPathOp[]; revision: number | undefined }>
-  /** Queue the next `describe()` answers; the last one sticks. */
-  answerDescribe(view: View | { error: string }): void
-  /** Queue the next `mutate()` answers; the last one sticks. */
-  answerMutate(row: Row | { error: string }): void
+ /** Queue the next `describe()` answers; the last one sticks. */
+  answerDescribe(view: View | { error: string; code?: string }): void
+ /** Queue the next `mutate()` answers; the last one sticks. */
+  answerMutate(row: Row | { error: string; code?: string }): void
   fireDocumentUpdated(): void
   fireConnectionReset(): void
 }
 
 function fakeContext(options?: { mountSettings?: boolean }): FakeRemote {
   let mounted = options?.mountSettings ?? true
-  let viewAnswer: View | { error: string } = {
+  let viewAnswer: View | { error: string; code?: string } = {
     writable: true,
     namespaces: [],
   }
-  let mutateAnswer: Row | { error: string } | undefined
+  let mutateAnswer: Row | { error: string; code?: string } | undefined
   const describes: number[] = []
   const mutates: Array<{ ns: string; ops: readonly SettingsPathOp[]; revision: number | undefined }> = []
   const listeners = new Map<string, () => void>()
   const settingsNamespace: SettingsRemoteNamespace = {
     async describe() {
-      describes.push(1)
-      await Promise.resolve()
-      return 'error' in viewAnswer && typeof viewAnswer.error === 'string'
-        ? { ok: false, error: { message: viewAnswer.error } }
-        : { ok: true, value: viewAnswer as View }
+     describes.push(1)
+     await Promise.resolve()
+     return 'error' in viewAnswer && typeof viewAnswer.error === 'string'
+        ? { ok: false, error: { message: viewAnswer.error, ...(typeof viewAnswer.code === 'string' ? { code: viewAnswer.code } : {}) } }
+       : { ok: true, value: viewAnswer as View }
     },
     async mutate(ns: string, ops: readonly SettingsPathOp[], revision?: number) {
       mutates.push({ ns, ops, revision })
       await Promise.resolve()
-      const answer: Row | { error: string } = mutateAnswer ?? { ...row({ revision: 7 }), ns }
-      return 'error' in answer && typeof answer.error === 'string'
-        ? { ok: false, error: { message: answer.error } }
-        : { ok: true, value: answer as Row }
+     const answer: Row | { error: string; code?: string } = mutateAnswer ?? { ...row({ revision: 7 }), ns }
+     return 'error' in answer && typeof answer.error === 'string'
+        ? { ok: false, error: { message: answer.error, ...(typeof answer.code === 'string' ? { code: answer.code } : {}) } }
+       : { ok: true, value: answer as Row }
     },
   }
   // The real `remote` service: `settings` is a Cordis service nested under it,
@@ -147,8 +147,10 @@ test('多字段删除通过一次带版本的宿主变更提交，冲突后恢�
     { op: 'unset', path: ['activeAccount'] },
     { op: 'set', path: ['credentialCleanupRefs'], value: ['A_KEY'] },
   ]
-  fake.answerMutate({ error: 'SETTINGS_CONFLICT' })
-  await scope.mutate!(ops, 3)
+  // 真实的 wire 形状：代码是 `settings/conflict`，消息是不含代码的散文。
+  fake.answerMutate({ error: 'settings namespace "llm-commandcode" changed since it was read (expected revision 3, now 4)', code: 'settings/conflict' })
+  const report = await scope.mutate!(ops, 3)
+  assert.equal(report.result, 'conflict', '代码里的冲突必须被认成冲突，而不是「未确认」')
   assert.deepEqual(fake.mutateCalls(), [{ ns: 'llm-commandcode', ops, revision: 3 }])
   assert.deepEqual(scope.getSnapshot().value, before)
   await scope.dispose()
@@ -438,9 +440,11 @@ test('the describe retry is bounded and stops after the ladder is spent', async 
   await scope.dispose()
 })
 
-test('a failed re-read with a held view does not schedule a retry', async () => {
-  // The page is already showing the last good document; retrying would only
-  // spend wire reads on a mirror that has something honest to render.
+test('a failed re-read with a held view retries on the same bounded ladder', async () => {
+  // A held document is what the failed read was trying to replace: a dropped
+  // `settings/document-updated` or another surface's write leaves the page
+  // showing the previous document with nothing else to re-read it. The retry is
+  // still bounded, so a permanently failing Host does not become a poll.
   const fake = fakeContext()
   fake.answerDescribe({ writable: true, namespaces: [row()] })
   const timer = fakeRetryTimer()
@@ -450,7 +454,13 @@ test('a failed re-read with a held view does not schedule a retry', async () => 
   fake.fireConnectionReset()
   await flush()
   assert.equal(scope.getSnapshot().status, 'ready')
-  assert.equal(timer.pending(), false)
+  assert.deepEqual(timer.delays, [SETTINGS_DESCRIBE_RETRY_MS[0]], 'the held view gets the same first delay')
+  fake.answerDescribe({ writable: true, namespaces: [row({ value: { apiBase: 'https://recovered.example' } })] })
+  timer.fire()
+  await flush()
+  assert.equal(scope.getSnapshot().status, 'ready')
+  assert.deepEqual(scope.getSnapshot().value, { apiBase: 'https://recovered.example' })
+  assert.equal(timer.pending(), false, 'a successful read ends the ladder')
   await scope.dispose()
 })
 

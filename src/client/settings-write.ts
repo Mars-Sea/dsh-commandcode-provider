@@ -175,6 +175,32 @@ export class SettingsWriter {
       return models.length ? [{ models, account: typeof rule.account === 'string' && rule.account !== '' ? rule.account : 'default' }] : []
     })
   }
+  /**
+   * The index the USER layer's own `accounts` array holds for `ref`, or
+   * undefined when that layer has no array of its own.
+   *
+   * Array-element path ops (`['accounts','0','label']`, and `unset` on
+   * `['accounts','0']`) edit ONE entry in place — the Host's path walker accepts
+   * numeric segments and splices on `unset`. That matters because
+   * `accounts[].apiKey` is a `secret`: the wire redacts it, so rewriting the whole
+   * array from a describe view silently drops every literal key in it (and a
+   * removal then deletes keys belonging to OTHER, surviving accounts).
+   *
+   * A layer with no array of its own (accounts inherited from the composition
+   * config) cannot be addressed that way, and shadowing the base requires
+   * writing the array; that case keeps the whole-array write.
+   */
+  private userAccountIndex(ref: string): number | undefined {
+    const user = record(this.scope.getSnapshot().user).accounts
+    if (!Array.isArray(user)) return undefined
+    const index = user.findIndex(item => record(item).apiKeyEnv === ref)
+    if (index < 0) return undefined
+    // An index is only usable while the user layer is the effective list: arrays
+    // replace, never merge, so a mismatch means the snapshot moved under us.
+    const effective = this.accounts()
+    const aligned = user.length === effective.length && user.every((item, at) => record(item).apiKeyEnv === effective[at]?.apiKeyEnv)
+    return aligned ? index : undefined
+  }
   private cleanupRefs(): string[] {
     const raw = this.value('credentialCleanupRefs')
     return Array.isArray(raw) ? [...new Set(raw.filter((ref): ref is string => typeof ref === 'string' && ref !== ''))] : []
@@ -269,7 +295,10 @@ export class SettingsWriter {
       await this.changeCredential(outcome, command.defaultRef ?? intent.target, intent.value, command.defaultRef)
     } else if (intent.kind === 'rename') {
       if (intent.label === '') return { ...outcome, config: 'unconfirmed' }
-      await this.configure(outcome, [{ op: 'set', path: ['accounts'], value: this.accounts().map(account => account.apiKeyEnv === intent.ref ? { ...account, label: intent.label } : { ...account }) }])
+      const index = this.userAccountIndex(intent.ref)
+      await this.configure(outcome, [index !== undefined
+        ? { op: 'set', path: ['accounts', String(index), 'label'], value: intent.label }
+        : { op: 'set', path: ['accounts'], value: this.accounts().map(account => account.apiKeyEnv === intent.ref ? { ...account, label: intent.label } : { ...account }) }])
     } else if (intent.kind === 'active') {
       // 恢复自动轮换与恢复继承不同；基础层有固定账号时必须显式覆盖为空。
       const base = record(this.scope.getSnapshot().base).activeAccount
@@ -288,8 +317,12 @@ export class SettingsWriter {
       if (intent.kind === 'remove') {
         if (!this.accounts().some(account => account.apiKeyEnv === intent.ref) && !this.cleanupRefs().includes(intent.ref)) return { ...outcome, config: 'unconfirmed' }
         const snapshot = this.scope.getSnapshot()
+        // 移除同样逐条寻址：整表重写会把其余账号的字面密钥（wire 上已脱敏）一起抹掉。
+        const index = this.userAccountIndex(intent.ref)
         const ops: SettingsPathOp[] = [
-          { op: 'set', path: ['accounts'], value: this.accounts().filter(account => account.apiKeyEnv !== intent.ref).map(account => ({ ...account })) },
+          index !== undefined
+            ? { op: 'unset', path: ['accounts', String(index)] }
+            : { op: 'set', path: ['accounts'], value: this.accounts().filter(account => account.apiKeyEnv !== intent.ref).map(account => ({ ...account })) },
           { op: 'set', path: ['modelAccountRules'], value: this.rules().filter(rule => rule.account !== intent.ref) },
           { op: 'set', path: ['credentialCleanupRefs'], value: [...new Set([...this.cleanupRefs(), intent.ref])] },
         ]

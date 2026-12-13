@@ -168,6 +168,18 @@ export class CommandCodeUsageController {
   private inFlight = false
   private disposed = false
   /**
+   * An EXPLICIT refresh arrived while a request was already on the wire. It is
+   * not dropped: exactly one more read runs when that request settles.
+   *
+   * Dropping it is what made a removal look like it did nothing. The report a
+   * settings write triggers is dispatched AFTER the write, so it answers with
+   * the post-write account list — but only if it is actually sent. A first-paint
+   * report (four upstream calls per account) or the sidebar panel's tick is
+   * routinely in flight at that moment, and `return`ing there left the card
+   * rendering the pre-write list until something else refreshed it.
+   */
+  private queued = false
+  /**
    * Earliest instant the next AUTO refresh may reach the Host. Set after every
    * settle: `USAGE_AUTO_REFRESH_COALESCE_MS` after a clean report (only a
    * duplicate to collapse), {@link USAGE_AUTO_RETRY_MS} after a failure or a
@@ -211,7 +223,14 @@ export class CommandCodeUsageController {
    * caller is a user action and always goes to the wire.
    */
   async refresh(options?: { auto?: boolean }): Promise<void> {
-    if (this.disposed || this.inFlight) return
+    if (this.disposed) return
+    if (this.inFlight) {
+      // An auto refresh may collapse onto the request already on the wire (it
+      // asks the same question); an explicit one may not, because the write that
+      // triggered it has already committed and only a LATER read can see it.
+      if (options?.auto !== true) this.queued = true
+      return
+    }
     if (options?.auto === true && Date.now() < this.autoCooldownUntil) return
     const generation = ++this.generation
     this.inFlight = true
@@ -240,6 +259,34 @@ export class CommandCodeUsageController {
       this.autoCooldownUntil = Date.now() + USAGE_AUTO_RETRY_MS
     } finally {
       if (generation === this.generation) this.inFlight = false
+    }
+    this.publish()
+    // Run the deferred user action exactly once, after the wire is free.
+    if (this.queued && !this.disposed) {
+      this.queued = false
+      await this.refresh()
+    }
+  }
+
+  /**
+   * Drop one account from the retained report because its removal is already
+   * CONFIRMED Host-side.
+   *
+   * A report is a snapshot taken when its request was dispatched, so one
+   * fetched just before a removal keeps answering with the removed account —
+   * and `accountRows` renders report-only entries as rows the page cannot
+   * manage (no rename, no remove), leaving a permanent ghost. The settings
+   * write is the fresher fact, so the stale entry goes with it; the refresh
+   * that follows re-reads the Host list and stays authoritative.
+   * @param id - The account's slot id, which is its credential reference.
+   */
+  forgetAccount(id: string): void {
+    const report = this.current.report
+    if (this.disposed || report === undefined) return
+    if (!report.accounts.some((account) => account.id === id)) return
+    this.current = {
+      ...this.current,
+      report: { ...report, accounts: report.accounts.filter((account) => account.id !== id) },
     }
     this.publish()
   }

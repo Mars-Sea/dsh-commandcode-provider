@@ -135,6 +135,14 @@ export interface CommandCodeSettingsProps {
   discard(): void
   refreshUsage(): void
   refreshUsageAuto(): void
+  /**
+   * Re-read the Host settings document. The page opens with one, because the
+   * controller and its mirror outlive the panel: a change that landed while the
+   * page was closed (another tab, a Host-side account write) is invisible until
+   * something re-reads, and a forwarded update that never arrived leaves the
+   * panel showing the previous document.
+   */
+  refreshSettings?(): void
   openAnalytics?(): boolean
   useCommandCodePluginNavigation<T>(selector: (available: boolean) => T): T
   useCommandCodePluginUpdate<T>(selector: (update: PluginUpdateState) => T): T
@@ -512,7 +520,7 @@ function AccountReport({ entry, fetchedAt, t, headless = false }: {
               {activeUsage !== undefined ? (
                 <div className="cc-usageHeroSpend">
                   <div className="cc-usageStatsHead">
-                    <span className="cc-balanceLabel">{activeScope === 'today' ? t('usageToday') : t('usageCost')}</span>
+                    <span className="cc-balanceLabel">{activeScope === 'today' ? t('usageTodaySpend') : t('usageCost')}</span>
                     {hasBothUsage ? (
                       <div className="cc-usageSeg" role="group" aria-label={t('usageToday')}>
                         <button
@@ -1369,6 +1377,13 @@ interface AccountRowModel {
   usage: CommandCodeAccountUsage | undefined
 }
 
+/**
+ * The slot id the Host gives an account that has a literal key and no reference
+ * name (`src/index.ts` `slots()`: `refName ?? `account-${index + 2}``). Those are
+ * the only accounts the settings document cannot express as a row of its own.
+ */
+const POSITIONAL_ACCOUNT_ID = /^account-\d+$/
+
 function accountRows(state: SettingsPageState, usage: UsagePageState, t: Translate<SettingsCommandCodeKey>): AccountRowModel[] {
   const report = new Map((usage.report?.accounts ?? []).map((entry) => [entry.id, entry]))
   const defaultUsage = report.get('default')
@@ -1402,6 +1417,13 @@ function accountRows(state: SettingsPageState, usage: UsagePageState, t: Transla
   const known = new Set(rows.map((row) => row.id))
   for (const entry of usage.report?.accounts ?? []) {
     if (known.has(entry.id)) continue
+    // 设置文档里一定有「按引用名」的账号；报告里带了引用名却对不上的条目只能是旧
+    // 快照（删除之前发出的报告，或镜像还没收到变更）。把它画成没有操作入口的一行
+    // 只会让用户以为账号还在——设置已经确认的事实优先。宿主给没有引用名的字面量
+    // 账号编号为 `account-N`，那才是设置页无法表达、只能靠报告展示的行。
+    // 当前选中的账户始终保留：它的「取消固定」入口必须可达，否则页面会锁在一个
+    // 用户看不见的行上。
+    if (state.available && entry.id !== state.activeAccount && !POSITIONAL_ACCOUNT_ID.test(entry.id)) continue
     known.add(entry.id)
     rows.push({
       id: entry.id,
@@ -2398,6 +2420,12 @@ function SaveFooter({ view, state, t, onDiscard, onSave, onLocate }: {
 /** The settings page body (Variant A): native header + 4 flat groups + sticky `SettingsForm` footer. */
 export function CommandCodeSettingsPage(props: CommandCodeSettingsProps) {
   const { t } = props
+  // Read the Host document once per opening, never on every render: the slot's
+  // injected face can be a fresh object each render, which would otherwise turn
+  // this into a read loop.
+  const refreshSettings = useRef(props.refreshSettings)
+  useEffect(() => { refreshSettings.current = props.refreshSettings })
+  useEffect(() => { refreshSettings.current?.() }, [])
   const state = props.useCommandCodeSettings((snapshot) => snapshot)
   const usage = props.useCommandCodeUsage((snapshot) => snapshot)
   const login = props.useCommandCodeLogin((snapshot) => snapshot)
