@@ -30,3 +30,7 @@ __pycache__/
 # Maintainer-local issue reply drafts, same rule as RELEASES.local.md: they are
 # unsent text, never commit and never publish.
 issue-replies.local.md
+
+# Maintainer-local scratch: agent run logs, draft harnesses and gh state written
+# while working in this checkout. Never commit, never publish.
+.local/
