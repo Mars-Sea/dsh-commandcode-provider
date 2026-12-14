@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.21.0] - 2026-12-14
+
+### Added
+
+- **Per-model ZDR exceptions** ([#155](https://github.com/Mars-Sea/dsh-commandcode-provider/issues/155)). `zdrOverrides` maps a catalog model id to a boolean: `false` sends that model's requests without `x-cmd-zdr: 1` while the global `zdr` switch is on, so a fast model without a ZDR-capable upstream stays usable without giving up ZDR everywhere else. Only `false` removes the header — `true` and absent entries follow the global switch, and the whole table is inert while `zdr: false`. Unset keeps the previous behaviour exactly. The Web settings page adds a **ZDR exception models** multi-select below the ZDR switch whose options are tagged `支持 ZDR` / `不支持 ZDR` (`Supports ZDR` / `No ZDR`) from the maintained snapshot; the `commandcode/models` Remote now carries that capability bit so the picker can show it. A `422 cmd_zdr_no_providers` refusal now distinguishes an enforced ZDR request with no capacity at that moment, a model already disabled by `zdrOverrides`, and the global switch being off, instead of always claiming ZDR was enforced.
+- Tests cover the config schema, the per-model header decision, the 422 copy, the settings save and the picker UI wiring — 1393 tests passing.
+
+### Changed
+
+- **The model-selector search clear control is no longer mistaken for a dialog close button.** It only appears while the query has text and shows the localized `清除搜索` (`Clear search`) label instead of the menu primitive's bare top-right X. This applies to every model multi-select, including **ZDR exception models** and **visible models**.
+
 ## [0.20.2] - 2026-12-14
 
 ### Added
