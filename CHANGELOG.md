@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.20.1] - 2026-12-14
+
+### Fixed
+
+- **The settings page stops drawing ghost account rows after an account is added or removed, and stops reading a lost request as a conclusion.** The account card composes two snapshots — the settings document and the usage report — and the report could be one write behind: a report row whose reference name no longer existed in the document was still rendered, with no controls to act on it. Rows are now reconciled against the document before they are shown (literal `account-N` entries and the currently pinned account still survive), a confirmed delete drops that account from the retained report immediately and then re-reads to correct the remaining fields, and a failed `describe` retries with bounded backoff instead of trusting the stale document it already held. The page also re-reads the document on every open, so a change made on another surface appears without a reload.
+- **A refresh that is already in flight no longer swallows the next one.** Explicit refresh requests now queue exactly one resend while the current request runs, so the numbers after a manual refresh reflect the click that asked for them.
+- **Enrollment survives a lost or rejected `begin`, a stalled status poll and a dropped observation stream.** When the `begin` answer is lost or rejected, the client reconciles by id against the host rather than failing the flow; a failing status poll no longer stalls the panel forever (after 20 attempts the panel unlocks with the error retained instead of staying disabled), and a disconnected observation stream reads the host's real conclusion instead of assuming the worst.
+- **A pending naming record no longer deletes the credential it was about to name.** The host retries the registration when it collides with a concurrent save, and a record left in `pending` *after* the credential was written is recovered as awaiting-a-name — previously it was treated as awaiting-cleanup, which removed the key that had just been stored. Settings conflicts are detected by the wire's `settings/conflict` code instead of grepping for a string the message does not contain, and rename/delete write one path at a time so a whole-table write-back can no longer wipe literal keys the network layer had already redacted.
+
+### Changed
+
+- **The sidebar quota card leads with what is left.** The card shows the remaining amount at full size with today's spend one size down beside it, and keeps tokens in the hover panel — the row no longer competes for the right edge, and an account whose billing balance has not arrived still gets today's spend rather than losing the row entirely.
+- **Sixteen tests cover the paths above** — account-card rendering, settings writes, usage refresh and enrollment — on top of the existing suite (1378 passing on the six declared engines).
+
 ## [0.20.0] - 2026-12-12
 
 ### Added
