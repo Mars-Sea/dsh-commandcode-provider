@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.20.2] - 2026-12-14
+
+### Added
+
+- **Support DeepSeek Harness `0.3.0-rc.1` and `0.3.0-rc.2`.** Both releases are recorded as verified engines in `dsh.compatibility.dshReleases` and in every `@deepseek-ai/dsh-*` peer disjunction; the peer list also accepts the `@deepseek-ai/cordis@4.2.0` and `@deepseek-ai/schemastery@3.20.0` they ship with. No plugin source changed: the rc.1 / rc.2 upgrade guides only retire the rewind bundle and move Computer Use into a built-in plugin setting, surfaces this plugin does not use. The engine-load and isolated-install matrices pass on all eight verified releases.
+
 ## [0.20.1] - 2026-12-14
 
 ### Fixed
