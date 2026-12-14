@@ -68,7 +68,7 @@ import {
   transportBudgetMessage,
   transportResetAction,
 } from './transport-retry.ts'
-import { KNOWN_PLANS } from './capabilities.ts'
+import { KNOWN_PLANS, supportsZeroDataRetention } from './capabilities.ts'
 import { markVolatileFields, unwrapVolatileConfig } from './config-volatile.ts'
 import {
   CONTEXT_WINDOW_MAX,
@@ -77,6 +77,7 @@ import {
   readContextWindowOverrides,
 } from './context-window.ts'
 import { readModelNames } from './model-names.ts'
+import { readZdrOverrides } from './zdr.ts'
 import {
   MAX_OUTPUT_TOKEN_LIMIT,
   OMIT_OUTPUT_TOKENS,
@@ -347,6 +348,15 @@ export interface Config {
    */
   zdr?: boolean
   /**
+   * 按目录模型 id 覆盖 ZDR（issue #155）：`false` 让该模型在全局 {@link zdr}
+   * 开启时不发 `x-cmd-zdr: 1`（设置页里的「ZDR 例外模型」）；`true` 或缺省沿用
+   * 全局选择。整张表只在全局开启时生效：`zdr: false` 时无效（全部放开），
+   * 且 `true` 不会单独开启 ZDR——开启始终是全局 opt-in。默认空表＝行为与
+   * 之前完全一致。命中例外的模型不受 ZDR 保护；设置页的「ZDR 例外模型」
+   * 选择器会给每个选项标注它是否支持 ZDR。
+   */
+  zdrOverrides?: Record<string, boolean>
+  /**
    * Language override for the `/commandcode` Host-side command's user-facing
    * copy. Host commands cannot read the client's `ctx.locale`, so this is the
    * explicit knob: `'zh'` or `'en'`, defaulting to `'zh'`. The web settings
@@ -438,6 +448,8 @@ export const Config: z<Config> = z.object(markVolatileFields({
   // Off by default: turning it on changes which upstream serves the request
   // (and usually what it costs), so nobody gets ZDR routing by accident.
   zdr: z.boolean().default(false),
+  // 按模型 ZDR 例外（issue #155）：空表＝沿用上面的全局开关。
+  zdrOverrides: z.dict(z.boolean()),
   lang: z.string().pattern(/^(zh|en)$/).default('zh' as const),
   // Issue #145: the escape hatch out of the Messages translation layer. Absent
   // means `auto`, so an untouched document keeps the shipped routing.
@@ -493,6 +505,9 @@ export function resolveAdapterOptions(config: Config): ResolvedCommandCodeOption
     // The connection carries the switch; the adapter enforces it on every
     // chat request rather than depending on a client-side coverage snapshot.
     zdr: config.zdr === true,
+    // 按模型 ZDR 例外（issue #155）：程序化构造可能绕过 schema，这里像
+    // modelVisibility 一样清洗成布尔表；无条目读为未设置。
+    zdrOverrides: readZdrOverrides(config.zdrOverrides),
     // 协议覆盖（issue #145）：schema 收口了枚举，程序化构造可能绕过它，
     // 未知值回落到 auto（= 未设置），而不是把一个未经校验的字符串交给连接。
     // auto 与未设置同义，两者都不写出该字段（exactOptionalPropertyTypes）。
@@ -913,6 +928,10 @@ export function apply(ctx: Context, config: Config): void {
           name: model.name,
           ...(tier === undefined ? {} : { tier }),
           ...(allowance === undefined ? {} : { allowance }),
+          // The settings page's ZDR exception picker labels each choice as
+          // ZDR-capable or not (issue #155). The default allowlist shows
+          // every model, so the browser cannot import the snapshot itself.
+          zdr: supportsZeroDataRetention(model.id),
         }
       }),
     }

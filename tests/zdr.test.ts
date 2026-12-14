@@ -16,6 +16,31 @@ import {
   KNOWN_NON_ZDR_MODELS,
   supportsZeroDataRetention,
 } from '../src/capabilities.ts'
+import { readZdrOverrides, zdrExemptModels, zdrModeFor } from '../src/zdr.ts'
+
+test('per-model ZDR policy: only a false entry removes the header, and only while ZDR is on', () => {
+  const overrides = { 'vendor/fast': false, 'vendor/slow': true }
+  assert.equal(zdrModeFor({ zdr: true }, 'vendor/slow'), 'on')
+  assert.equal(zdrModeFor({ zdr: true, zdrOverrides: overrides }, 'vendor/slow'), 'on')
+  assert.equal(zdrModeFor({ zdr: true, zdrOverrides: overrides }, 'vendor/fast'), 'exempt')
+  // Unset or true entries never enable ZDR on their own: the global switch is
+  // the opt-in, so `zdr: false` makes the whole table inert.
+  assert.equal(zdrModeFor({ zdr: false, zdrOverrides: overrides }, 'vendor/fast'), 'off')
+  assert.equal(zdrModeFor({ zdr: false, zdrOverrides: { 'vendor/slow': true } }, 'vendor/slow'), 'off')
+  assert.equal(zdrModeFor({}, 'vendor/slow'), 'off')
+})
+
+test('zdrOverrides cleaning keeps only real booleans and lists only the false ids', () => {
+  assert.equal(readZdrOverrides(undefined), undefined)
+  assert.equal(readZdrOverrides(null), undefined)
+  assert.equal(readZdrOverrides([]), undefined)
+  assert.equal(readZdrOverrides({}), undefined)
+  assert.equal(readZdrOverrides({ '': false }), undefined)
+  assert.equal(readZdrOverrides({ model: 'false' }), undefined)
+  assert.deepEqual(readZdrOverrides({ a: false, b: true, bad: 'no', '': true }), { a: false, b: true })
+  assert.deepEqual(zdrExemptModels({ a: false, b: true, bad: 'no' }), ['a'])
+  assert.deepEqual(zdrExemptModels(undefined), [])
+})
 
 test('the ZDR exception list is the live catalog zdr verdict (command-code@1.96.1)', () => {
   // command-code@1.82.4 moved the authority for this verdict out of the CLI

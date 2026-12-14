@@ -166,6 +166,8 @@ export interface CommandCodeSettingsProps {
   hideAllVisibleModels(): void
   editContextWindowOverrides(next: Record<string, string>): void
   editModelNames(next: Record<string, string>): void
+  /** 按模型 ZDR 例外（issue #155）：stage the full exception model-id list. */
+  editZdrOverrides(ids: string[]): void
 }
 
 type AdvancedField = 'zdr' | 'webSearch' | 'showSidebarQuota' | 'offloadSeenImagesForCache'
@@ -203,8 +205,9 @@ export function contextOverriddenCount(state: Pick<SettingsPageState, ContextFie
     + state.contextWindowOverrides.length
 }
 
-export function advancedOverriddenCount(state: Pick<SettingsPageState, AdvancedField>): number {
+export function advancedOverriddenCount(state: Pick<SettingsPageState, AdvancedField | 'zdrOverrides'>): number {
   return ADVANCED_FIELDS.filter((field) => state[field].overridden).length
+    + state.zdrOverrides.length
 }
 
 export function stagedSwitch(field: StagedField, defaultValue: boolean): boolean {
@@ -597,13 +600,15 @@ function blockedHint(reason: CommandCodeUsageReport['blocked'], t: Translate<Set
  * Checkbox multi-select dropdown over `Menu` (with its own `search` field)
  * plus `Tag` primitives.
  */
-function ModelMultiSelect({ id, selected: committed, catalog, disabled, deferCommit = false, ownerOf, t, onSelect, onEmpty }: {
+function ModelMultiSelect({ id, selected: committed, catalog, disabled, deferCommit = false, ownerOf, showZdr = false, t, onSelect, onEmpty }: {
   id: string
   selected: string[]
   catalog: CatalogModelOption[]
   disabled: boolean
   deferCommit?: boolean
   ownerOf?: (modelId: string) => string | undefined
+  /** Label each option with the snapshot's ZDR capability (issue #155). */
+  showZdr?: boolean
   t: Translate<SettingsCommandCodeKey>
   onSelect(ids: string[]): void
   /**
@@ -701,6 +706,11 @@ function ModelMultiSelect({ id, selected: committed, catalog, disabled, deferCom
           />
           <span className="cc-checkName">{option.label}</span>
           {option.stale ? <Tag tone="warning">{t('modelStale')}</Tag> : null}
+          {showZdr && option.zdr !== undefined ? (
+            <Tag tone={option.zdr ? 'success' : 'warning'}>
+              {option.zdr ? t('zdrSupportedTag') : t('zdrUnsupportedTag')}
+            </Tag>
+          ) : null}
           {option.allowance !== undefined ? (
             <span title={t('modelAllowanceTitle')}>
               <Tag tone="outline">{t('modelAllowance', { amount: option.allowance })}</Tag>
@@ -742,11 +752,16 @@ function ModelMultiSelect({ id, selected: committed, catalog, disabled, deferCom
       onClose={close}
       search={{
         label: t('modelSearchPlaceholder'),
-        clearLabel: t('modelSearchClear'),
+        // The primitive draws a bare X for this label; show it only while
+        // there IS text to clear, and style it as the localized "clear search"
+        // text instead (page-styles `.cc-modelMenu`), so an idle menu has no
+        // top-right X that reads like a dialog close button.
+        clearLabel: query === '' ? undefined : t('modelSearchClear'),
         value: query,
         onChange: setQuery,
         emptyMessage: t('modelSearchEmpty'),
       }}
+      listClassName="cc-modelMenu"
       onSelect={(entryId) => {
         const next = entryId === BATCH_TOGGLE_ALL_ID
           ? toggleModelGroupSelection(selected, visibleOptionIds)
@@ -1306,7 +1321,9 @@ function ModelNamesCard({ state, disabled, t, onNames }: Pick<FormCardProps, 'st
  * base and the three network limits are deliberately not rendered here; the
  * stored values keep working.
  */
-function AdvancedSection({ state, disabled, t, onEdit, onReset, expanded, onToggle }: FormCardProps & FoldProps) {
+function AdvancedSection({ state, disabled, t, onEdit, onReset, expanded, onToggle, onZdrOverrides }: FormCardProps & FoldProps & {
+  onZdrOverrides(ids: string[]): void
+}) {
   return (
     <FoldableGroup
       id="advanced"
@@ -1326,6 +1343,25 @@ function AdvancedSection({ state, disabled, t, onEdit, onReset, expanded, onTogg
           onEdit={(text) => onEdit('zdr', text)}
           onReset={() => onReset('zdr')}
           t={t}
+        />
+        {/* Issue #155: the global switch's per-model exceptions. The picker
+            editor is the same multi-select the model visibility row uses;
+            the hint makes clear an exception removes the ZDR protection. */}
+        <SettingRow
+          title={t('zdrOverridesTitle')}
+          titleFor="cc-zdr-overrides"
+          description={t('zdrOverridesHint')}
+          control={
+            <ModelMultiSelect
+              id="cc-zdr-overrides"
+              selected={state.zdrOverrides}
+              catalog={state.catalogModels}
+              disabled={disabled}
+              t={t}
+              onSelect={onZdrOverrides}
+              showZdr
+            />
+          }
         />
         <ToggleField
           id="cc-web-search"
@@ -2563,7 +2599,7 @@ export function CommandCodeSettingsPage(props: CommandCodeSettingsProps) {
         {...foldProps('context')}
         onOverrides={props.editContextWindowOverrides}
       />
-      <AdvancedSection {...form} {...foldProps('advanced')} />
+      <AdvancedSection {...form} {...foldProps('advanced')} onZdrOverrides={props.editZdrOverrides} />
       <SaveFooter view={bar} state={state} t={t} onDiscard={props.discard} onSave={props.save} onLocate={locate} />
     </section>
   )

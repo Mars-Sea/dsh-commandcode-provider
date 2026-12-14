@@ -3035,7 +3035,7 @@ const ZDR_EXCLUDED_MODEL = 'stepfun/Step-3.7-Flash'
  */
 async function postedHeaders(
   protocol: 'cli' | 'openai',
-  overrides: { zdr?: boolean; model?: string },
+  overrides: { zdr?: boolean; model?: string; zdrOverrides?: Record<string, boolean> },
 ): Promise<Record<string, string>> {
   let seen: Record<string, string> = {}
   const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {
@@ -3054,6 +3054,7 @@ async function postedHeaders(
       streamIdleTimeoutMs: DEFAULT_STREAM_IDLE_TIMEOUT_MS,
       protocol,
       ...(overrides.zdr === undefined ? {} : { zdr: overrides.zdr }),
+      ...(overrides.zdrOverrides === undefined ? {} : { zdrOverrides: overrides.zdrOverrides }),
     }),
   })
   await collect(adapter.stream({
@@ -3111,6 +3112,78 @@ test('stream() diagnoses a ZDR refusal as a ZDR problem, bilingual', async () =>
   assert.equal(error.failure?.status, 422)
   assert.match(error.message ?? '', /zero data retention/i)
   assert.match(error.message ?? '', /零数据保留/)
+})
+
+test('stream() honors per-model ZDR exceptions: false omits the header for that model only (issue #155)', async () => {
+  for (const protocol of ['cli', 'openai'] as const) {
+    const exempt = await postedHeaders(protocol, {
+      zdr: true,
+      model: ZDR_COVERED_MODEL,
+      zdrOverrides: { [ZDR_COVERED_MODEL]: false },
+    })
+    assert.equal(exempt['x-cmd-zdr'], undefined, `${protocol} exception model omits the ZDR header`)
+    const other = await postedHeaders(protocol, {
+      zdr: true,
+      model: ZDR_EXCLUDED_MODEL,
+      zdrOverrides: { [ZDR_COVERED_MODEL]: false },
+    })
+    assert.equal(other['x-cmd-zdr'], '1', `${protocol} other models keep the global ZDR header`)
+    const explicitTrue = await postedHeaders(protocol, {
+      zdr: true,
+      model: ZDR_COVERED_MODEL,
+      zdrOverrides: { [ZDR_COVERED_MODEL]: true },
+    })
+    assert.equal(explicitTrue['x-cmd-zdr'], '1', 'a true override keeps the global ZDR header')
+  }
+})
+
+test('zdr: false makes the per-model override table inert (issue #155)', async () => {
+  for (const protocol of ['cli', 'openai'] as const) {
+    const headers = await postedHeaders(protocol, {
+      zdr: false,
+      zdrOverrides: { [ZDR_COVERED_MODEL]: true, [ZDR_EXCLUDED_MODEL]: false },
+    })
+    assert.equal(headers['x-cmd-zdr'], undefined, 'overrides cannot enable ZDR on their own')
+  }
+})
+
+test('the ZDR 422 message distinguishes an exception model from a ZDR refusal (issue #155)', async () => {
+  async function refusalMessage(zdr: boolean, zdrOverrides?: Record<string, boolean>): Promise<string> {
+    const fetchImpl = (async () => new Response(
+      JSON.stringify({ error: { code: 'cmd_zdr_no_providers', message: 'no ZDR-capable upstream available' } }),
+      { status: 422 },
+    )) as unknown as typeof fetch
+    const adapter = makeAdapter({
+      fetchImpl,
+      options: () => ({
+        ...OPENAI_OPTIONS(),
+        zdr,
+        ...(zdrOverrides === undefined ? {} : { zdrOverrides }),
+      }),
+    })
+    try {
+      await collect(adapter.stream({
+        provider: 'commandcode',
+        model: ZDR_COVERED_MODEL,
+        messages: [userMessage('hello')],
+      }))
+    } catch (thrown) {
+      return (thrown as Error).message
+    }
+    assert.fail('expected a 422 refusal')
+  }
+  const enforced = await refusalMessage(true)
+  assert.match(enforced, /zero data retention is enforced/i)
+  assert.match(enforced, /zdrOverrides/)
+  assert.match(enforced, /at capacity/)
+  const exempt = await refusalMessage(true, { [ZDR_COVERED_MODEL]: false })
+  assert.match(exempt, /zdrOverrides/)
+  assert.match(exempt, /did not carry the ZDR header/)
+  assert.match(exempt, /关闭零数据保留/)
+  assert.doesNotMatch(exempt, /zero data retention is enforced/i)
+  const off = await refusalMessage(false)
+  assert.match(off, /zero data retention was not enabled/i)
+  assert.doesNotMatch(off, /zero data retention is enforced/i)
 })
 
 // ---------------------------------------------------------------------------

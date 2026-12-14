@@ -56,6 +56,10 @@ export type SettingsCommandCodeKey =
   | 'showSidebarQuotaHint'
   | 'zdr'
   | 'zdrHint'
+  | 'zdrOverridesTitle'
+  | 'zdrOverridesHint'
+  | 'zdrSupportedTag'
+  | 'zdrUnsupportedTag'
   | 'accountsTitle'
   | 'accountsHint'
   | 'accountAdd'
@@ -317,6 +321,10 @@ export const zh: Record<SettingsCommandCodeKey, string> = {
   showSidebarQuotaHint: '在侧边栏底部显示套餐与额度卡片，点击打开完整仪表盘；关闭时不在后台刷新用量。',
   zdr: '零数据保留（ZDR）',
   zdrHint: '仅使用不留存、不训练的上游；可用模型可能更少且价格通常更高。',
+  zdrOverridesTitle: 'ZDR 例外模型',
+  zdrOverridesHint: '仅 ZDR 开启时生效；选中的模型不使用 ZDR。',
+  zdrSupportedTag: '支持 ZDR',
+  zdrUnsupportedTag: '不支持 ZDR',
   accountsTitle: '账户',
   accountsHint: '可以添加多个账户：当前账户达到用量限额或密钥失效时，请求会自动切换到下一个。',
   accountAdd: '添加账户',
@@ -601,6 +609,10 @@ export const en: Record<SettingsCommandCodeKey, string> = {
   showSidebarQuotaHint: 'Show a plan and quota card at the bottom of the sidebar that opens the full dashboard; while off, nothing refreshes in the background.',
   zdr: 'Zero data retention (ZDR)',
   zdrHint: 'Use only upstreams that retain no data and do not train on requests; availability and pricing may differ.',
+  zdrOverridesTitle: 'ZDR exception models',
+  zdrOverridesHint: 'Only applies while ZDR is on; selected models don\'t use ZDR.',
+  zdrSupportedTag: 'Supports ZDR',
+  zdrUnsupportedTag: 'No ZDR',
   accountsTitle: 'Accounts',
   accountsHint: 'Add more accounts and requests switch to the next one when the current account hits its usage limit or its key stops working.',
   accountAdd: 'Add account',

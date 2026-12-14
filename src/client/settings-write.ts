@@ -36,7 +36,7 @@ export interface SettingsWriteResult {
 }
 
 export type SettingsWriteIntent =
-  | { kind: 'save'; ops: readonly SettingsPathOp[]; visibleModels?: readonly string[]; visibleModelsHidden?: readonly string[]; contextWindowOverrides?: Record<string, number>; modelNames?: Record<string, string>; key?: string }
+  | { kind: 'save'; ops: readonly SettingsPathOp[]; visibleModels?: readonly string[]; visibleModelsHidden?: readonly string[]; contextWindowOverrides?: Record<string, number>; modelNames?: Record<string, string>; zdrOverrides?: Record<string, boolean>; key?: string }
   | { kind: 'rename'; ref: string; label: string }
   | { kind: 'remove' | 'cleanup'; ref: string }
   | { kind: 'key'; target: string; value?: string }
@@ -125,6 +125,11 @@ export class SettingsWriter {
     // 基础层，而不是 unset 让组合配置的旧名称重新露出。
     if (owned.kind === 'save' && owned.modelNames !== undefined) {
       ops.push({ op: 'set', path: ['modelNames'], value: owned.modelNames })
+    }
+    // 按模型 ZDR 例外（issue #155）：整表一次写入；清空写 `{}` 以遮蔽组合
+    // 配置里的旧例外，而不是 unset 让它们重新露出、悄悄收回用户的隐私选择。
+    if (owned.kind === 'save' && owned.zdrOverrides !== undefined) {
+      ops.push({ op: 'set', path: ['zdrOverrides'], value: owned.zdrOverrides })
     }
     const baseline = new Map(ops.map(op => [op.path[0]!, structuredClone(fieldBaseline(snapshot, op.path[0]!))]))
     const defaultRef = (owned.kind === 'save' && owned.key !== undefined) || (owned.kind === 'key' && owned.target === 'default')

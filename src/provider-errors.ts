@@ -4,6 +4,7 @@ import { providerError } from './llm-error.ts'
 import { RETRY_MAX_DELAY_MS } from './accounts.ts'
 import { THROTTLED_CODE } from './transient-retry.ts'
 import { booleanValue, isRecord, numberValue, stringValue } from './wire-guards.ts'
+import type { ZdrMode } from './zdr.ts'
 
 /** Keep the two user-facing languages and error metadata together. */
 export function bilingual(code: string, en: string, zh: string, options?: LlmErrorOptions): LlmError {
@@ -344,6 +345,14 @@ export function generateHttpError(
   // 本次调用此前失败过的有界标识（目前只有 messages 的 `permission_error`）。
   // 只进入最终文案，不参与分类、重试预算与失败码，否则展示层会反过来改变行为。
   priorRejection?: string,
+  /**
+   * ZDR decision this request left with (issue #155): `'on'` sent the
+   * `x-cmd-zdr: 1` header, `'exempt'` omitted it for a `zdrOverrides` model,
+   * `'off'` is the global switch being off. Presentation only — the retry
+   * classification is unchanged. Undefined (a caller that does not know)
+   * keeps the legacy "enforced" wording.
+   */
+  zdrMode?: ZdrMode,
 ): LlmError {
   // Historically this diagnosis reads only a nested `error` envelope; root
   // fields still feed account rotation and the Go-plan fallback below.
@@ -443,18 +452,46 @@ export function generateHttpError(
     )
   }
   if (status === 422 && isZdrNoProviders(providerCode, providerDetail, errText)) {
-    // Zero data retention refused (the `zdr` connection option is on): either
-    // this model has no ZDR-capable upstream, or none had capacity at that
-    // moment. The code is matched shape-insensitively because the provider
-    // spells it both ways (`cmd_zdr_no_providers` in the JSON error body,
-    // `CMD_ZDR_NO_PROVIDERS` in plain-text ones, exactly as the official CLI's
-    // classifier reads it), and the CLI's own user guidance is to unset CMD_ZDR.
+    // Zero data retention refused: the code is matched shape-insensitively
+    // because the provider spells it both ways (`cmd_zdr_no_providers` in the
+    // JSON error body, `CMD_ZDR_NO_PROVIDERS` in plain-text ones, exactly as
+    // the official CLI's classifier reads it). The advice follows the request's
+    // own ZDR decision (issue #155): only a request that actually sent
+    // `x-cmd-zdr: 1` may say ZDR was enforced; a `zdrOverrides` exception did
+    // NOT send it, and the global switch may be off altogether.
+    if (zdrMode === 'exempt') {
+      return bilingual(
+        'PROVIDER_HTTP_ERROR',
+        `Command Code API error 422 (${detail}): zero data retention is disabled for this model by the`
+        + ' zdrOverrides exception, so this request did not carry the ZDR header — the provider still'
+        + ' reports no ZDR-capable upstream; that is an upstream routing condition, not your ZDR'
+        + ' setting. Remove this model from the ZDR exceptions to request ZDR again, or use another model',
+        'Command Code API 返回 422：该模型已被 zdrOverrides 关闭零数据保留（ZDR），本次请求并未携带 '
+        + 'ZDR 请求头——服务端仍报告没有可用的 ZDR 上游；这属于上游路由状态，而不是 ZDR 设置拒绝了'
+        + '请求。请将该模型移出 ZDR 例外，或改用其他模型',
+        { status: 422 },
+      )
+    }
+    if (zdrMode === 'off') {
+      return bilingual(
+        'PROVIDER_HTTP_ERROR',
+        `Command Code API error 422 (${detail}): zero data retention was not enabled for this request,`
+        + ' yet the provider reports no ZDR-capable upstream — an upstream routing condition, not the'
+        + ' ZDR setting rejecting the request',
+        'Command Code API 返回 422：本次请求并未开启零数据保留（ZDR），但服务端报告没有可用的 ZDR '
+        + '上游——这是上游的路由状态，不是 ZDR 设置拒绝了请求',
+        { status: 422 },
+      )
+    }
     return bilingual(
       'PROVIDER_HTTP_ERROR',
-      `Command Code API error 422 (${detail}): zero data retention is enforced but no ZDR-capable`
-      + ' upstream is available for this model — turn the ZDR setting off (or use another model)',
-      'Command Code API 返回 422：已开启零数据保留（ZDR），但该模型当前没有可用的 ZDR 上游——'
-      + '请关闭 ZDR 开关，或改用其他模型',
+      `Command Code API error 422 (${detail}): zero data retention is enforced, but no ZDR-capable`
+      + ' upstream is available for this model at the moment — the model may have no ZDR upstream, or'
+      + ' all of them are at capacity; turn the ZDR setting off, add this model to the ZDR exceptions'
+      + ' (zdrOverrides), or use another model',
+      'Command Code API 返回 422：已开启零数据保留（ZDR），但该模型此刻没有可用的 ZDR 上游——'
+      + '可能是该模型没有 ZDR 上游，或 ZDR 上游容量已用尽；请关闭 ZDR 开关、'
+      + '在「ZDR 例外模型」中排除该模型，或改用其他模型',
       { status: 422 },
     )
   }

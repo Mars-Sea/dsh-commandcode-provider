@@ -26,6 +26,7 @@ import { MAX_TIMEOUT_SECONDS } from './timeout-limits.ts'
 import { modelIsVisible } from './model-visibility.ts'
 import { disambiguatedModelNames, effectiveModelName } from './model-names.ts'
 import { effectiveContextWindow } from './context-window.ts'
+import { zdrModeFor } from './zdr.ts'
 import { applyMaxOutputTokens, omitOutputTokens, MAX_OUTPUT_TOKEN_LIMIT } from './output-budget.ts'
 import { readableErrorText } from './readable-error.ts'
 import { httpOrigin, transportFailureReason } from './transport-failure.ts'
@@ -1840,6 +1841,13 @@ export interface CommandCodeConnectionOptions {
    * 422 `cmd_zdr_no_providers`; never retry that request without the header.
    */
   zdr?: boolean
+  /**
+   * 按目录模型 id 的 ZDR 例外（issue #155）：`false` 让该模型在全局
+   * {@link zdr} 开启时不发 `x-cmd-zdr: 1`。`true` 或缺省沿用全局选择，且
+   * `zdr: false` 时整张表无效——ZDR 的开启只由全局开关决定。未设置＝每个
+   * 模型都与之前一样跟随 {@link zdr}。
+   */
+  zdrOverrides?: Readonly<Record<string, boolean>> | undefined
 }
 
 /**
@@ -2773,11 +2781,12 @@ async function connectGenerate(
   }
 
   let response: Response
-  // Enforce ZDR on every chat request when selected. The provider is the
+  // Enforce ZDR on every chat request when selected, except a model the user
+  // explicitly exempted via `zdrOverrides` (issue #155). The provider is the
   // routing authority: an unsupported model (or unavailable ZDR capacity)
   // fails with 422 rather than sending the prompt through a retaining upstream.
   // Never omit the header based on a client-side capability snapshot.
-  const zdr = connection.zdr === true
+  const zdr = zdrModeFor(connection, options.model) === 'on'
   const sharedHeaders = {
     'Content-Type': 'application/json',
     ...IDENTITY_ENCODING_HEADER,
@@ -4377,6 +4386,7 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
         }
         throw generateHttpError(
           attempt.status, attempt.errText, attempt.retryAfterMs, providerError, messagesPermissionRejection,
+          zdrModeFor(connection, options.model),
         )
       }
     } catch (error) {

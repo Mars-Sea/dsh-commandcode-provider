@@ -300,6 +300,30 @@ test('models schema round-trips the optional allowance field', () => {
   )
 })
 
+test('models schema round-trips the optional ZDR capability field (issue #155)', () => {
+  const parsed = modelsSchema.parse({
+    models: [
+      { id: 'deepseek/deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', tier: 'go', zdr: true },
+      { id: 'stepfun/Step-3.7-Flash', name: 'Step 3.7 Flash', zdr: false },
+    ],
+  })
+  assert.deepEqual(parsed, {
+    models: [
+      { id: 'deepseek/deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', tier: 'go', zdr: true },
+      { id: 'stepfun/Step-3.7-Flash', name: 'Step 3.7 Flash', zdr: false },
+    ],
+  })
+  // Optional for an older Host: absent stays absent; a present non-boolean is
+  // a contract violation rather than a silent drop.
+  assert.deepEqual(modelsSchema.parse({ models: [{ id: 'a', name: 'b' }] }), {
+    models: [{ id: 'a', name: 'b' }],
+  })
+  assert.throws(
+    () => modelsSchema.parse({ models: [{ id: 'a', name: 'b', zdr: 'yes' }] }),
+    /model\.zdr/,
+  )
+})
+
 test('models schema rejects a malformed catalog', () => {
   assert.throws(() => modelsSchema.parse({}), /models/)
   assert.throws(() => modelsSchema.parse({ models: 'two' }), /models/)

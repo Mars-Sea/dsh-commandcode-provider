@@ -89,6 +89,7 @@ const VALID_ADVANCED = {
   webSearch: staged(false),
   showSidebarQuota: staged(false),
   offloadSeenImagesForCache: staged(false),
+  zdrOverrides: [],
 }
 
 test('contextGroupInvalid: nothing staged → no heading warning', () => {
@@ -150,6 +151,10 @@ test('contextOverriddenCount: customized numeric fields plus one per dedicated r
 test('advancedOverriddenCount: counts only the customized drafts', () => {
   assert.equal(advancedOverriddenCount(VALID_ADVANCED), 0)
   assert.equal(advancedOverriddenCount({ ...VALID_ADVANCED, zdr: draft({ overridden: true }) }), 1)
+})
+
+test('advancedOverriddenCount: each ZDR exception model counts as a customized row', () => {
+  assert.equal(advancedOverriddenCount({ ...VALID_ADVANCED, zdrOverrides: ['vendor/fast', 'vendor/quick'] }), 2)
 })
 
 test('stagedSwitch: an unset draft reads as the default, otherwise the staged text', () => {

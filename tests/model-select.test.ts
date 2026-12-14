@@ -75,6 +75,25 @@ test('passes a per-model allowance through to the row', () => {
   assert.deepEqual(stale.at(-1), { value: 'retired/model', label: 'retired/model', stale: true })
 })
 
+test('passes the per-model ZDR capability through to the settings row (issue #155)', () => {
+  const catalog = [
+    { id: 'deepseek/deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', zdr: true },
+    { id: 'stepfun/Step-3.7-Flash', name: 'Step 3.7 Flash', zdr: false },
+    { id: 'some-future-model', name: 'Some Future Model' },
+  ]
+  assert.deepEqual(buildModelSelectOptions(catalog, []), [
+    { value: 'deepseek/deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash', stale: false, zdr: true },
+    { value: 'stepfun/Step-3.7-Flash', label: 'Step 3.7 Flash', stale: false, zdr: false },
+    { value: 'some-future-model', label: 'Some Future Model', stale: false },
+  ])
+  // A stale id is no longer in the catalog, so it carries no capability claim.
+  assert.deepEqual(buildModelSelectOptions(catalog, ['retired/model']).at(-1), {
+    value: 'retired/model',
+    label: 'retired/model',
+    stale: true,
+  })
+})
+
 test('appends selected ids the catalog no longer carries as stale', () => {  const options = buildModelSelectOptions(CATALOG, ['deepseek/deepseek-v4-pro', 'retired/model'])
   assert.deepEqual(options, [
     { value: 'deepseek/deepseek-v4-pro', label: 'DeepSeek V4 Pro', stale: false },

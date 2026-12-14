@@ -298,10 +298,17 @@ export interface CommandCodeCatalogModel {
    *
    * Deliberately a plain number and not the `{ go, goat, pro }` map: the bracket is
    * a Host decision that already depends on facts the browser does not hold, and
-   * shipping both figures would invite a second, divergent rule here. Note this
-   * is dollars per MONTH, unlike every rate in `CommandCodePriceTable`.
-   */
+  * shipping both figures would invite a second, divergent rule here. Note this
+  * is dollars per MONTH, unlike every rate in `CommandCodePriceTable`.
+  */
   allowance?: number
+  /**
+   * Whether the maintained snapshot lists a ZDR-capable upstream for this
+   * model (issue #155). The settings page's ZDR exception picker uses it to
+   * label each choice 支持 ZDR / 不支持 ZDR. Optional because an older Host
+   * predates it; informational only — the server remains the routing authority.
+   */
+  zdr?: boolean
 }
 
 /** The model-catalog Remote result: the full catalog, sorted for picking. */
@@ -321,6 +328,7 @@ const {
   record: catalogRecord,
   stringField: catalogString,
   numberField: catalogNumber,
+  booleanField: catalogBoolean,
 } = makeBoundaryValidator('commandcode/models result:')
 
 /** Parse one untrusted boundary value into a {@link CommandCodeCatalogModel}. */
@@ -339,6 +347,11 @@ function parseCatalogModel(value: unknown): CommandCodeCatalogModel {
   // sends a non-number has broken the contract.
   if (source.allowance !== undefined) {
     model.allowance = catalogNumber(source, 'allowance', 'model.allowance')
+  }
+  // A boolean capability fact from the snapshot (issue #155); optional for an
+  // older Host, but a present non-boolean breaks the contract.
+  if (source.zdr !== undefined) {
+    model.zdr = catalogBoolean(source, 'zdr', 'model.zdr')
   }
   return model
 }

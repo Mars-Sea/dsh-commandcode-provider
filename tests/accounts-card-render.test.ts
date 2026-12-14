@@ -61,6 +61,7 @@ function makeState(overrides: Partial<SettingsPageState> = {}): SettingsPageStat
     webSearch: stagedField(),
     showSidebarQuota: stagedField(),
     zdr: stagedField(),
+    zdrOverrides: [],
     sidebarQuota: false,
     activeAccount: '',
     accounts: [],
@@ -457,6 +458,7 @@ function makePageProps(current: () => SettingsPageState): ComponentProps<typeof 
     hideAllVisibleModels: () => {},
     editContextWindowOverrides: () => {},
     editModelNames: () => {},
+    editZdrOverrides: () => {},
   }
 }
 
@@ -579,13 +581,25 @@ test('方案 A 设置页直接复用原生分组与按需底栏，不挂载顶�
     'API 地址与三个网络参数只撤下 UI，不应再挂控件',
   )
 
-  // 高级设置只保留四个开关，顺序与需求一致：ZDR → 联网搜索 → 侧边栏额度 → 图片缓存。
+  // 高级设置保留四个开关，顺序与需求一致：ZDR → 联网搜索 → 侧边栏额度 → 图片缓存。
+  // ZDR 下面是例外模型多选（issue #155）。
   const advancedBody = root.root.find((node) => node.props.id === 'cc-group-advanced-body')
   assert.deepEqual(
     advancedBody.findAll((node) => node.type === 'button' && node.props.role === 'switch').map((node) => node.props['aria-label']),
     ['zdr', 'webSearch', 'showSidebarQuota', 'offloadSeenImagesForCache'],
   )
-  assert.equal(advancedBody.findAll((node) => node.type === 'input').length, 0, '高级设置里不应再有文本/数字输入')
+  assert.equal(
+    advancedBody.findAll((node) => node.type === 'button' && node.props.id === 'cc-zdr-overrides').length,
+    1,
+    '高级设置必须有 ZDR 例外模型选择器',
+  )
+  // 旧的连接字段（API 地址、超时）仍不在这里；唯一允许的 input 是模型多选
+  // 自己的搜索框。
+  assert.ok(
+    advancedBody.findAll((node) => node.type === 'input')
+      .every((node) => node.props['data-cc-search-input'] === true),
+    '高级设置里不应再有旧的文本/数字输入',
+  )
 
   // 无未保存改动时不渲染底部保存栏，也没有旧版顶部 StatusStrip。
   assert.equal(root.root.findAll((node) => node.props.className === 'cc-saveFooter').length, 0)
@@ -726,12 +740,20 @@ test('自定义显示范围：搜索框由弹层承载，输入可见、可清�
   const searchInput = () => root.root.findAll((n) => n.props['data-cc-search-input'] === true)[0]
   assert.ok(searchInput(), '弹层里必须有一个受控搜索框')
   assert.equal(searchInput()!.props.value, '')
+  assert.equal(
+    root.root.findAll((n) => n.props['data-cc-search-clear'] === true).length,
+    0,
+    '空搜索不显示清除按钮：输入框右侧的 X 不该被误认成弹窗关闭按钮',
+  )
   act(() => { searchInput()!.props.onChange({ target: { value: 'glm' } }) })
   assert.equal(searchInput()!.props.value, 'glm', '输入的文字必须回显在框里')
   // 没有匹配时由弹层的空态行说明，而不是渲染我们自己的空行。
   assert.equal(root.root.findAll((n) => n.props['data-cc-search-empty'] === true).length, 1)
 
-  act(() => { root.root.findAll((n) => n.props['data-cc-search-clear'] === true)[0]!.props.onClick() })
+  const clearButton = root.root.findAll((n) => n.props['data-cc-search-clear'] === true)[0]
+  assert.ok(clearButton, '有搜索内容时才显示清除按钮')
+  assert.equal(clearButton.props['aria-label'], 'modelSearchClear')
+  act(() => { clearButton.props.onClick() })
   assert.equal(searchInput()!.props.value, '', '清除按钮必须真的清空搜索词')
 
   // 选中一个模型后，搜索词跟着归零，下一次挑选不用先手动删字。
@@ -742,6 +764,52 @@ test('自定义显示范围：搜索框由弹层承载，输入可见、可清�
   act(() => { row!.props.onClick() })
   assert.deepEqual(picked, [['a', 'c']], '点行是把该项从选择里移除')
   assert.equal(searchInput()!.props.value, '', '选中后搜索词必须自动清空')
+  act(() => { root.unmount() })
+})
+
+test('ZDR 例外模型：选项标注是否支持 ZDR，多选把选中的模型 id 交给控制器（issue #155）', () => {
+  const picked: string[][] = []
+  const state = () => makeState({
+    catalogModels: [
+      { id: 'a', name: 'A', zdr: true },
+      { id: 'b', name: 'B', zdr: false },
+    ],
+    zdrOverrides: ['a'],
+  })
+  const props = { ...makePageProps(state), editZdrOverrides: (ids: string[]) => { picked.push(ids) } }
+  let root!: ReactTestRenderer
+  act(() => { root = create(createElement(CommandCodeSettingsPage, props)) })
+  const anchor = root.root.findAll((node) => node.type === 'button' && node.props.id === 'cc-zdr-overrides')[0]
+  assert.ok(anchor, 'ZDR 例外模型下拉必须挂在固定 id 上')
+  // The stub Menu renders its rows regardless of `open`; scope the search to
+  // THIS dropdown's menu so another model editor's row is not clicked.
+  let menu = anchor.parent
+  while (menu !== null && menu.props['data-cc-menu'] !== true) menu = menu.parent
+  assert.ok(menu, 'ZDR 例外模型选择器必须被 Menu 包住')
+  act(() => { anchor.props.onClick() })
+  const rows = menu.findAll((node) => node.props['data-cc-menu-item'] === true)
+  const rowA = rows.find((node) => textOf(node.props.children).includes('A'))
+  const rowB = rows.find((node) => textOf(node.props.children).includes('B'))
+  assert.ok(rowA, '例外模型下拉必须列出目录模型')
+  assert.ok(rowB, '例外模型下拉必须列出目录模型')
+  assert.ok(textOf(rowA.props.children).includes('zdrSupportedTag'), '支持 ZDR 的模型要带标记')
+  assert.ok(textOf(rowB.props.children).includes('zdrUnsupportedTag'), '不支持 ZDR 的模型要带标记')
+  act(() => { rowB.props.onClick() })
+  assert.deepEqual(picked, [['a', 'b']], '点第二项后应把完整的例外集合交给 editZdrOverrides')
+  assert.equal(
+    menu.findAll((node) => node.props['data-cc-search-input'] === true)[0]?.props.value,
+    '',
+    '选中后搜索词应自动清空',
+  )
+  // Only the ZDR exception picker opts into the capability labels; the same
+  // model list elsewhere on the page stays unlabelled.
+  const visibleAnchor = root.root.findAll((node) => node.type === 'button' && node.props.id === 'cc-visible-models')[0]
+  let visibleMenu = visibleAnchor!.parent
+  while (visibleMenu !== null && visibleMenu.props['data-cc-menu'] !== true) visibleMenu = visibleMenu.parent
+  assert.ok(visibleMenu)
+  const visibleRows = visibleMenu.findAll((node) => node.props['data-cc-menu-item'] === true)
+  assert.ok(visibleRows.some((node) => textOf(node.props.children).includes('A')))
+  assert.ok(visibleRows.every((node) => !textOf(node.props.children).includes('zdrSupportedTag')))
   act(() => { root.unmount() })
 })
 

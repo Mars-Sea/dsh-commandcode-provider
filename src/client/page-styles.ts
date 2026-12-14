@@ -106,6 +106,12 @@ export const PAGE_CSS = `
 .cc-groupToggleMeta{display:inline-flex;align-items:center;gap:8px;margin-left:auto;flex-shrink:0;font-size:11px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary)}
 .cc-batchAction{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:500;color:var(--dsw-alias-label-secondary)}
 .cc-checkName{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* The shared Menu draws its search clear control as a bare top-right X, which
+ * reads like a dialog close button. The caller only passes clearLabel while a
+ * query exists; show that localized label as text and drop the icon. */
+.cc-modelMenu [data-search-field]>button{width:auto;padding:0 6px;font:inherit;font-size:12px;line-height:24px;white-space:nowrap}
+.cc-modelMenu [data-search-field]>button>svg{display:none}
+.cc-modelMenu [data-search-field]>button::after{content:attr(aria-label)}
 /* Sub-blocks inside one group (2026-11-15 layout pass): the group body itself
  * stays flush, so a block that starts a new sub-topic carries one 24px lift —
  * visibility rows, the default budget fields, then each per-model table.

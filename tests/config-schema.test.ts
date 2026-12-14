@@ -146,3 +146,20 @@ test('协议覆盖只接受四个枚举值，auto 与程序化非法值都不写
   assert.equal(resolveAdapterOptions({ protocol: 'anthropic' as never }).protocol, undefined)
 })
 
+test('按模型 ZDR 例外是布尔表，默认未设置，程序化非法条目被清洗（issue #155）', () => {
+  const parsed = unwrapVolatileConfig(Config({ zdr: true, zdrOverrides: { 'vendor/fast': false, 'vendor/slow': true } }))
+  assert.deepEqual(parsed.zdrOverrides, { 'vendor/fast': false, 'vendor/slow': true })
+  assert.equal(parsed.zdr, true)
+  // 默认空表 = 与之前完全一致：解析结果里没有这个字段。
+  assert.equal(resolveAdapterOptions(unwrapVolatileConfig(Config({}))).zdrOverrides, undefined)
+  assert.equal(resolveAdapterOptions(unwrapVolatileConfig(Config({ zdr: true }))).zdrOverrides, undefined)
+  for (const value of [{ m: 'false' }, { m: 1 }, ['m']]) {
+    assert.throws(() => Config({ zdrOverrides: value as never }))
+  }
+  // 绕过 schema 的程序化构造：只留非空 id 的布尔条目，空表读为未设置。
+  const dirty = {
+    zdrOverrides: { fast: false, slow: true, bad: 'no', empty: 1, '': true },
+  } as unknown as Config
+  assert.deepEqual(resolveAdapterOptions(dirty).zdrOverrides, { fast: false, slow: true })
+  assert.equal(resolveAdapterOptions({ zdrOverrides: { bad: 'x', '': false } } as unknown as Config).zdrOverrides, undefined)
+})

@@ -539,6 +539,7 @@ function applyClientSurfaces(
     hideAllVisibleModels: () => controller.hideAllVisibleModels(),
     editContextWindowOverrides: (next: Record<string, string>) => controller.editContextWindowOverrides(next),
     editModelNames: (next: Record<string, string>) => controller.editModelNames(next),
+    editZdrOverrides: (ids: string[]) => controller.editZdrOverrides(ids),
   })
 
   ctx.slots.inject('settings.section', () => ctx.slots.register({

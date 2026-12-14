@@ -208,6 +208,13 @@ interface CommandCodeConnectionOptions {
    * 422 `cmd_zdr_no_providers`; never retry that request without the header.
    */
   zdr?: boolean;
+  /**
+   * 按目录模型 id 的 ZDR 例外（issue #155）：`false` 让该模型在全局
+   * {@link zdr} 开启时不发 `x-cmd-zdr: 1`。`true` 或缺省沿用全局选择，且
+   * `zdr: false` 时整张表无效——ZDR 的开启只由全局开关决定。未设置＝每个
+   * 模型都与之前一样跟随 {@link zdr}。
+   */
+  zdrOverrides?: Readonly<Record<string, boolean>> | undefined;
 }
 /**
  * Resolve the durable attachment service, or undefined when the host does not
@@ -1580,6 +1587,13 @@ interface CommandCodeCatalogModel {
    * is dollars per MONTH, unlike every rate in `CommandCodePriceTable`.
    */
   allowance?: number;
+  /**
+   * Whether the maintained snapshot lists a ZDR-capable upstream for this
+   * model (issue #155). The settings page's ZDR exception picker uses it to
+   * label each choice 支持 ZDR / 不支持 ZDR. Optional because an older Host
+   * predates it; informational only — the server remains the routing authority.
+   */
+  zdr?: boolean;
 }
 /** The model-catalog Remote result: the full catalog, sorted for picking. */
 interface CommandCodeCatalog {
@@ -2646,6 +2660,15 @@ interface Config {
    * (the real per-request price shows in Command Code's Studio).
    */
   zdr?: boolean;
+  /**
+   * 按目录模型 id 覆盖 ZDR（issue #155）：`false` 让该模型在全局 {@link zdr}
+   * 开启时不发 `x-cmd-zdr: 1`（设置页里的「ZDR 例外模型」）；`true` 或缺省沿用
+   * 全局选择。整张表只在全局开启时生效：`zdr: false` 时无效（全部放开），
+   * 且 `true` 不会单独开启 ZDR——开启始终是全局 opt-in。默认空表＝行为与
+   * 之前完全一致。命中例外的模型不受 ZDR 保护；设置页的「ZDR 例外模型」
+   * 选择器会给每个选项标注它是否支持 ZDR。
+   */
+  zdrOverrides?: Record<string, boolean>;
   /**
    * Language override for the `/commandcode` Host-side command's user-facing
    * copy. Host commands cannot read the client's `ctx.locale`, so this is the

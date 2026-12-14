@@ -999,6 +999,28 @@ test('loads the model catalog through the api models seam', async () => {
   assert.equal(controller.state().catalogFailed, false)
 })
 
+test('catalog rows keep the optional ZDR capability label; malformed flags drop (issue #155)', async () => {
+  const api = makeApi({
+    models: async () => ({
+      ok: true as const,
+      value: {
+        models: [
+          { id: 'a', name: 'A', zdr: true },
+          { id: 'b', name: 'B', zdr: false },
+          { id: 'c', name: 'C', zdr: 'yes' },
+        ],
+      },
+    }),
+  })
+  const { controller } = makeController({ api })
+  await flush()
+  assert.deepEqual(controller.state().catalogModels, [
+    { id: 'a', name: 'A', zdr: true },
+    { id: 'b', name: 'B', zdr: false },
+    { id: 'c', name: 'C' },
+  ])
+})
+
 test('the catalog keeps entries without a tier (older Hosts) and drops malformed ones', async () => {
   const api = makeApi({
     models: async () => ({
@@ -1468,6 +1490,61 @@ test('stored custom names render as clean rows; discard clears a staged map', ()
   controller.discard()
   assert.deepEqual(controller.state().modelNames, [{ model: 'm', text: 'Name' }])
   assert.equal(controller.state().dirty, false)
+})
+
+test('per-model ZDR exceptions stage, save and clear as one map (issue #155)', async () => {
+  const scope = makeScope({})
+  const { controller } = makeController({ scope })
+  assert.deepEqual(controller.state().zdrOverrides, [])
+  controller.editZdrOverrides([
+    'deepseek/deepseek-v4.1-flash-fast',
+    'deepseek/deepseek-v4.1-flash-fast',
+    '',
+  ])
+  assert.deepEqual(controller.state().zdrOverrides, ['deepseek/deepseek-v4.1-flash-fast'])
+  assert.equal(controller.state().dirty, true)
+  await controller.save()
+  assert.deepEqual(scope.state.value.zdrOverrides, { 'deepseek/deepseek-v4.1-flash-fast': false })
+  assert.equal(controller.state().dirty, false)
+  // The confirmed draft is dropped, so the list now projects the stored map.
+  assert.deepEqual(controller.state().zdrOverrides, ['deepseek/deepseek-v4.1-flash-fast'])
+
+  // Clearing the exception list writes an explicit empty map: the user layer
+  // shadows a composition base instead of unsetting back into it.
+  controller.editZdrOverrides([])
+  assert.equal(controller.state().dirty, true)
+  await controller.save()
+  assert.deepEqual(scope.state.value.zdrOverrides, {})
+  assert.deepEqual(controller.state().zdrOverrides, [])
+})
+
+test('stored ZDR overrides list only false entries; true entries are inert and not dirty', () => {
+  const scope = makeScope({
+    value: { zdrOverrides: { fast: false, slow: true, bad: 'no', '': false } },
+    user: { zdrOverrides: { fast: false, slow: true, bad: 'no', '': false } },
+  })
+  const { controller } = makeController({ scope })
+  assert.deepEqual(controller.state().zdrOverrides, ['fast'])
+  assert.equal(controller.state().dirty, false)
+  controller.editZdrOverrides(['fast'])
+  assert.equal(controller.state().dirty, false)
+  controller.editZdrOverrides(['fast', 'slow'])
+  assert.equal(controller.state().dirty, true)
+  controller.discard()
+  assert.deepEqual(controller.state().zdrOverrides, ['fast'])
+  assert.equal(controller.state().dirty, false)
+})
+
+test('a ZDR exception staged without touching the zdr toggle still saves', async () => {
+  const scope = makeScope({
+    value: { zdr: true, zdrOverrides: { fast: false } },
+    user: { zdr: true, zdrOverrides: { fast: false } },
+  })
+  const { controller } = makeController({ scope })
+  controller.editZdrOverrides(['slow'])
+  await controller.save()
+  assert.deepEqual(scope.state.value.zdrOverrides, { slow: false })
+  assert.equal(scope.state.value.zdr, true)
 })
 
 test('compact shorthand is case-insensitive and still bounds-checked', async () => {

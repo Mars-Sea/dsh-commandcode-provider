@@ -36,10 +36,12 @@ export interface SelectableModel {
   id: string
   name: string
   /**
-   * Per-model monthly allowance in USD, already resolved by the Host. Passed
-   * through untouched: this module renders it, it does not interpret it.
-   */
+  * Per-model monthly allowance in USD, already resolved by the Host. Passed
+  * through untouched: this module renders it, it does not interpret it.
+  */
   allowance?: number
+  /** Whether the Host snapshot lists a ZDR-capable upstream (issue #155). */
+  zdr?: boolean
 }
 
 /** One dropdown row: a live catalog model or a stale selection. */
@@ -52,8 +54,10 @@ export interface ModelSelectOption {
   /**
    * Per-model monthly allowance in USD. Only live catalog rows can carry one —
    * a stale id is no longer priced by the page, so there is nothing to show.
-   */
+  */
   allowance?: number
+  /** ZDR capability carried through for the settings exception picker. */
+  zdr?: boolean
 }
 
 /** One dropdown section: a plan-tier heading plus its rows. */
@@ -98,6 +102,7 @@ export function buildModelSelectOptions(
       label: model.name,
       stale: false,
       ...(model.allowance === undefined ? {} : { allowance: model.allowance }),
+      ...(model.zdr === undefined ? {} : { zdr: model.zdr }),
     }))
   // Dedupe defensively (order-preserving): hand-edited settings can repeat
   // or blank an id, and duplicate Menu ids would confuse selection state.

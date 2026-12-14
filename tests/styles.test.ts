@@ -396,6 +396,18 @@ test('PAGE_CSS: the settings switch takes its box from the primitive, never from
   assert.deepEqual(boxed.map((rule) => rule.selector), [])
 })
 
+test('PAGE_CSS: the model menu clear control reads as text, not a dialog-close X', () => {
+  // The shared Menu renders an X for search.clearLabel. The model dropdowns
+  // show the localized clear label as text instead (and pass clearLabel only
+  // while a query exists), so its purpose cannot be mistaken for closing.
+  const after = PAGE_RULES.find((rule) => rule.selector === '.cc-modelMenu [data-search-field]>button::after')
+  assert.ok(after, 'the clear control needs a text pseudo-element rule')
+  assert.match(after.body, /content:attr\(aria-label\)/)
+  const icon = PAGE_RULES.find((rule) => rule.selector === '.cc-modelMenu [data-search-field]>button>svg')
+  assert.ok(icon, 'the primitive\'s clear X icon must be hidden')
+  assert.match(icon.body, /display:none/)
+})
+
 const PANEL_RULES = parseRules(PANEL_CSS)
 
 test('PANEL_CSS: sidebar footer hover stays inside the fine-pointer block and press scale resets under reduced motion', () => {

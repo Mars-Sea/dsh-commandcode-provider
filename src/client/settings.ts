@@ -4,6 +4,7 @@
 import { MIN_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS } from '../timeout-limits.ts'
 import { modelIsVisible, readVisibility } from '../model-visibility.ts'
 import { readModelNames } from '../model-names.ts'
+import { zdrExemptModels } from '../zdr.ts'
 import { CONTEXT_WINDOW_MAX, CONTEXT_WINDOW_MIN, isValidContextWindow, readContextWindowOverrides } from '../context-window.ts'
 import { MAX_OUTPUT_TOKEN_LIMIT, OMIT_OUTPUT_TOKENS, isValidMaxOutputTokens } from '../output-budget.ts'
 import type { SettingsMutationReport, SettingsPathOp } from './settings-scope.ts'
@@ -140,9 +141,15 @@ export interface CatalogModelOption {
    * Per-model MONTHLY allowance in USD, already resolved Host-side against the
    * account pool's highest plan (Go, GOAT and Pro publish one). Undefined for
    * plans without an allowance, for models the page has no row for, and for
-   * older Hosts — the row then shows no allowance instead of a guess.
-   */
+  * older Hosts — the row then shows no allowance instead of a guess.
+  */
   allowance?: number
+  /**
+   * Whether the Host's maintained snapshot lists a ZDR-capable upstream for
+   * this model (issue #155). The ZDR exception picker labels each option
+   * 支持 ZDR / 不支持 ZDR from this; absent on an older Host — no label.
+   */
+  zdr?: boolean
 }
 
 /** The page's full state face, projected from the scope + drafts + credential. */
@@ -186,6 +193,11 @@ export interface SettingsPageState {
   showSidebarQuota: StagedField
   /** zdr draft; `''` = "inherit the default" (off — ZDR is opt-in). */
   zdr: StagedField
+  /**
+   * 按模型 ZDR 例外（issue #155）：`zdrOverrides[id] === false` 的目录模型 id。
+   * 全局 `zdr` 开启时，这些模型的请求不带 `x-cmd-zdr: 1`；草稿优先于已存值。
+   */
+  zdrOverrides: string[]
   /**
    * Whether the STORED document turns the sidebar quota card on
    * (`showSidebarQuota === true`). Deliberately NOT the staged draft above: the
@@ -490,6 +502,8 @@ export class CommandCodeSettingsController {
   private contextWindowOverridesDraft: Record<string, string> | undefined = undefined
   /** Staged per-model display names as raw text (undefined = no draft, issue #121). */
   private modelNamesDraft: Record<string, string> | undefined = undefined
+  /** Staged per-model ZDR exception ids (undefined = no draft, issue #155). */
+  private zdrOverridesDraft: string[] | undefined = undefined
   private catalogModels: CatalogModelOption[] = []
   private catalogFailed = false
   private saving = false
@@ -523,6 +537,7 @@ export class CommandCodeSettingsController {
     this.staged.clear()
     this.visibleModelsDraft = undefined
     this.contextWindowOverridesDraft = undefined
+    this.zdrOverridesDraft = undefined
     for (const dispose of this.disposers) dispose()
     this.disposers.length = 0
     this.listeners.clear()
@@ -579,6 +594,7 @@ export class CommandCodeSettingsController {
       webSearch: this.field('webSearch'),
       showSidebarQuota: this.field('showSidebarQuota'),
       zdr: this.field('zdr'),
+      zdrOverrides: this.effectiveZdrOverrides(),
       sidebarQuota: this.sectionValue('showSidebarQuota') === true,
       activeAccount: typeof active === 'string' ? active : '',
       accounts,
@@ -597,7 +613,8 @@ export class CommandCodeSettingsController {
       modelNames: this.effectiveModelNames(),
       catalogModels: this.catalogModels,
       catalogFailed: this.catalogFailed,
-      dirty: plan.length > 0 || this.visibleModelsDirty() || this.contextWindowOverridesDirty() || this.modelNamesDirty(),
+      dirty: plan.length > 0 || this.visibleModelsDirty() || this.contextWindowOverridesDirty()
+        || this.modelNamesDirty() || this.zdrOverridesDirty(),
       invalid: plan.some((item) => item.change === undefined)
         || this.effectiveContextWindowOverrides().some((row) => row.invalid),
       saving: this.saving,
@@ -648,11 +665,13 @@ export class CommandCodeSettingsController {
   /** Discard every staged edit. */
   discard(): void {
     if (this.staged.size === 0 && this.visibleModelsDraft === undefined
-      && this.contextWindowOverridesDraft === undefined && this.modelNamesDraft === undefined && !this.failed) return
+      && this.contextWindowOverridesDraft === undefined && this.modelNamesDraft === undefined
+      && this.zdrOverridesDraft === undefined && !this.failed) return
     this.staged.clear()
     this.visibleModelsDraft = undefined
     this.contextWindowOverridesDraft = undefined
     this.modelNamesDraft = undefined
+    this.zdrOverridesDraft = undefined
     this.failed = false
     this.saveResult = undefined
     this.publish()
@@ -677,15 +696,17 @@ export class CommandCodeSettingsController {
     const submittedVisible = this.visibleModelsDraft
     const submittedContextOverrides = this.contextWindowOverridesDraft
     const submittedModelNames = this.modelNamesDraft
+    const submittedZdrOverrides = this.zdrOverridesDraft
     const plan = this.plan()
     const visibleDirty = this.visibleModelsDirty()
     const contextOverrides = this.parsedContextWindowOverrides()
     const contextOverridesDirty = this.contextWindowOverridesDirty()
     const modelNames = this.parsedModelNames()
     const modelNamesDirty = this.modelNamesDirty()
+    const zdrOverridesDirty = this.zdrOverridesDirty()
     // 一个无法解析的按模型覆盖行与越界的普通字段一样整体阻止本次保存，
     // 而不是把其余字段写下去、留下这行草稿。
-    if ((plan.length === 0 && !visibleDirty && !contextOverridesDirty && !modelNamesDirty)
+    if ((plan.length === 0 && !visibleDirty && !contextOverridesDirty && !modelNamesDirty && !zdrOverridesDirty)
       || plan.some(item => item.change === undefined) || contextOverrides.invalid) return
     const ops = plan.flatMap(item => typeof item.change === 'object' ? [item.change] : [])
     const key = plan.find(item => item.field === 'apiKey')?.change
@@ -697,6 +718,7 @@ export class CommandCodeSettingsController {
       ...(visibleDirty ? { visibleModels: submittedVisible ?? [], ...(submittedVisible === null ? { visibleModelsHidden: this.catalogModels.map((model) => model.id) } : {}) } : {}),
       ...(contextOverridesDirty ? { contextWindowOverrides: contextOverrides.values } : {}),
       ...(modelNamesDirty ? { modelNames } : {}),
+      ...(zdrOverridesDirty ? { zdrOverrides: this.parsedZdrOverrides() } : {}),
       ...(typeof key === 'string' ? { key } : {}),
     })
     this.publish()
@@ -715,6 +737,7 @@ export class CommandCodeSettingsController {
     if ((outcome.config === 'confirmed' || writeCompleted(outcome)) && this.visibleModelsDraft === submittedVisible) this.visibleModelsDraft = undefined
     if ((outcome.config === 'confirmed' || writeCompleted(outcome)) && this.contextWindowOverridesDraft === submittedContextOverrides) this.contextWindowOverridesDraft = undefined
     if ((outcome.config === 'confirmed' || writeCompleted(outcome)) && this.modelNamesDraft === submittedModelNames) this.modelNamesDraft = undefined
+    if ((outcome.config === 'confirmed' || writeCompleted(outcome)) && this.zdrOverridesDraft === submittedZdrOverrides) this.zdrOverridesDraft = undefined
     this.publish()
     return outcome
   }
@@ -780,6 +803,42 @@ export class CommandCodeSettingsController {
     this.failed = false
     this.saveResult = undefined
     this.publish()
+  }
+
+  /**
+   * Stage the whole per-model ZDR exception set (issue #155): the catalog ids
+   * whose requests omit the ZDR header while the global `zdr` switch is on.
+   * Saved as one whole-table `zdrOverrides` map (`id → false`), like the other
+   * per-model maps; an empty set is written as `{}` so a composition base
+   * cannot re-expose old exceptions.
+   */
+  editZdrOverrides(next: readonly string[]): void {
+    this.zdrOverridesDraft = [...new Set(next.filter((id) => typeof id === 'string' && id !== ''))]
+    this.failed = false
+    this.saveResult = undefined
+    this.publish()
+  }
+
+  /** The stored exception ids (`zdrOverrides[id] === false`), cleaned. */
+  private storedZdrOverrides(): string[] {
+    return zdrExemptModels(this.sectionValue('zdrOverrides'))
+  }
+
+  /** Effective exceptions: the staged draft or the stored list. */
+  private effectiveZdrOverrides(): string[] {
+    return this.zdrOverridesDraft ?? this.storedZdrOverrides()
+  }
+
+  /** The whole-table value for the write: every selected id mapped to false. */
+  private parsedZdrOverrides(): Record<string, boolean> {
+    return Object.fromEntries(this.effectiveZdrOverrides().map((model) => [model, false]))
+  }
+
+  private zdrOverridesDirty(): boolean {
+    if (this.zdrOverridesDraft === undefined) return false
+    const stored = new Set(this.storedZdrOverrides())
+    const ids = this.effectiveZdrOverrides()
+    return ids.length !== stored.size || ids.some((id) => !stored.has(id))
   }
 
   /** The stored names, already cleaned by the shared rule. */
@@ -1021,6 +1080,7 @@ export class CommandCodeSettingsController {
             ...(typeof entry.allowance === 'number' && Number.isFinite(entry.allowance)
               ? { allowance: entry.allowance }
               : {}),
+            ...(typeof entry.zdr === 'boolean' ? { zdr: entry.zdr } : {}),
           })
         }
         this.catalogModels = shaped

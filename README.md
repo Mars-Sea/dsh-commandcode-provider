@@ -38,7 +38,7 @@ Unofficial [DeepSeek Harness](https://deepseek-harness.github.io/deepseek-harnes
 - **Session and turn cost estimates** — published-rate estimates (`≈`) beside the composer token counter and in completed turn footers, priced per request from durable session history.
 - **Model analysis** — tokens, estimated cost, response timing and failures by session or date range. [Scope](docs/模型成本与性能分析.md).
 - **Web search** — the dsh `web_search` tool is served by Command Code (`/v1/web-search`) with the same key and endpoint as chat.
-- **Zero data retention** — optional ZDR routing (`x-cmd-zdr: 1`), off by default.
+- **Zero data retention** — optional ZDR routing (`x-cmd-zdr: 1`), off by default; per-model exception list.
 - **Context & output limits** — override the metered context window globally or per model, and cap or omit the per-turn `max_tokens`.
 - **Reasoning effort & images** — effort levels in the picker; Vision models accept images.
 - **Terminal UI** — the same install serves a [dsh-TUI](#terminal-ui-dsh-tui) profile with its own `/settings` → Command Code page.
@@ -201,6 +201,8 @@ llm-commandcode:
   # offloadSeenImagesForCache: true     # opt in to CLI cache mitigation
   showSidebarQuota: true                 # optional: sidebar plans & quota card (default off)
   zdr: true                              # optional: zero-data-retention upstreams only (default off)
+  # zdrOverrides:                        # optional: per-model ZDR exceptions; only used while zdr is on
+  #   deepseek/deepseek-v4.1-flash-fast: false
   # contextWindow: 131072                # optional: custom context length for every model
   # contextWindowOverrides:              # optional: per-model context lengths; wins over contextWindow
   #   deepseek/deepseek-v4-pro: 65536
@@ -235,8 +237,9 @@ Command Code can serve a request only through upstreams that retain no prompts o
 
 **Off by default.** Turn it on with the *"Zero data retention (ZDR)"* toggle (`zdr`) in the Privacy & security card, or in your profile config.
 
-- The header is sent on **every chat request** while ZDR is on. A model without an available ZDR upstream fails with `422 cmd_zdr_no_providers`; the request is never retried without the header.
-- If a refusal still happens (coverage churn, or no spare ZDR capacity at that moment), the error names the cause and how to turn ZDR off instead of surfacing as a bare HTTP 422.
+- While ZDR is on, the header is sent on **every chat request** except a model you exempt below. A model without an available ZDR upstream fails with `422 cmd_zdr_no_providers`; the request is never retried without the header.
+- **Per-model exceptions** (`zdrOverrides`, issue #155): set `zdrOverrides: { 'catalog/model-id': false }` in the config, or pick the models under **ZDR exception models** right below the ZDR switch on the settings page. Those models are sent **without** `x-cmd-zdr: 1` even while ZDR is on, so they may be served by upstreams that retain prompts. Each option in that picker is labelled `支持 ZDR` / `不支持 ZDR` (`Supports ZDR` / `No ZDR`) from the maintained snapshot, so models with no ZDR-capable upstream are easy to spot. Only `false` removes the header; `true` and absent entries follow the global switch, and the whole table is inert while `zdr` is off. Unset (the default) behaves exactly as before.
+- If a refusal still happens (coverage churn, or no spare ZDR capacity at that moment), the error names the cause and how to turn ZDR off — or add a per-model exception — instead of surfacing as a bare HTTP 422. For a model already exempted by `zdrOverrides`, the message says ZDR is off for that model rather than claiming it was enforced.
 - **ZDR usually costs more**: capacity is limited and billed at each upstream's pass-through rates, and which upstream serves a request can change per request. The session-cost readout keeps quoting the ordinary catalog rates; the real per-request price shows in Command Code's Studio usage page.
 
 ## Notes & limitations
