@@ -24,6 +24,7 @@ import {
   DEFAULT_API_BASE,
   DEFAULT_REQUEST_TIMEOUT_MS,
   DEFAULT_STREAM_IDLE_TIMEOUT_MS,
+  MESSAGES_IMAGE_FALLBACK_TTL_MS,
   headersTimeoutAdvice,
   windowVerdict,
 } from '../src/adapter.ts'
@@ -2805,7 +2806,7 @@ test('listModels() annotates catalog models with plan, deal, Image, context', as
   )
 })
 
-test('listModels() advertises active deal badges and leaves paid models unbadged', async () => {
+test('listModels() advertises deal and release badges and leaves unmarked models without the field', async () => {
   const cachePath = join(tmpdir(), `cc-badge-${process.pid}-${Date.now()}.json`)
   try {
     const catalog = {
@@ -2813,6 +2814,7 @@ test('listModels() advertises active deal badges and leaves paid models unbadged
       data: [
         { id: 'recursive/flint-v1.1:free', name: 'Flint 1.1', context_length: 262_144 },
         { id: 'MiniMaxAI/MiniMax-M3', name: 'MiniMax M3', context_length: 1_000_000 },
+        { id: 'deepseek/deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash (latest)', context_length: 1_000_000 },
         { id: 'deepseek/deepseek-v4-pro', name: 'DeepSeek V4 Pro', context_length: 1_000_000 },
       ],
     }
@@ -2840,7 +2842,14 @@ test('listModels() advertises active deal badges and leaves paid models unbadged
       text: { en: '50% off', zh: '5折' },
       tone: 'success',
     })
-    // No deal, no field at all — an explicit `undefined` would still be carried
+    // A maintained release marker: `info` keeps the version distinct from a
+    // promo, and the catalog name stays untouched.
+    assert.deepEqual(badgeOf('deepseek/deepseek-v4.1-flash'), {
+      text: '1214',
+      tone: 'info',
+    })
+    assert.equal(byId.get('deepseek/deepseek-v4.1-flash')!.name, 'DeepSeek V4.1 Flash (latest) (CC)')
+    // No deal and no release marker, no field at all — an explicit `undefined` would still be carried
     // through the catalog projection and would render an empty Tag.
     assert.equal(Object.hasOwn(byId.get('deepseek/deepseek-v4-pro')!, 'badge'), false)
   } finally {
@@ -3073,6 +3082,24 @@ test('stream() sends x-cmd-zdr on both transports when zdr is on and the model i
     assert.equal(headers.Authorization, 'Bearer user_test_key')
     assert.equal(headers['Content-Type'], 'application/json')
   }
+})
+
+test('the CLI transport identifies as the official CLI so the gateway admits it (issue #157)', async () => {
+  // command-code@1.96.0 gates `/v1/generate` on `User-Agent: cli` together
+  // with the CLI version and environment headers. The harness attribution is
+  // lower-case `user-agent`, so it has to be removed rather than shadowed, or
+  // fetch joins both values and the gateway still refuses the request.
+  const cli = await postedHeaders('cli', {})
+  assert.equal(cli['User-Agent'], 'cli')
+  assert.equal(cli['user-agent'], undefined)
+  assert.equal(new Headers(cli).get('user-agent'), 'cli', 'only the CLI value reaches the wire')
+  assert.equal(cli['x-command-code-version'], COMMAND_CODE_CLI_VERSION)
+  assert.equal(cli['x-cli-environment'], 'production')
+
+  // The Provider API is not the CLI route: it keeps the harness attribution.
+  const provider = await postedHeaders('openai', {})
+  assert.match(provider['user-agent'] ?? '', /^deepseek-harness\//)
+  assert.equal(provider['User-Agent'], undefined)
 })
 
 test('stream() leaves the ZDR header off by default, whatever the model', async () => {
@@ -10887,6 +10914,242 @@ test('#144: an explicitly empty gateway list overrides the snapshot for the repl
     const assistant = wireMessages.find((m) => m.role === 'assistant')!
     assert.equal(assistant.reasoning_content, undefined, 'the explicit null must win over the snapshot row')
     assert.equal(assistant.content, 'answered before')
+  } finally {
+    rmSync(cachePath, { force: true })
+  }
+})
+
+test('#158: 双端点模型在 /messages 拒绝含图请求时自动回退 /chat/completions，纯文本仍走 /messages，短 TTL 过期后重新探测', async () => {
+  const cachePath = join(tmpdir(), `cc-msg-img-fallback-${process.pid}-${Date.now()}.json`)
+  const ref = imageRef()
+  const pngBytes = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  const model = 'deepseek/deepseek-v4.1-flash'
+  const imageErrorBody = JSON.stringify({
+    type: 'error',
+    error: { type: 'invalid_request_error', message: 'The provider rejected this request (type: invalid_request_error).' },
+  })
+  const openAiOk = () => new Response(
+    'data: {"choices":[{"delta":{"content":"seen"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+    { status: 200, headers: { 'content-type': 'text/event-stream' } },
+  )
+  const messagesOk = () => new Response(
+    'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\nevent: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}\n\nevent: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}\n\nevent: message_stop\ndata: {"type":"message_stop"}\n\n',
+    { status: 200, headers: { 'content-type': 'text/event-stream' } },
+  )
+  const calls: { path: string; body: Record<string, unknown> }[] = []
+  let rejectImagesOnMessages = true
+  const realNow = Date.now
+  let clock = 1_765_800_000_000
+  Date.now = () => clock
+  try {
+    const adapter = makeAdapter({
+      options: () => ({ ...OPENAI_OPTIONS(), protocol: 'auto', apiBase: 'https://msg-img-fallback.invalid', modelsCachePath: cachePath }),
+      resolveAttachments: () => fakeAttachments({ [ref.attachmentId]: pngBytes }),
+      fetchImpl: (async (input, init) => {
+        const url = new URL(String(input))
+        if (url.pathname === '/provider/v1/models') {
+          return Response.json({
+            object: 'list',
+            data: [{ id: model, name: 'DeepSeek V4.1 Flash', context_length: 1_000_000, supported_endpoints: ['/chat/completions', '/responses', '/messages'] }],
+          })
+        }
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+        calls.push({ path: url.pathname, body })
+        if (url.pathname === '/provider/v1/messages') {
+          const raw = JSON.stringify(body.messages)
+          if (rejectImagesOnMessages && raw.includes('"type":"image"')) {
+            return new Response(imageErrorBody, { status: 400 })
+          }
+          return messagesOk()
+        }
+        if (url.pathname === '/provider/v1/chat/completions') return openAiOk()
+        return new Response('unexpected', { status: 500 })
+      }) as typeof fetch,
+    })
+    await adapter.resolveModel('commandcode', model)
+    const imageTurn = [{ id: messageId(), role: 'user' as const, source: { kind: 'user' as const }, content: [{ type: 'text' as const, text: 'what is this?' }, { type: 'image' as const, attachment: ref }] }]
+
+    // 第 1 轮含图：先试 /messages 收到 400 invalid_request_error，自动回退 /chat/completions 成功。
+    const first = await collect(adapter.stream({ provider: 'commandcode', model, messages: imageTurn }))
+    assert.ok(first.length > 0)
+    assert.deepEqual(calls.map((c) => c.path), ['/provider/v1/messages', '/provider/v1/chat/completions'])
+    assert.match(JSON.stringify(calls[1]!.body.messages), /"type":"image_url"/)
+
+    // 短 TTL 内第 2 轮含图：直接走 /chat/completions，不再多打一次 400。
+    calls.length = 0
+    await collect(adapter.stream({ provider: 'commandcode', model, messages: imageTurn }))
+    assert.deepEqual(calls.map((c) => c.path), ['/provider/v1/chat/completions'])
+
+    // 同一模型的纯文本会话：仍走 /messages 保住 Prompt Cache。
+    calls.length = 0
+    await collect(adapter.stream({ provider: 'commandcode', model, messages: [userMessage('plain text')] }))
+    assert.deepEqual(calls.map((c) => c.path), ['/provider/v1/messages'])
+
+    // 短 TTL 过期且上游恢复后：重新探测 /messages 并自动切回。
+    clock += MESSAGES_IMAGE_FALLBACK_TTL_MS + 1
+    rejectImagesOnMessages = false
+    calls.length = 0
+    await collect(adapter.stream({ provider: 'commandcode', model, messages: imageTurn }))
+    assert.deepEqual(calls.map((c) => c.path), ['/provider/v1/messages'])
+  } finally {
+    Date.now = realNow
+    rmSync(cachePath, { force: true })
+  }
+})
+
+test('#158: read_image 工具结果带图触发 /messages 400 时同样自动回退 /chat/completions', async () => {
+  const cachePath = join(tmpdir(), `cc-msg-tool-img-${process.pid}-${Date.now()}.json`)
+  const ref = imageRef()
+  const pngBytes = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  const model = 'deepseek/deepseek-v4.1-flash'
+  const paths: string[] = []
+  try {
+    const adapter = makeAdapter({
+      options: () => ({ ...OPENAI_OPTIONS(), protocol: 'auto', apiBase: 'https://msg-tool-img.invalid', modelsCachePath: cachePath }),
+      resolveAttachments: () => fakeAttachments({ [ref.attachmentId]: pngBytes }),
+      fetchImpl: (async (input) => {
+        const url = new URL(String(input))
+        if (url.pathname === '/provider/v1/models') {
+          return Response.json({
+            object: 'list',
+            data: [{ id: model, name: 'DeepSeek V4.1 Flash', context_length: 1_000_000, supported_endpoints: ['/chat/completions', '/messages'] }],
+          })
+        }
+        paths.push(url.pathname)
+        if (url.pathname === '/provider/v1/messages') {
+          return Response.json({ type: 'error', error: { type: 'invalid_request_error', message: 'rejected' } }, { status: 400 })
+        }
+        return new Response(
+          'data: {"choices":[{"delta":{"content":"read ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+          { status: 200, headers: { 'content-type': 'text/event-stream' } },
+        )
+      }) as typeof fetch,
+    })
+    await adapter.resolveModel('commandcode', model)
+    const history = [
+      userMessage('read the screenshot'),
+      {
+        id: messageId(),
+        role: 'assistant' as const,
+        content: [{ type: 'tool-call' as const, id: ToolCallId('call_read_1'), name: 'read_image', arguments: '{}' }],
+        source: { kind: 'model' as const, provider: 'commandcode', model },
+      },
+      toolMessage(ToolCallId('call_read_1'), [{ type: 'text' as const, text: 'loaded' }, { type: 'image' as const, attachment: ref }], false),
+    ]
+    await collect(adapter.stream({ provider: 'commandcode', model, messages: history }))
+    assert.deepEqual(paths, ['/provider/v1/messages', '/provider/v1/chat/completions'])
+  } finally {
+    rmSync(cachePath, { force: true })
+  }
+})
+
+test('#158: 纯 /messages 模型（如 Claude）与显式 protocol: messages 不自动回退，后者给出针对性提示', async () => {
+  const cachePath = join(tmpdir(), `cc-msg-img-guards-${process.pid}-${Date.now()}.json`)
+  const ref = imageRef()
+  const pngBytes = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  const imageTurn = [{ id: messageId(), role: 'user' as const, source: { kind: 'user' as const }, content: [{ type: 'text' as const, text: 'see' }, { type: 'image' as const, attachment: ref }] }]
+  try {
+    // 1. 纯 /messages 模型不切 /chat/completions。
+    const claudePaths: string[] = []
+    const claudeAdapter = makeAdapter({
+      options: () => ({ ...OPENAI_OPTIONS(), protocol: 'auto', apiBase: 'https://msg-only-img.invalid', modelsCachePath: cachePath }),
+      resolveAttachments: () => fakeAttachments({ [ref.attachmentId]: pngBytes }),
+      fetchImpl: (async (input) => {
+        const url = new URL(String(input))
+        if (url.pathname === '/provider/v1/models') {
+          return Response.json({ object: 'list', data: [{ id: 'claude-sonnet-4-6', name: 'Claude', context_length: 200_000, supported_endpoints: ['/messages'] }] })
+        }
+        claudePaths.push(url.pathname)
+        return Response.json({ type: 'error', error: { type: 'invalid_request_error', message: 'bad image' } }, { status: 400 })
+      }) as typeof fetch,
+    })
+    await claudeAdapter.resolveModel('commandcode', 'claude-sonnet-4-6')
+    await assert.rejects(collect(claudeAdapter.stream({ provider: 'commandcode', model: 'claude-sonnet-4-6', messages: imageTurn })))
+    assert.deepEqual(claudePaths, ['/provider/v1/messages'])
+
+    // 2. 双端点模型在用户显式 protocol: messages 下不违背偏好，但提示具体原因。
+    const forcedPaths: string[] = []
+    const forcedAdapter = makeAdapter({
+      options: () => ({ ...OPENAI_OPTIONS(), protocol: 'messages', apiBase: 'https://forced-msg-img.invalid', modelsCachePath: cachePath }),
+      resolveAttachments: () => fakeAttachments({ [ref.attachmentId]: pngBytes }),
+      fetchImpl: (async (input) => {
+        const url = new URL(String(input))
+        if (url.pathname === '/provider/v1/models') {
+          return Response.json({ object: 'list', data: [{ id: 'deepseek/deepseek-v4.1-flash', name: 'DeepSeek', context_length: 1_000_000, supported_endpoints: ['/chat/completions', '/messages'] }] })
+        }
+        forcedPaths.push(url.pathname)
+        return Response.json({ type: 'error', error: { type: 'invalid_request_error', message: 'rejected' } }, { status: 400 })
+      }) as typeof fetch,
+    })
+    await forcedAdapter.resolveModel('commandcode', 'deepseek/deepseek-v4.1-flash')
+    await assert.rejects(
+      collect(forcedAdapter.stream({ provider: 'commandcode', model: 'deepseek/deepseek-v4.1-flash', messages: imageTurn })),
+      (error: unknown) => {
+        const actual = error as LlmError
+        assert.match(actual.message, /Messages 接口拒绝了含图请求.*protocol: messages.*auto 或 openai/u)
+        return true
+      },
+    )
+    assert.deepEqual(forcedPaths, ['/provider/v1/messages'])
+  } finally {
+    rmSync(cachePath, { force: true })
+  }
+})
+
+test('#158: 回退 /chat/completions 仍失败时不记入缓存且在错误文案中留痕；非图片类 400 不触发回退', async () => {
+  const cachePath = join(tmpdir(), `cc-msg-img-fail-${process.pid}-${Date.now()}.json`)
+  const ref = imageRef()
+  const pngBytes = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  const model = 'deepseek/deepseek-v4.1-flash'
+  const imageTurn = [{ id: messageId(), role: 'user' as const, source: { kind: 'user' as const }, content: [{ type: 'text' as const, text: 'see' }, { type: 'image' as const, attachment: ref }] }]
+  const paths: string[] = []
+  let mode: 'both-fail' | 'context-overflow' | 'insufficient-credits' = 'both-fail'
+  try {
+    const adapter = makeAdapter({
+      options: () => ({ ...OPENAI_OPTIONS(), protocol: 'auto', apiBase: 'https://msg-img-fail.invalid', modelsCachePath: cachePath }),
+      resolveAttachments: () => fakeAttachments({ [ref.attachmentId]: pngBytes }),
+      fetchImpl: (async (input) => {
+        const url = new URL(String(input))
+        if (url.pathname === '/provider/v1/models') {
+          return Response.json({ object: 'list', data: [{ id: model, name: 'DeepSeek', context_length: 1_000_000, supported_endpoints: ['/chat/completions', '/messages'] }] })
+        }
+        paths.push(url.pathname)
+        if (mode === 'context-overflow') {
+          return Response.json({ type: 'error', error: { type: 'invalid_request_error', message: 'prompt is too long: 1200000 tokens > 1000000 maximum' } }, { status: 400 })
+        }
+        if (mode === 'insufficient-credits') {
+          return Response.json({ type: 'error', error: { type: 'invalid_request_error', message: 'You have insufficient credits for this request' } }, { status: 400 })
+        }
+        return Response.json({ type: 'error', error: { type: 'invalid_request_error', message: 'bad request' } }, { status: 400 })
+      }) as typeof fetch,
+    })
+    await adapter.resolveModel('commandcode', model)
+
+    // 1. 回退后 Chat Completions 也失败：错误里保留先前 /messages 拒绝记录。
+    await assert.rejects(collect(adapter.stream({ provider: 'commandcode', model, messages: imageTurn })), (error: unknown) => {
+      const actual = error as LlmError
+      assert.match(actual.message, /此前 Messages 接口以 invalid_request_error 拒绝含图请求，已回退 Chat Completions，仍未成功/u)
+      return true
+    })
+    assert.deepEqual(paths, ['/provider/v1/messages', '/provider/v1/chat/completions'])
+
+    // 因为回退未成功，不能写入短 TTL 缓存：下一次含图仍先走 /messages。
+    paths.length = 0
+    mode = 'context-overflow'
+    await assert.rejects(collect(adapter.stream({ provider: 'commandcode', model, messages: imageTurn })), (error: unknown) => {
+      assert.equal((error as LlmError).code, 'CONTEXT_WINDOW_EXCEEDED')
+      return true
+    })
+    assert.deepEqual(paths, ['/provider/v1/messages'])
+
+    // 额度不足的 400 也不触发含图回退。
+    paths.length = 0
+    mode = 'insufficient-credits'
+    await assert.rejects(collect(adapter.stream({ provider: 'commandcode', model, messages: imageTurn })), (error: unknown) => {
+      assert.match((error as LlmError).message, /账户额度不足/u)
+      return true
+    })
+    assert.deepEqual(paths, ['/provider/v1/messages'])
   } finally {
     rmSync(cachePath, { force: true })
   }

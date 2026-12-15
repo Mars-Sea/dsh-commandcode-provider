@@ -47,7 +47,7 @@ type RequestTimingSink = (summary: RequestTimingSummary) => void | Promise<void>
  * family answers (posted to `/chat/completions` they refuse with `400 Model
  * "<id>" must be called via /provider/v1/messages`). `openai` is the
  * documented Chat Completions surface; `cli` is Command Code's private
- * `/alpha/generate` transport, kept for Go-plan keys (the one plan without
+ * `/v1/generate` transport, kept for Go-plan keys (the one plan without
  * Provider API access) and as the `upgrade_required` fallback.
  */
 type CommandCodeProtocol = 'cli' | 'openai' | 'messages';
@@ -108,7 +108,7 @@ interface SurfaceImagePolicy {
 }
 /** Connection facts resolved fresh per request by the plugin entry. */
 interface CommandCodeConnectionOptions {
-  /** API base; the Provider API lives under it (`/alpha/generate`, `/provider/v1/chat/completions`, `/provider/v1/models`). */
+  /** API base; the CLI generate route and Provider API live under it (`/v1/generate`, `/provider/v1/chat/completions`, `/provider/v1/models`). */
   apiBase: string;
   /** Working directory reported to the API (project slug, config block). */
   workingDir: string;
@@ -192,7 +192,7 @@ interface CommandCodeConnectionOptions {
   maxOutputTokens?: number | undefined;
   /**
    * Optional protocol hint. `'auto'` (default) uses billing/cache plus
-   * Provider API fallback; `'cli'` forces `/alpha/generate`; `'openai'`
+   * Provider API fallback; `'cli'` forces `/v1/generate`; `'openai'`
    * prefers `/provider/v1/chat/completions` but still falls back to the CLI
    * transport on `upgrade_required` (Go-plan keys have no Provider API
    * access — failing outright would strand them). This is a
@@ -446,6 +446,7 @@ declare class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Comman
    */
   private readonly accountJson;
   private readonly protocolCache;
+  private readonly messagesImageFallbackCache;
   /** Namespace account-derived facts by gateway without exposing the key. */
   private accountCacheKey;
   /**
@@ -671,6 +672,10 @@ declare class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Comman
   /** Cached protocol decision for a key, or undefined when expired/unknown. */
   private cachedProtocol;
   private rememberProtocol;
+  private modelCacheKey;
+  /** True when a recent image-bearing request on this dual-endpoint model had to fall back from `/messages` to `/chat/completions`. */
+  private shouldBypassMessagesForImages;
+  private rememberMessagesImageFallback;
   /**
    * True when the catalog serves `model` ONLY through `/provider/v1/messages`.
    *
@@ -2583,7 +2588,7 @@ interface Config {
    * 运行时学到的输出上限、以及网关总上限（131 072）三者取最小。填正整数＝
    * 再与推导值取最小，永远不会突破三者；越界值由配置校验拒绝。
    * 填 `0`＝**不发送** `max_tokens` 字段，把单轮输出规模交回平台自行限制——
-   * 这是报告者要的「不再被硬切」，但仅 CLI（`/alpha/generate`）与 OpenAI
+   * 这是报告者要的「不再被硬切」，但仅 CLI（`/v1/generate`）与 OpenAI
    * （`/provider/v1/chat/completions`）两条传输支持：Anthropic Messages 端点
    * 必填该字段，缺失会被上游拒绝，因此 Claude 链路仍按推导值发送。
    * 宿主显式传入的每次调用预算（如会话标题的 64）优先于此设置。
@@ -2684,7 +2689,7 @@ interface Config {
    * Wire-protocol override (issue #145). Unset/`auto` keeps the shipped
    * routing: billing and cache facts pick the transport, with the Provider API
    * as the fallback. `'openai'` prefers `/provider/v1/chat/completions`,
-   * `'cli'` forces `/alpha/generate`, and `'messages'` forces the Anthropic
+   * `'cli'` forces `/v1/generate`, and `'messages'` forces the Anthropic
    * Messages translation layer at `/provider/v1/messages`.
    *
    * The Messages endpoint is the one transport where a non-Claude model can

@@ -10,7 +10,7 @@
  * @module dsh-commandcode-provider/client/panel-slots
  */
 
-import type { SidebarFooterActionOwnerProps } from './panel-view.ts'
+import type { SidebarFooterActionOwnerProps } from './panel-view.tsx'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface SlotMap {

@@ -30,7 +30,7 @@ Unofficial [DeepSeek Harness](https://deepseek-harness.github.io/deepseek-harnes
 
 - **Plugin bundle** — one `dsh plugin add` installs a `commandcode` provider route with the live model catalog.
 - **Settings page** — accounts (keys, browser sign-in, live quota, dedicated models), model visibility, privacy switches, connection options.
-- **Annotated catalog** — plan tier, deal/`FREE` badge, peak/off-peak, image support and context window in the picker; free models first.
+- **Annotated catalog** — plan tier, deal/`FREE` badge, release/version badge, peak/off-peak, image support and context window in the picker; free models first.
 - **Custom model names** — override a model's display name by catalog id so external tools that match on the name string (peak-hour reminders, cache-pricing plugins) keep working; the model id, request body, pricing and picker order are unchanged.
 - **Multi-account rotation** — an exhausted account hands over to the next one; pin a preferred account or route models to dedicated ones.
 - **Browser sign-in** — run the official authorization flow from the settings page; the approved key lands in the local credential store.
@@ -63,7 +63,7 @@ Unofficial [DeepSeek Harness](https://deepseek-harness.github.io/deepseek-harnes
 dsh plugin --profile web add @mars-sea/dsh-commandcode-provider@latest
 ```
 
-The current source admits DSH **`>=0.2.2-rc.1 <0.2.3-0`** and **`>=0.2.3-alpha.2 <0.2.4-0`**. Profiles on previously supported `0.2.1` RC or `0.2.2` alpha versions can use the `0.18.4` maintenance release. If your engine is `0.2.3-alpha.1`, update to `0.2.3-alpha.2` first. The eight tested versions are recorded in `dsh.compatibility.dshReleases`.
+The current source admits DSH **`>=0.2.2-rc.1 <0.2.3-0`** and **`>=0.3.0-alpha.1 <0.3.1-0`**. Profiles on previously supported `0.2.1` RC or `0.2.2` alpha versions can use the `0.18.4` maintenance release. The `0.2.3-alpha.*` pre-releases are not supported. The eight tested versions (`0.2.2-rc.1` through `0.2.2-rc.5`, plus `0.3.0-alpha.1`, `0.3.0-rc.1` and `0.3.0-rc.2`) are recorded in `dsh.compatibility.dshReleases`.
 
 ### Node.js 24.9 or newer is required
 
@@ -172,7 +172,7 @@ With several Command Code subscriptions, the plugin **switches to the next accou
 - **Dedicated models** — expand an account and pick its **Dedicated models** from the live catalog. Those requests serve from that account while it is usable; an exhausted account falls back to the normal rotation. A model belongs to one account at a time (stored as `modelAccountRules`).
 - **Show only favorite models** — the **Visible models** picker in the **Models & context** card keeps only the checked models in the picker; unchecked shows all (the default).
 
-Each account row shows its plan, status and 5-hour/weekly meters; expand it for the full report, or run `/commandcode`. When a refreshed report shows a spent window, that account also leaves automatic selection until the window resets. The equivalent YAML is in [Configure](#configure).
+Each account row shows its plan, status and 5-hour, weekly and monthly meters; expand it for the full report, or run `/commandcode`. When a refreshed report shows a spent window, that account also leaves automatic selection until the window resets. The equivalent YAML is in [Configure](#configure).
 
 ## Configure
 
@@ -247,7 +247,7 @@ Command Code can serve a request only through upstreams that retain no prompts o
 - **Image input is model-gated** — only Vision models accept images; text-only models refuse them, and dsh rejects switching a text-only model into an image-bearing session. The adapter reports the size actually put on the wire (long edge 1568, encoded bytes capped at 1 MiB), and the provider caps a single request (around 50 MB, undocumented); images beyond that budget are replaced by a short "image omitted" note, and an over-sized request is retried once with a smaller image budget.
 - **No `stop` sequences** — requests carrying one fail.
 - **Historical reasoning is replayed on both transports** so a tool-calling loop keeps its chain of thought: `/provider/v1/chat/completions` passes it back as `reasoning_content`, `/v1/generate` carries it as a `reasoning` block inside the rebuilt assistant turn. Only tool calls with a paired tool result are replayed. A turn that recorded no reasoning at all — one produced before a mid-session switch away from a non-thinking model — is filled with a short placeholder when the target model thinks, so a model switch no longer kills the conversation.
-- **API routes follow the official CLI** (command-code@1.95.0): chat, billing, usage and search all use `/v1/*`. A base URL that still serves only the older `/alpha/*` spelling is detected once — a 404 on the generate route — and the process falls back to it for every later request.
+- **API routes follow the official CLI** (since command-code@1.95.0): chat, billing, usage and search all use `/v1/*`. A base URL that still serves only the older `/alpha/*` spelling is detected once — a 404 on the generate route — and the process falls back to it for every later request.
 - **Tool parameter schemas are normalized** to the object root the provider requires, so a tool declared without one (a third-party plugin's hand-written schema, an MCP server's `inputSchema`, a generated root `$ref`) no longer fails the turn with `schema must be a JSON Schema of 'type: "object"'`.
 - **Automatic retries apply to the direct `commandcode` route** — bounded retries (including `REASONING_LIMIT`) and per-step budgets are scoped to `provider === 'commandcode'`. Wrapper providers (such as a custom hedging adapter delegating to `commandcode`) must declare their own `providerRetryPolicy()` if they want the same retry coverage.
 - The model catalog is browsable without a key; chat requests need one.
@@ -266,6 +266,7 @@ The plugin only communicates between your local dsh profile and your Command Cod
 ```sh
 npm install
 npm run typecheck   # tsc --noEmit
+npm test            # node --test via tsx
 npm run build       # tsdown -> lib/
 ```
 

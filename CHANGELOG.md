@@ -4,6 +4,22 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.21.1] - 2026-12-15
+
+### Fixed
+
+- **CLI transport gateway admission** ([#157](https://github.com/Mars-Sea/dsh-commandcode-provider/issues/157)). Requests routed through the CLI generate endpoint (`/v1/generate`) now send `User-Agent: cli` alongside `x-command-code-version` and `x-cli-environment`, removing the lower-case harness `user-agent` header first so `fetch` does not concatenate both values. Provider API routes keep the harness attribution unchanged.
+- **Automatic `/chat/completions` fallback when `/messages` refuses images on dual-endpoint models** ([#158](https://github.com/Mars-Sea/dsh-commandcode-provider/issues/158)). Under `protocol: auto`, when a model advertising both `/messages` and `/chat/completions` (such as `deepseek/deepseek-v4.1-flash`) sends an image-bearing turn (user attachment or paired `read_image` tool result) and `/provider/v1/messages` rejects it with `HTTP 400 invalid_request_error` (excluding context/output/node limits, malformed assistant turns and account credit/quota refusals), the adapter rebuilds the body for `/provider/v1/chat/completions` and retries once. Only a successful fallback records a short 10-minute per-(gateway, model) image bypass so follow-up image turns skip the extra 400 while plain-text turns keep `/messages` Prompt Cache hits and expiry automatically re-probes `/messages` once upstream recovers. Messages-only models (Claude) never fall back; an explicit `protocol: messages` stays on `/messages` with a targeted error message instead of the generic model/plan wording.
+- **Actionable settings save failure notices and unclipped error display.** `settingsWriteNotice()` now translates common host write rejections into plain user guidance (while keeping the raw `Host returned: …` diagnostic suffix): writer-lock timeouts (`FILE_LOCK_TIMEOUT` / `timed out waiting for the writer lock`, e.g. while another plugin updates — with a fallback hint to restart DSH or remove a stale `.lock` file), write permission refusals (`EACCES`/`EPERM`/`EROFS`), higher-priority config overrides, and mid-reload entry invalidation. Settings-page error text (`.cc-saveTextError`) and the Models-page provider card error notice (`.cc-failed`, which previously clipped at 260 px with no tooltip) now wrap up to two lines and expose the full text via `title`. Several overly technical failure strings in settings save, browser sign-in and account enrollment were clarified in both Chinese and English.
+
+### Added
+
+- **Model release badges.** `KNOWN_RELEASE_BADGES` (`info` tone) advertises maintained build markers in the model selector when no active deal owns the badge slot — starting with `1214` on `deepseek/deepseek-v4.1-flash`. Active promotions still take precedence and fall back to the release badge once they expire.
+
+### Changed
+
+- **Package manifest, docs and helper scripts cleanup.** Removed the unused `@deepseek-ai/dsh-scope` peer dependency, included `docs/issue-64-cache-review.md` and `docs/模型成本与性能分析.md` in the published `files` list, updated README / detail docs and code comments to reflect `/v1/*` routes, release badges, monthly quota bars and the verified `0.3.0-alpha.1` / `rc.1` / `rc.2` engine matrix, fixed the `.tsx` type-import suffix in `src/client/panel-slots.ts`, and removed maintainer-specific local paths from `scripts/probe-cache-live.mjs` and `scripts/replay-batch.sh`.
+
 ## [0.21.0] - 2026-12-14
 
 ### Added

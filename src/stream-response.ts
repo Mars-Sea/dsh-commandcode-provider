@@ -461,7 +461,7 @@ async function* readResponse(response: Response, context: StreamResponseContext)
  * family answers (posted to `/chat/completions` they refuse with `400 Model
  * "<id>" must be called via /provider/v1/messages`). `openai` is the
  * documented Chat Completions surface; `cli` is Command Code's private
- * `/alpha/generate` transport, kept for Go-plan keys (the one plan without
+ * `/v1/generate` transport, kept for Go-plan keys (the one plan without
  * Provider API access) and as the `upgrade_required` fallback.
  */
 export type CommandCodeProtocol = 'cli' | 'openai' | 'messages'
@@ -768,7 +768,7 @@ function* emitOpenAiToolCalls(asm: BlockAssembler): Generator<StreamChunk> {
 
 
 /**
- * Handle one CLI-transport (`/alpha/generate`) stream event, appending
+ * Handle one CLI-transport (`/v1/generate`) stream event, appending
  * harness StreamChunks. Pure over the passed assembler — no stream() locals.
  */
 function handleCliEvent(asm: BlockAssembler, event: unknown): StreamChunk[] {

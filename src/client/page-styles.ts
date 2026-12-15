@@ -265,7 +265,7 @@ export const PAGE_CSS = `
 @starting-style{.cc-saveFooter{opacity:0;transform:translateY(6px)}}
 .cc-saveStatus{align-items:center;gap:8px;min-width:0;display:inline-flex}
 .cc-saveText{min-width:0;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
-.cc-saveTextError{color:var(--dsw-alias-state-error-primary)}
+.cc-saveTextError{color:var(--dsw-alias-state-error-primary);white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-word}
 .cc-saveActions{flex:none;align-items:center;gap:8px;display:inline-flex}
 .cc-modalActions{justify-content:flex-end;align-items:center;gap:8px;display:flex}
 /* Models-page provider card (card.tsx + login-row.tsx) shared classes. */
@@ -282,7 +282,8 @@ export const PAGE_CSS = `
 .cc-input:disabled{opacity:.6;cursor:default}
 .cc-hint{margin:0;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
 .cc-footer{justify-content:flex-end;align-items:center;gap:8px;padding-top:8px;display:flex}
-.cc-failed{display:inline-block;max-width:260px;min-width:0;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-state-error-primary);font-size:12px;line-height:18px}
+.cc-footer>.cc-press{flex:none}
+.cc-failed{flex:1;min-width:0;margin:0;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-word;color:var(--dsw-alias-state-error-primary);font-size:12px;line-height:18px}
 .cc-loginLink{align-items:center;gap:4px;color:var(--dsw-alias-link,var(--dsw-alias-state-business-primary));text-decoration:none;font-size:12px;line-height:18px;display:inline-flex}
 .cc-loginDone{color:var(--dsw-alias-state-success-primary,var(--dsw-alias-label-secondary))}
 .cc-loginError{color:var(--dsw-alias-state-error-primary)}

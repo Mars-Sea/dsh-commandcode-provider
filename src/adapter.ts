@@ -5,7 +5,7 @@
  * community-maintained integration; you need your own Command Code account
  * and API key or subscription, and Command Code's terms apply.
  *
- * Owns the three chat transports (`/alpha/generate`, `/provider/v1/chat/completions`,
+ * Owns the three chat transports (`/v1/generate`, `/provider/v1/chat/completions`,
  * `/provider/v1/messages`),
  * message conversion and the pre-stream account rotation loop. 目录、发布与
  * 上限事实由 ./gateway-facts.ts 持有，本适配器只消费单次调用的独立快照。 已连接响应的读取与收束由 ./stream-response.ts 负责。
@@ -30,7 +30,7 @@ import { zdrModeFor } from './zdr.ts'
 import { applyMaxOutputTokens, omitOutputTokens, MAX_OUTPUT_TOKEN_LIMIT } from './output-budget.ts'
 import { readableErrorText } from './readable-error.ts'
 import { httpOrigin, transportFailureReason } from './transport-failure.ts'
-import { bilingual, MAX_TRUSTED_RESET_MS, parseProviderError, generateHttpError, parseRetryAfterMs, classifyAccountRejection, isUpgradeRequiredError, isMessagesPermissionRejection, type AccountRotationReason } from './provider-errors.ts'
+import { bilingual, MAX_TRUSTED_RESET_MS, parseProviderError, generateHttpError, parseRetryAfterMs, classifyAccountRejection, isUpgradeRequiredError, isMessagesPermissionRejection, isMessagesImageRejection, type AccountRotationReason, type PriorTransportRejection } from './provider-errors.ts'
 export type { AccountRotationReason } from './provider-errors.ts'
 import { ownedResponseStream, settleStreamResponse, responseIdentifiers, failureWithRequestId, type CommandCodeProtocol, type ResponseMetadata } from './stream-response.ts'
 import { inlineGoogleSchemaRefs, isGoogleModel, stripSurrogatePatterns } from './tool-schema.ts'
@@ -220,6 +220,8 @@ const ACCOUNT_ENDPOINT_RETRY_DELAY_MS = 500
  * account can recover without a restart.
  */
 const PROTOCOL_CACHE_TTL_MS = 15 * 60_000
+/** Short TTL for bypassing `/messages` on image-bearing requests after an upstream 400 image refusal (issue #158); expiry automatically re-probes `/messages` so Prompt Cache recovers once upstream fixes the lane. */
+export const MESSAGES_IMAGE_FALLBACK_TTL_MS = 10 * 60_000
 
 /** The entry-plan tier weight (`individual-go` in KNOWN_SUBSCRIPTION_PLANS). */
 const GO_TIER_WEIGHT = 0
@@ -404,7 +406,7 @@ const MIN_SUGGESTED_TIMEOUT_MS = 300_000
  * mechanism is read straight out of the official CLI rather than inferred from
  * a timing. `createNodeTransport` passes only the caller's `signal` and sets no
  * timeout, so the two routes differ in WHO answers the headers:
- * `/alpha/generate` has the gateway answer them before the model starts, while
+ * `/v1/generate` has the gateway answer them before the model starts, while
  * `/provider/v1/chat/completions` cannot answer until its upstream emits a
  * first token, so whatever that upstream is doing is charged to the header
  * wait. Measured 2026-09-28 (26 250-token prompt, `max_tokens: 16`):
@@ -726,7 +728,7 @@ export function resolveAuthFileApiKey(): string | undefined {
 // ---------------------------------------------------------------------------
 // Message conversion: harness RequestMessage[] -> Command Code wire messages.
 // Both transports replay historical reasoning — as a `reasoning` block on
-// `/alpha/generate` (the official CLI's `toWireMessages` shape) and as
+// `/v1/generate` (the official CLI's `toWireMessages` shape) and as
 // `reasoning_content` on `/provider/v1/chat/completions` — because DeepSeek's
 // thinking-mode contract requires the previous chain of thought to be passed
 // back whenever tool calls are in play (issue #34). Only tool calls with a
@@ -914,6 +916,20 @@ function toolResultImageNote(media: ToolResultMedia, toolCallId: string): string
 
 function hasImageContent(message: RequestMessage): boolean {
   return message.content.some((block) => block.type === 'image')
+}
+
+/** True when the projected message list will actually emit at least one image block on the wire (user images or paired tool-result images). */
+function messagesCarryImages(messages: readonly RequestMessage[]): boolean {
+  const { ids: paired } = pairedToolCalls(messages)
+  for (const message of messages) {
+    const result = toolResultOf(message)
+    if (message.role === 'user' && !result) {
+      if (message.content.some((block) => block.type === 'image')) return true
+    } else if (result && paired.has(result.toolCallId)) {
+      if (toolResultMedia(result).images.length > 0) return true
+    }
+  }
+  return false
 }
 
 // ---------------------------------------------------------------------------
@@ -1229,7 +1245,7 @@ function encodedRequestImage(version: RequestImageAttachment): { base64: string;
 }
 
 /**
- * Convert one image reference to the final `/alpha/generate` wire format.
+ * Convert one image reference to the final `/v1/generate` wire format.
  * The official CLI accepts a base64 source internally, then toWireMessages()
  * sends a data URL plus mimeType. Use the request version's media type because
  * readImageRequest() can transcode the stored image to JPEG or WebP.
@@ -1571,7 +1587,7 @@ const openAiMessageCodec: MessageCodec = {
     // must send. `tool_calls` keeps the null (also measured 200), because that
     // is the shape the OpenAI schema documents for a call turn.
     //
-    // Only this transport is affected: `/alpha/generate` carries reasoning as a
+    // Only this transport is affected: `/v1/generate` carries reasoning as a
     // content PART with no null/empty distinction (measured 200 for the same
     // history), which is why the same session works on the CLI path.
     const assistant: Record<string, unknown> = {
@@ -1741,7 +1757,7 @@ async function messagesToMessages(
 
 /** Connection facts resolved fresh per request by the plugin entry. */
 export interface CommandCodeConnectionOptions {
-  /** API base; the Provider API lives under it (`/alpha/generate`, `/provider/v1/chat/completions`, `/provider/v1/models`). */
+  /** API base; the CLI generate route and Provider API live under it (`/v1/generate`, `/provider/v1/chat/completions`, `/provider/v1/models`). */
   apiBase: string
   /** Working directory reported to the API (project slug, config block). */
   workingDir: string
@@ -1825,7 +1841,7 @@ export interface CommandCodeConnectionOptions {
   maxOutputTokens?: number | undefined
   /**
    * Optional protocol hint. `'auto'` (default) uses billing/cache plus
-   * Provider API fallback; `'cli'` forces `/alpha/generate`; `'openai'`
+   * Provider API fallback; `'cli'` forces `/v1/generate`; `'openai'`
    * prefers `/provider/v1/chat/completions` but still falls back to the CLI
    * transport on `upgrade_required` (Go-plan keys have no Provider API
    * access — failing outright would strand them). This is a
@@ -2406,7 +2422,7 @@ function temperatureField(options: GenerateOptions): Record<string, number> {
 
 /**
  * Which wire a body is being built for. `chat` is
- * `/provider/v1/chat/completions`, `cli` is `/alpha/generate`, `messages` is
+ * `/provider/v1/chat/completions`, `cli` is `/v1/generate`, `messages` is
  * `/provider/v1/messages`.
  */
 type EffortTransport = 'chat' | 'cli' | 'messages'
@@ -2493,7 +2509,7 @@ function titleEffortIntent(
   }
 }
 
-/** Build the legacy CLI (`/alpha/generate`) request body for one call. */
+/** Build the CLI transport (`/v1/generate`) request body for one call. */
 async function buildCliBody(
   options: GenerateOptions,
   connection: CommandCodeConnectionOptions,
@@ -2787,16 +2803,26 @@ async function connectGenerate(
   // fails with 422 rather than sending the prompt through a retaining upstream.
   // Never omit the header based on a client-side capability snapshot.
   const zdr = zdrModeFor(connection, options.model) === 'on'
-  const sharedHeaders = {
+  const sharedHeaders: Record<string, string> = {
     'Content-Type': 'application/json',
     ...IDENTITY_ENCODING_HEADER,
     Authorization: `Bearer ${key}`,
     ...(zdr ? { 'x-cmd-zdr': '1' } : {}),
     ...attributionHeaders(),
   }
+  if (protocol === 'cli') {
+    // command-code@1.96.0's gateway admits the CLI route only for a client
+    // that presents itself as the official CLI: `User-Agent: cli` plus the
+    // CLI version and environment headers (issue #157). attributionHeaders()
+    // is the lower-case `user-agent`, so it must be REMOVED — shadowing it
+    // with a `User-Agent` entry makes fetch join both values and the gateway
+    // still refuses the request.
+    delete sharedHeaders['user-agent']
+  }
   const headers = protocol === 'cli'
     ? {
         ...sharedHeaders,
+        'User-Agent': 'cli',
         'x-command-code-version': COMMAND_CODE_CLI_VERSION,
         'x-cli-environment': 'production',
         'x-project-slug': projectSlugFromPath(connection.workingDir),
@@ -2948,6 +2974,11 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
   // every request does not pay the double TTFT of probing then falling back.
   // Same bounded-by-account-count note as above: no eviction by design.
   private readonly protocolCache = new Map<string, { protocol: 'cli' | 'openai'; at: number }>()
+  // Per-(gateway, model) short-TTL memory of dual-endpoint models whose
+  // `/messages` lane refused image input while `/chat/completions` succeeded
+  // (issue #158). Separate from `protocolCache` so plain-text turns keep
+  // `/messages` Prompt Cache hits and expiry re-probes automatically.
+  private readonly messagesImageFallbackCache = new Map<string, number>()
 
   /** Namespace account-derived facts by gateway without exposing the key. */
   private accountCacheKey(apiBase: string, apiKey: string): string {
@@ -3637,6 +3668,25 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
     this.protocolCache.set(this.accountCacheKey(apiBase, apiKey), { protocol, at: Date.now() })
   }
 
+  private modelCacheKey(apiBase: string, model: string): string {
+    return JSON.stringify([apiBase, model])
+  }
+
+  /** True when a recent image-bearing request on this dual-endpoint model had to fall back from `/messages` to `/chat/completions`. */
+  private shouldBypassMessagesForImages(apiBase: string, model: string): boolean {
+    const at = this.messagesImageFallbackCache.get(this.modelCacheKey(apiBase, model))
+    if (at === undefined) return false
+    if (Date.now() - at >= MESSAGES_IMAGE_FALLBACK_TTL_MS) {
+      this.messagesImageFallbackCache.delete(this.modelCacheKey(apiBase, model))
+      return false
+    }
+    return true
+  }
+
+  private rememberMessagesImageFallback(apiBase: string, model: string): void {
+    this.messagesImageFallbackCache.set(this.modelCacheKey(apiBase, model), Date.now())
+  }
+
   /**
    * True when the catalog serves `model` ONLY through `/provider/v1/messages`.
    *
@@ -3694,12 +3744,14 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
    * access. Unknown accounts default to Chat Completions and fall back to the
    * CLI transport only after an `upgrade_required` rejection.
    */
-  private resolveProtocol(connection: C, apiKey: string, model: string, entry?: CommandCodeModel): CommandCodeProtocol {
+  private resolveProtocol(connection: C, apiKey: string, model: string, entry?: CommandCodeModel, hasImages = false): CommandCodeProtocol {
     const { apiBase, protocol: forced } = connection
     if (forced === 'cli') return forced
     if (this.isMessagesOnly(model, entry)) return 'messages'
     if (forced === 'openai' || forced === 'messages') return forced
-    if (this.routesToMessages(model, entry)) return 'messages'
+    if (this.routesToMessages(model, entry) && !(hasImages && this.shouldBypassMessagesForImages(apiBase, model))) {
+      return 'messages'
+    }
     const cached = this.cachedProtocol(apiBase, apiKey)
     if (cached !== undefined) return cached
     if (this.cachedBillingTierWeight(apiBase, apiKey) === GO_TIER_WEIGHT) {
@@ -4073,6 +4125,7 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
     // raised below, once the credential and the real transport are known.
     const projected = projectSurfaceBudget(options, this.surfaceOffload, REQUEST_IMAGE_BUDGETS[0]!)
     let requestOptions = projected.options
+    const requestCarriesImages = messagesCarryImages(requestOptions.messages)
     const buildBody = async (target: CommandCodeProtocol): Promise<Record<string, unknown>> => {
       const finishBody = timing.phase('body')
       try {
@@ -4105,7 +4158,10 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
         ? 'messages'
         : connection.protocol === 'openai' || connection.protocol === 'messages'
           ? connection.protocol
-          : this.routesToMessages(options.model, modelEntry) ? 'messages' : 'openai'
+          : this.routesToMessages(options.model, modelEntry)
+            && !(requestCarriesImages && this.shouldBypassMessagesForImages(connection.apiBase, options.model))
+            ? 'messages'
+            : 'openai'
     const finishCredentials = timing.phase('credentials')
     const credentials = this.deps.resolveApiKey(connection, options.model)
     // 两条路径都可能在对方完成前失败；先挂处理器，避免其中一条的拒绝变成未处理
@@ -4132,7 +4188,7 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
     // Endpoint protocol: billing/cache may know Go plan -> CLI; unknown
     // accounts default to the documented Provider Chat Completions surface
     // (`resolveProtocol()` routes Claude to Messages on Provider API access).
-    let protocol: CommandCodeProtocol = this.resolveProtocol(connection, apiKey, options.model, modelEntry)
+    let protocol: CommandCodeProtocol = this.resolveProtocol(connection, apiKey, options.model, modelEntry, requestCarriesImages)
     // Image gate, now that BOTH the credential and the real transport are known.
     //
     // - The budget half was already counted (pure) before the first I/O.
@@ -4150,10 +4206,11 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
     if (missing > 0) {
       throw imageOffloadRequired(missing, cacheMissing > projected.budgetMissing ? 'cache' : 'budget')
     }
-    // 反推 messages 端点对本次账号的权限拒绝（issue #84）。只活在一次 stream()
-    // 调用里，并在最终错误文案中留痕：它描述的是这一条 Claude 链路，既不能
-    // 缓存成整个网关的协议结论，也不该覆盖 CLI 直连自己的失败原因。
-    let messagesPermissionRejection: string | undefined
+    // 反推 messages 端点对本次调用的拒绝（issue #84 权限拒绝 / issue #158 含图拒绝）。
+    // 只活在一次 stream() 调用里，并在最终错误文案中留痕：它描述的是这一条链路，
+    // 既不能缓存成整个网关的协议结论，也不该覆盖回退通道自己的失败原因。
+    let priorMessagesRejection: PriorTransportRejection | undefined
+    let messagesImageFallbackPending = false
     let body: Record<string, unknown> = provisionalBody !== undefined && protocol === provisionalProtocol
       ? await provisionalBody
       : await buildBody(protocol)
@@ -4241,6 +4298,9 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
         }
         const attempt = await connectGenerate(connectDeps, apiKey, protocol, serialized)
         if ('response' in attempt) {
+          if (messagesImageFallbackPending && protocol === 'openai') {
+            this.rememberMessagesImageFallback(connection.apiBase, options.model)
+          }
           connected = attempt
           break
         }
@@ -4250,9 +4310,28 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
         // `fallBackToLegacyApiRoutes()` then answers false.
         if (protocol === 'cli' && attempt.status === 404 && fallBackToLegacyApiRoutes()) continue
         const providerError = parseProviderError(attempt.errText)
+        // 双端点模型在 `/messages` 拒绝含图请求（issue #158，上游 command-code#1238）：
+        // auto 模式下自动改走 `/chat/completions` 重试一次，且只在回退成功连上时
+        // 按 `(apiBase, model)` 记住短 TTL，既保住纯文本与上游修复后的 Prompt Cache，
+        // 又避免多轮含图会话每轮多打一次 400。Claude 等纯 `/messages` 模型及用户显式
+        // 锁死的 `protocol: 'messages'` 不走这条回退。
+        const canFallbackMessagesImage = protocol === 'messages'
+          && !this.isMessagesOnly(options.model, modelEntry)
+          && messagesCarryImages(requestOptions.messages)
+          && isMessagesImageRejection(attempt.status, attempt.errText, providerError)
+        if (canFallbackMessagesImage && connection.protocol !== 'messages') {
+          priorMessagesRejection = {
+            kind: 'messages-image',
+            identifier: providerError.code ?? providerError.type ?? 'invalid_request_error',
+          }
+          messagesImageFallbackPending = true
+          protocol = 'openai'
+          body = await buildBody('openai')
+          continue
+        }
         // The Provider API is the preferred surface for non-Go accounts. If the
         // gateway says the key is on the Go plan (the only plan without API
-        // access), retry the same key through /alpha/generate without burning
+        // access), retry the same key through /v1/generate without burning
         // the double TTFT on every later request.
         //
         // 第二类触发（issue #84）：messages 端点用 `permission_error` 拒绝。
@@ -4277,8 +4356,9 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
         ) {
           const wasMessages = protocol === 'messages'
           if (messagesPermissionDenied) {
-            messagesPermissionRejection = providerError.code ?? providerError.type
+            priorMessagesRejection = providerError.code ?? providerError.type
           }
+          messagesImageFallbackPending = false
           protocol = 'cli'
           if (!wasMessages) this.rememberProtocol(connection.apiBase, apiKey, 'cli')
           requestOptions = withSurfaceOffload(
@@ -4334,8 +4414,9 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
             apiKey = next
             // 降级只描述上一账号；新账号必须按自己的套餐/缓存重新选择通道。
             // 权限拒绝同理：它属于刚被换下的那把密钥，不能跟着新账号继续报。
-            messagesPermissionRejection = undefined
-            const nextProtocol = this.resolveProtocol(connection, apiKey, options.model, modelEntry)
+            priorMessagesRejection = undefined
+            messagesImageFallbackPending = false
+            const nextProtocol = this.resolveProtocol(connection, apiKey, options.model, modelEntry, messagesCarryImages(requestOptions.messages))
             if (nextProtocol !== protocol) {
               protocol = nextProtocol
               requestOptions = withSurfaceOffload(
@@ -4385,8 +4466,9 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
           )
         }
         throw generateHttpError(
-          attempt.status, attempt.errText, attempt.retryAfterMs, providerError, messagesPermissionRejection,
+          attempt.status, attempt.errText, attempt.retryAfterMs, providerError, priorMessagesRejection,
           zdrModeFor(connection, options.model),
+          canFallbackMessagesImage && connection.protocol === 'messages',
         )
       }
     } catch (error) {

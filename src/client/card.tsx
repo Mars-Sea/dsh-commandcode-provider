@@ -293,7 +293,7 @@ export function CommandCodeProviderCard(props: CommandCodeCardProps & ProviderCa
             />
           ) : null}
           <div className="cc-footer">
-            {notice ? <p className="cc-failed" role="status">{notice}</p> : null}
+            {notice ? <p className="cc-failed" role="status" title={notice}>{notice}</p> : null}
             {state?.credentialRefreshFailed || state?.saveResult?.refreshFailed ? <Button variant="outline" size="sm" className="cc-press" onClick={props.refreshCredentials}>{t('writeRefreshRetry')}</Button> : null}
             <Button
               variant="outline"

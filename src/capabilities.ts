@@ -1,7 +1,7 @@
 /**
  * Static capability snapshot for the Command Code provider: model →
  * reasoning-effort levels, vision/thinking flags, model → minimum plan tier,
- * subscription-plan labels, deals, and hourly (peak/off-peak) pricing.
+ * subscription-plan labels, deals, release badges, and hourly (peak/off-peak) pricing.
  *
  * Everything here is synced from official sources — the command-code CLI
  * bundle's model table (`dist/cli.mjs`, re-verified at command-code@1.89.1), the
@@ -1070,7 +1070,7 @@ export const KNOWN_THINKING_MODELS: ReadonlySet<string> = new Set([
  * `/provider/v1/chat/completions`): exactly the then-entire Claude family
  * refused with HTTP 400 `Model "<id>" must be called via
  * /provider/v1/messages (Anthropic Messages shape)`, and every one of them is
- * routed normally by `/alpha/generate`.
+ * routed normally by the CLI generate route.
  *
  * Re-measured 2026-09-29 against the 84-model catalog: the same ten
  * `claude-*` ids are the only ones carrying `supported_endpoints:
@@ -1133,7 +1133,7 @@ export function requiresMessagesEndpoint(modelId: string): boolean {
  * even though the catalogue serves it. `moonshotai/Kimi-K3` — the neighbouring
  * id — accepts 0.3, so this is a per-model pin rather than a Moonshot-wide one.
  *
- * `/alpha/generate` tolerates the field (a 0.3 request answers 200 there), but
+ * The CLI generate route tolerates the field (a 0.3 request answers 200 there), but
  * the constraint belongs to the MODEL, not the transport: keeping both chat
  * builders on the same rule means switching protocol cannot silently change
  * sampling — or reintroduce the 400.
@@ -2214,8 +2214,23 @@ export type ProviderModelBadgeTone = 'neutral' | 'info' | 'success' | 'warning'
 export interface ProviderModelBadge {
   /** Short label shown beside the model name. */
   readonly text: ProviderModelBadgeText
-  /** Emphasis; promo badges use `success`. */
+  /** Emphasis; promo badges use `success` and release markers use `info`. */
   readonly tone: ProviderModelBadgeTone
+}
+
+/**
+ * Release markers for models whose revision the live catalog does not expose:
+ * the routing view still names the row `DeepSeek V4.1 Flash (latest)`.
+ *
+ * The selector accepts one badge per model and active deals already own that
+ * slot. `modelBadge()` therefore lets a live deal win and falls back to this
+ * table only when the model has no active promotion. Update the label here
+ * when Command Code ships the next revision (it needs a plugin release, since
+ * no upstream field carries the build number).
+ */
+export const KNOWN_RELEASE_BADGES: Readonly<Record<string, ProviderModelBadge>> = {
+  // 2026-12-15: Command Code's latest V4.1 Flash is build 1214.
+  'deepseek/deepseek-v4.1-flash': { text: '1214', tone: 'info' },
 }
 
 /**
@@ -2240,24 +2255,26 @@ export function dealBadgeText(label: string): ProviderModelBadgeText {
 }
 
 /**
- * The selector badge for one model: its ACTIVE deal as a short Tag, or
- * undefined when the model has no deal or the deal has lapsed.
+ * The selector badge for one model: its ACTIVE deal as a short Tag, or —
+ * when no deal is live — a maintained release marker such as the `1214`
+ * badge on `deepseek/deepseek-v4.1-flash`.
  *
  * DSH's model selector renders `LlmModelInfo.badge` as a Tag — BEFORE the name
  * in the composer trigger, AFTER it in the menu rows — through the host locale,
- * so the badge follows the UI language. Expiry uses the same clock as
+ * so localized deal text follows the UI language. Expiry uses the same clock as
  * {@link dealLabel}: the same instant that hides the description marker also
- * drops the badge. Plan tier, peak state, Image support and context length stay
- * in the model `description` (they are sentences, not labels); this is the
- * deal/promo marker only.
+ * drops the deal badge and lets the release marker show through. Plan tier,
+ * peak state, Image support and context length stay in the model `description`
+ * (they are sentences, not labels); this is the badge slot only.
  *
  * The tone is `success` for every promo: a free row and a discounted row are
- * both benefits, and the text already distinguishes them.
+ * both benefits, and the text already distinguishes them. Release markers use
+ * `info`, keeping them distinct from promotions.
  */
 export function modelBadge(modelId: string, now: number = Date.now()): ProviderModelBadge | undefined {
   const label = dealLabel(modelId, now)
-  if (label === undefined) return undefined
-  return { text: dealBadgeText(label), tone: 'success' }
+  if (label !== undefined) return { text: dealBadgeText(label), tone: 'success' }
+  return KNOWN_RELEASE_BADGES[modelId]
 }
 
 /**

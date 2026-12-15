@@ -2124,9 +2124,43 @@ test('配置未获确认时附宿主原因，未提交密钥就不再提密钥',
   const notice = settingsWriteNotice(state.saveResult, key => zh[key])
   // 这次保存没碰密钥，提示里就不能出现「密钥」——否则会把人引到错误方向。
   assert.doesNotMatch(notice, /密钥/)
-  assert.match(notice, /未写入宿主/)
+  assert.match(notice, /其他插件正在更新或有写入占用配置锁，本次未写入/)
+  assert.match(notice, /重启 DSH 或删除报错中的 \.lock 文件/)
   assert.match(notice, /宿主返回：atomic-write: timed out waiting for the writer lock/)
+  const enNotice = settingsWriteNotice(state.saveResult, key => en[key])
+  assert.match(enNotice, /Another plugin update or write holds the configuration lock; nothing was written/)
+  assert.match(enNotice, /Host returned: atomic-write: timed out waiting for the writer lock/)
   controller.dispose()
+})
+
+test('保存带密钥且遇到写锁超时，同时说明配置与密钥均未写入并附宿主原文', () => {
+  const notice = settingsWriteNotice({
+    config: 'unconfirmed',
+    credential: 'not-issued',
+    issue: undefined,
+    refreshFailed: false,
+    credentialRef: undefined,
+    hostError: 'atomic-write: timed out waiting for the writer lock at C:\\Users\\Admin\\.dsh\\profiles\\web\\package.json.lock',
+  }, key => zh[key])
+  assert.match(notice, /其他插件正在更新或有写入占用配置锁，配置与密钥均未写入/)
+  assert.match(notice, /\.lock 文件/)
+  assert.match(notice, /宿主返回：atomic-write: timed out waiting for the writer lock/)
+})
+
+test('权限不足、上层覆盖与重载失效类宿主拒绝均给出对应可读提示', () => {
+  const base = { config: 'unconfirmed' as const, credential: 'none' as const, issue: undefined, refreshFailed: false, credentialRef: undefined }
+  assert.match(
+    settingsWriteNotice({ ...base, hostError: "EACCES: permission denied, open '/home/user/.dsh/cordis.patch.yml'" }, key => zh[key]),
+    /无写入权限.*宿主返回：EACCES/, 
+  )
+  assert.match(
+    settingsWriteNotice({ ...base, hostError: 'Configuration for "llm-commandcode" is overridden by a home patch or command-line overlay' }, key => zh[key]),
+    /全局配置或启动参数覆盖.*宿主返回：Configuration for/, 
+  )
+  assert.match(
+    settingsWriteNotice({ ...base, hostError: 'Configuration plugin is no longer active' }, key => zh[key]),
+    /刚发生重载.*请刷新页面后重试.*宿主返回：Configuration plugin is no longer active/, 
+  )
 })
 
 test('保存带密钥且配置未获确认时，同时说明配置与密钥都未写入', async () => {

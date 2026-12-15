@@ -3,10 +3,12 @@
  *
  * A badge is the short Tag DSH's model selector draws beside a model name
  * (`LlmModelInfo.badge`); the plugin derives it from the vendored deal
- * snapshot, so these cases pin the two things that could silently regress:
- * WHICH models get a badge (active deals only, on the same expiry clock as the
- * description marker) and WHAT it says (localized text with an English
- * fallback for labels the translation table does not know).
+ * snapshot or a maintained release marker, so these cases pin the things that
+ * could silently regress: WHICH models get a badge (active deals first, then
+ * release markers; deals expire on the same clock as the description marker),
+ * WHAT it says (localized text with an English fallback for labels the
+ * translation table does not know), and that only the exact catalog row is
+ * marked.
  */
 
 import { test } from 'node:test'
@@ -33,6 +35,31 @@ test('a percentage-off deal advertises the discount, not FREE', () => {
   })
 })
 
+test('DeepSeek V4.1 Flash advertises its maintained 1214 release marker', () => {
+  assert.deepEqual(modelBadge('deepseek/deepseek-v4.1-flash'), {
+    text: '1214',
+    tone: 'info',
+  })
+  // The marker belongs to that exact catalog row, not its Fast/Ultrafast siblings.
+  assert.equal(modelBadge('deepseek/deepseek-v4.1-flash-fast'), undefined)
+  assert.equal(modelBadge('deepseek/deepseek-v4.1-flash-ultrafast'), undefined)
+})
+
+test('a live deal keeps the badge slot, then the release marker returns after expiry', () => {
+  const id = 'deepseek/deepseek-v4.1-flash'
+  const expiry = Date.parse('2026-12-16T00:00:00Z')
+  Object.assign(KNOWN_DEALS, { [id]: { label: 'FREE', free: true, expiresAt: '2026-12-16T00:00:00Z' } })
+  try {
+    assert.deepEqual(modelBadge(id, expiry - 1), {
+      text: { en: 'FREE', zh: '免费' },
+      tone: 'success',
+    })
+    assert.deepEqual(modelBadge(id, expiry), { text: '1214', tone: 'info' })
+  } finally {
+    delete (KNOWN_DEALS as Record<string, unknown>)[id]
+  }
+})
+
 test('a lapsed deal advertises nothing, on the same clock as the description', () => {
   // The snapshot no longer carries a dated promo (the Ling 3.1 Flash 1019 free
   // row left `KNOWN_DEALS` when its `2026-11-03T16:00Z` window ended), so the
@@ -50,7 +77,7 @@ test('a lapsed deal advertises nothing, on the same clock as the description', (
   }
 })
 
-test('a model with no deal advertises nothing', () => {
+test('a model with neither a deal nor a release marker advertises nothing', () => {
   assert.equal(modelBadge('deepseek/deepseek-v4-pro'), undefined)
   // Unknown ids (a catalog row newer than the snapshot) are not an error.
   assert.equal(modelBadge('some-future-model'), undefined)

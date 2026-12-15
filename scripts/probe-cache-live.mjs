@@ -5,8 +5,8 @@
  *
  * Run: node --import tsx scripts/probe-cache-live.mjs
  * Override: LIVE_PREFIX_LINES=2000 LIVE_REPORT_PATH=/private/tmp/report.json
- * Set LIVE_ENGINE_MODULES to the dsh engine's node_modules directory when the
- * local rc.2 engine is installed somewhere other than the default below.
+ * LIVE_ENGINE_MODULES is required: point it at the dsh engine's node_modules
+ * directory (holding @deepseek-ai/dsh-attachment-local).
  * LIVE_IMAGE_NOTE_MODE=none removes the image-carrier note for an A/B run.
  * LIVE_CACHE_MARK=image tests an ephemeral marker on image content blocks.
  * LIVE_ADAPTER_OFFLOAD=1 drives the opt-in adapter failure through the real
@@ -21,7 +21,8 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CommandCodeAdapter, resolveAuthFileApiKey } from '../src/adapter.ts'
 
-const engineModules = process.env.LIVE_ENGINE_MODULES ?? '/Users/mars-sea/.npm/_npx/4f4f47d9854f3c73/node_modules'
+const engineModules = process.env.LIVE_ENGINE_MODULES
+if (!engineModules) throw new Error('Set LIVE_ENGINE_MODULES to the dsh engine node_modules directory')
 const requireEngine = createRequire(`${engineModules}/@deepseek-ai/dsh-attachment-local/package.json`)
 const sharp = requireEngine('sharp')
 const { readRequestImageFile } = await import(`${engineModules}/@deepseek-ai/dsh-attachment-local/lib/index.js`)

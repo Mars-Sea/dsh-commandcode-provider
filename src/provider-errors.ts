@@ -332,19 +332,24 @@ export function parseProviderError(errText: string): ParsedProviderError {
  * bilingual — the harness renders it verbatim in its retry chrome.
  *
  * The optional `priorRejection` records a refusal from an earlier transport
- * attempt in this same call (see {@link isMessagesPermissionRejection}), so a
- * failed CLI fallback still shows what the Messages surface said first. It is
+ * attempt in this same call (see {@link isMessagesPermissionRejection} and
+ * {@link isMessagesImageRejection}), so a failed fallback still shows what the
+ * Messages surface said first. It is
  * presentation only: classification, retry budget and failure code all keep
  * reading the current attempt.
  */
+export type PriorTransportRejection =
+  | string
+  | { readonly kind: 'messages-permission' | 'messages-image'; readonly identifier: string }
+
 export function generateHttpError(
   status: number,
   errText: string,
   retryAfterMs?: number,
   parsed: ParsedProviderError = parseProviderError(errText),
-  // 本次调用此前失败过的有界标识（目前只有 messages 的 `permission_error`）。
+  // 本次调用此前失败过的有界标识（messages 的 `permission_error` 或含图 `invalid_request_error`）。
   // 只进入最终文案，不参与分类、重试预算与失败码，否则展示层会反过来改变行为。
-  priorRejection?: string,
+  priorRejection?: PriorTransportRejection,
   /**
    * ZDR decision this request left with (issue #155): `'on'` sent the
    * `x-cmd-zdr: 1` header, `'exempt'` omitted it for a `zdrOverrides` model,
@@ -353,6 +358,12 @@ export function generateHttpError(
    * keeps the legacy "enforced" wording.
    */
   zdrMode?: ZdrMode,
+  /**
+   * True when the caller stayed on `/messages` for an image-bearing request
+   * because the user forced `protocol: 'messages'` (issue #158), so the 400
+   * copy points at the forced transport instead of blaming model/plan.
+   */
+  forcedMessagesImageRefusal = false,
 ): LlmError {
   // Historically this diagnosis reads only a nested `error` envelope; root
   // fields still feed account rotation and the Go-plan fallback below.
@@ -557,19 +568,29 @@ export function generateHttpError(
     diagnosticType === undefined ? undefined : `错误类型：${diagnosticType}`,
   ].filter((value): value is string => value !== undefined)
   const diagnostic = identifiers.length === 0 ? '' : `（${identifiers.join('；')}）`
-  // 以本次（回退后的 CLI 直连）结果为主，另附此前反代侧的拒绝标识：只报第二段
+  // 以本次（回退后的传输）结果为主，另附此前反代侧的拒绝标识：只报第二段
   // 链路，用户无从判断 messages 端点拒绝过什么。标识再过一次同样的有界校验，
   // 免得上游正文里的任意串经此进入展示文案。
-  const priorIdentifier = priorRejection === undefined ? undefined : safeIdentifier(priorRejection)
+  const priorKind = typeof priorRejection === 'object' && priorRejection !== null
+    ? priorRejection.kind
+    : 'messages-permission'
+  const priorRaw = typeof priorRejection === 'object' && priorRejection !== null
+    ? priorRejection.identifier
+    : priorRejection
+  const priorIdentifier = priorRaw === undefined ? undefined : safeIdentifier(priorRaw)
   const priorNote = priorIdentifier === undefined
     ? ''
-    : `此前 Messages 接口以 ${priorIdentifier} 拒绝，已回退 CLI 直连，仍未成功。`
+    : priorKind === 'messages-image'
+      ? `此前 Messages 接口以 ${priorIdentifier} 拒绝含图请求，已回退 Chat Completions，仍未成功。`
+      : `此前 Messages 接口以 ${priorIdentifier} 拒绝，已回退 CLI 直连，仍未成功。`
   return providerError(
     `Command Code 请求失败（HTTP ${status}）${diagnostic}：`
       + (status === 429 ? '请求受到用量或速率限制，请稍后重试并检查账户额度。'
         : status === 408 ? '服务端处理超时，请稍后重试。'
           : status >= 500 ? '上游服务暂时无法完成请求，请稍后重试。'
-          : '服务端拒绝了本次请求，请检查模型、套餐和请求设置。')
+          : forcedMessagesImageRefusal
+            ? 'Messages 接口拒绝了含图请求；当前配置强制指定了 protocol: messages 未自动回退，请改用 auto 或 openai 后重试。'
+            : '服务端拒绝了本次请求，请检查模型、套餐和请求设置。')
       + priorNote,
     httpErrorCode(status),
     {
@@ -809,7 +830,7 @@ function readWindowLimitEvidence(
 /**
  * True when a pre-stream rejection is Command Code's Go-plan gate
  * (`upgrade_required`) — the only plan without Provider API access. Only this
- * class of rejection should fall back to the CLI `/alpha/generate` transport;
+ * class of rejection should fall back to the CLI `/v1/generate` transport;
  * other 4xx/5xx must surface as ordinary errors so real account/model
  * problems are not masked.
  */
@@ -834,7 +855,7 @@ export function isUpgradeRequiredError(
  * with Anthropic's `permission_error` (issue #84).
  *
  * 职责：把「反代 Claude 链路对该账号不放行」这一种拒绝，从普通权限失败里
- * 单独认出来，交给适配器决定是否改用 CLI 直连（`/alpha/generate`）。
+ * 单独认出来，交给适配器决定是否改用 CLI 直连（`/v1/generate`）。
  *
  * 为什么边界如此窄：只认 HTTP 403 加上结构化的 `code`/`type` 等于
  * `permission_error`，不扫原始正文。正文可能回显输入或返回整页英文错误，
@@ -847,4 +868,36 @@ export function isMessagesPermissionRejection(
 ): boolean {
   if (status !== 403) return false
   return (parsed.code ?? parsed.type)?.toLowerCase() === 'permission_error'
+}
+
+/**
+ * True when the Messages surface (`/provider/v1/messages`) refused an
+ * image-bearing request with Anthropic's `invalid_request_error` (issue #158).
+ *
+ * 职责：把双端点模型在 `/messages` 通道被上游临时拒绝图片输入的 400 从普通
+ * 400 中识别出来，交给适配器按需回退到 `/chat/completions`，同时保留纯文本
+ * 轮次与上游修复后的 Prompt Cache 命中。
+ *
+ * 为什么收窄边界：只认 HTTP 400 + 结构化 `invalid_request_error`，并排除已知
+ * 非图片类拒绝（额度/套餐、输出上限、上下文超长、JSON 节点上限、非法空
+ * assistant 历史），避免把这些真实错误白白再打一次 Chat Completions。
+ */
+export function isMessagesImageRejection(
+  status: number,
+  errText: string,
+  parsed: ParsedProviderError = parseProviderError(errText),
+): boolean {
+  if (status !== 400) return false
+  if ((parsed.code ?? parsed.type)?.toLowerCase() !== 'invalid_request_error') return false
+  if (classifyAccountRejection(status, errText, parsed) !== undefined) return false
+  const detail = parsed.message !== undefined && parsed.message !== '' ? parsed.message : errText.slice(0, 500)
+  if (
+    OUTPUT_LIMIT_REJECTION.test(detail)
+    || isContextOverflowDetail(detail)
+    || JSON_NODE_LIMIT_REJECTION.test(detail)
+    || ASSISTANT_MESSAGE_SHAPE_REJECTION.test(detail)
+  ) {
+    return false
+  }
+  return true
 }

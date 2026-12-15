@@ -270,7 +270,7 @@ export interface Config {
    * 运行时学到的输出上限、以及网关总上限（131 072）三者取最小。填正整数＝
    * 再与推导值取最小，永远不会突破三者；越界值由配置校验拒绝。
    * 填 `0`＝**不发送** `max_tokens` 字段，把单轮输出规模交回平台自行限制——
-   * 这是报告者要的「不再被硬切」，但仅 CLI（`/alpha/generate`）与 OpenAI
+   * 这是报告者要的「不再被硬切」，但仅 CLI（`/v1/generate`）与 OpenAI
    * （`/provider/v1/chat/completions`）两条传输支持：Anthropic Messages 端点
    * 必填该字段，缺失会被上游拒绝，因此 Claude 链路仍按推导值发送。
    * 宿主显式传入的每次调用预算（如会话标题的 64）优先于此设置。
@@ -371,7 +371,7 @@ export interface Config {
    * Wire-protocol override (issue #145). Unset/`auto` keeps the shipped
    * routing: billing and cache facts pick the transport, with the Provider API
    * as the fallback. `'openai'` prefers `/provider/v1/chat/completions`,
-   * `'cli'` forces `/alpha/generate`, and `'messages'` forces the Anthropic
+   * `'cli'` forces `/v1/generate`, and `'messages'` forces the Anthropic
    * Messages translation layer at `/provider/v1/messages`.
    *
    * The Messages endpoint is the one transport where a non-Claude model can

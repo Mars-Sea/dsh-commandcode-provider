@@ -8,7 +8,7 @@
  * keys and the age buckets, so a wording or threshold change fails here rather
  * than only in the browser.
  *
- * The React tree is not rendered: `./service-status.ts` is deliberately
+ * The React tree is not rendered: `../src/client/service-status.ts` is deliberately
  * React-free, like the other controller modules in this directory.
  */
 
