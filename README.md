@@ -29,7 +29,7 @@ Unofficial [DeepSeek Harness](https://deepseek-harness.github.io/deepseek-harnes
 ## Features
 
 - **Plugin bundle** — one `dsh plugin add` installs a `commandcode` provider route with the live model catalog.
-- **Settings page** — accounts (keys, browser sign-in, live quota, dedicated models), model visibility, privacy switches, connection options.
+- **Settings page** — accounts (keys, browser sign-in, live quota, dedicated models), model display, context settings and advanced options.
 - **Annotated catalog** — plan tier, deal/`FREE` badge, release/version badge, peak/off-peak, image support and context window in the picker; free models first.
 - **Custom model names** — override a model's display name by catalog id so external tools that match on the name string (peak-hour reminders, cache-pricing plugins) keep working; the model id, request body, pricing and picker order are unchanged.
 - **Multi-account rotation** — an exhausted account hands over to the next one; pin a preferred account or route models to dedicated ones.
@@ -53,7 +53,7 @@ Unofficial [DeepSeek Harness](https://deepseek-harness.github.io/deepseek-harnes
 
 <img src="assets/screenshots/usage-dashboard.png" alt="Usage dashboard" width="520">
 
-**Settings page** — accounts with live quota, model visibility, privacy switches, connection options:
+**Settings page** — accounts with live quota, model display, context settings and advanced options:
 
 <img src="assets/screenshots/settings-page.png" alt="Command Code settings page with the account usage card" width="640">
 
@@ -104,6 +104,8 @@ cmd login        # macOS/Linux; native Windows: cmdc login
 ```
 
 Or skip the CLI: click **Sign in to Command Code** under **Settings → Command Code** — the browser opens the commandcode.ai authorization page (the same flow `cmd login` runs) and the key is stored locally once you approve. You can also create a key on the [Keys page](https://commandcode.ai/mars-sea/settings/keys) and paste it, or `export COMMANDCODE_API_KEY="user_..."`.
+
+Sign-in captures the gateway and credential reference at the start. If the gateway or destination changes or the target account is removed, sign-in stops. Start a new sign-in for the current destination. If the credential service already completed the write, check the original account before signing in again. Restart account setup if the new reference is taken during authorization.
 
 > The sign-in flow needs the Host and your browser on the same machine (loopback callback). With a remote Host, paste the key manually; a literal composition-level `apiKey`, if set, still takes precedence over a signed-in credential.
 
@@ -161,7 +163,7 @@ The plugin registers a `/commandcode` slash command showing per-account usage:
 /commandcode        (or /commandcode status)
 ```
 
-Its copy follows the shell's locale: explicit `lang: 'en' | 'zh'` in the `llm-commandcode` plugin config wins, otherwise `LC_ALL`/`LANG` is read, otherwise it falls back to `zh`. The web settings page is independent — it follows the browser's language preference.
+An explicit `lang` setting (`zh` or `en`) takes precedence. Otherwise the command reads the first nonempty value of `LC_ALL` and `LANG`. An English language tag selects English. Chinese and unrecognized tags use Chinese. The web page follows the browser locale.
 
 ## Account rotation
 
@@ -170,7 +172,7 @@ With several Command Code subscriptions, the plugin **switches to the next accou
 - **Setup** — **Add account** in the **Accounts** card at Settings → **Command Code**, then sign in or paste an API key. Account actions (add, rename, replace or clear a key, remove, pin) apply immediately; only the other settings wait for the Save bar. The top-level key always serves first as the `default` account.
 - **Manual switching** — **Pin this account** in an account's **⋯** menu makes it preferred; if it is exhausted, requests fall back to the others and return once its window resets. **Unpin** returns to automatic rotation.
 - **Dedicated models** — expand an account and pick its **Dedicated models** from the live catalog. Those requests serve from that account while it is usable; an exhausted account falls back to the normal rotation. A model belongs to one account at a time (stored as `modelAccountRules`).
-- **Show only favorite models** — the **Visible models** picker in the **Models & context** card keeps only the checked models in the picker; unchecked shows all (the default).
+- **Show only favorite models** — the **Visible models** picker in the **Model display** card keeps only the checked models in the picker; unchecked shows all (the default).
 
 Each account row shows its plan, status and 5-hour, weekly and monthly meters; expand it for the full report, or run `/commandcode`. When a refreshed report shows a spent window, that account also leaves automatic selection until the window resets. The equivalent YAML is in [Configure](#configure).
 
@@ -178,7 +180,7 @@ Each account row shows its plan, status and 5-hour, weekly and monthly meters; e
 
 **Provider ID.** This plugin registers the `commandcode` model route. If you also configure Command Code under `llm-pi-ai.config.providers` in your profile's `cordis.patch.yml`, give that entry a distinct key such as `commandcode-pi`. A duplicate `commandcode` key can prevent pi-ai from registering its providers and disable **Add model provider**. To recover, rename the pi-ai entry, update any model selections that reference it, and reload the profile or restart DSH. See [issue #129](https://github.com/Mars-Sea/dsh-commandcode-provider/issues/129).
 
-**Settings → Command Code** groups the options as **Accounts** (keys, sign-in, live quota, pinning, dedicated models), **Models & context** (out-of-plan filter, visible models, context length, output limit), **Privacy & security** (zero data retention), **Integrations & display** (web search, sidebar quota card) and **Advanced** (API base URL, timeouts, transport retries, image offload). The same options live in `$DSH_HOME/settings.yaml` and apply immediately, without a restart:
+**Settings → Command Code** has four groups. **Accounts** covers sign-in, quotas, pinning and model assignments. **Model display** covers plan filtering, visibility and custom names. **Context** covers windows and output limits. **Advanced** covers ZDR and exceptions, web search, the sidebar quota card and image offload. Set the API base, request and stream idle timeouts and transport retry count in `$DSH_HOME/settings.yaml`. Those fields are hidden on the web page. New requests pick up saved settings.
 
 ```yaml
 llm-commandcode:
@@ -206,7 +208,7 @@ llm-commandcode:
   # contextWindow: 131072                # optional: custom context length for every model
   # contextWindowOverrides:              # optional: per-model context lengths; wins over contextWindow
   #   deepseek/deepseek-v4-pro: 65536
-  # maxOutputTokens: 65536               # optional: per-turn output limit; 0 sends no max_tokens
+  # maxOutputTokens: 65536               # See protocol-specific rules for 0 below
   # modelNames: { "deepseek/deepseek-v4.1-flash": "DeepSeek V4.1 Flash" }   # optional: display-name overrides by catalog id
 ```
 
@@ -215,7 +217,7 @@ llm-commandcode:
 | Option | Effect |
 |---|---|
 | `contextWindow`, `contextWindowOverrides` | Replace the catalog `context_length` the harness meters and compacts on (issue #86). Use it when the catalog over-reports the window (sessions then fail with `context_length_exceeded`) or under-reports it (sessions compact too early). Whole tokens in 1 – 10,000,000; `32K`/`1M` shorthand accepted. |
-| `maxOutputTokens` | Per-turn `max_tokens` cap. Every request already carries `max_tokens`, resolved as the smallest of the model's published ceiling, the runtime-learned ceiling and the gateway cap of 131,072 — a passive hard limit that cuts the answer with no warning to the model. A positive number can only **tighten** it; `0` sends **no** field at all, which is the fix for answers cut off mid-sentence (`0` affects the CLI and OpenAI transports only; Claude's Anthropic Messages endpoint requires the field). An empty field clears the setting — it is not the same as writing `0`. |
+| `maxOutputTokens` | By default, the smallest of the published model ceiling, learned limit and gateway cap of 131,072 applies. A positive setting can lower it. With `0`, CLI and OpenAI omit `max_tokens` only if the host supplied no explicit `maxTokens`. Messages always requires a budget. Clearing the setting restores the default. |
 | `offloadSeenImagesForCache` | On the CLI transport a new image can make the reported prompt cache retreat to the first historical image even when every previous request message is byte-identical. Enabling it replaces an older image with a stable text placeholder once this model has answered with it, so later text stays cached without replaying old pixels. It mitigates the cost spike but does not repair Command Code's multimodal cache behavior, and the model cannot inspect an offloaded image again without rereading the source file. Off by default. [Live evidence](docs/issue-64-cache-review.md). |
 | `modelNames` | Optional map of catalog model id → custom display name; only the picker label (`LlmModelInfo.name`) changes, so external tools that match on the model name string (peak-hour reminders, cache-pricing plugins) can be made to line up — our default ` (CC)` suffix and upstream's ` (latest)` suffix are what break them. **Unset or empty (the default) keeps the name exactly as today: `${catalogName} (CC)`**, with any upstream ` (latest)` preserved; an unknown model with no catalog row still shows the bare id. The model id, request body, pricing, peak labels, price table, `commandcode/prices` wire and Remote descriptor count are unchanged; sorting still uses the catalog original name, so renaming never reorders the picker. Configurable on the Web settings page only for now — the terminal settings page is not wired up. |
 
@@ -235,7 +237,7 @@ When your deployment mounts the web capability (`@deepseek-ai/dsh-web` + `@deeps
 
 Command Code can serve a request only through upstreams that retain no prompts or completions and never train on them — the same opt-in the official CLI exposes as `CMD_ZDR=1`, and the `x-cmd-zdr: 1` header on the Provider API ([official docs](https://commandcode.ai/docs/resources/zdr)).
 
-**Off by default.** Turn it on with the *"Zero data retention (ZDR)"* toggle (`zdr`) in the Privacy & security card, or in your profile config.
+**Off by default.** Turn it on with the *"Zero data retention (ZDR)"* toggle (`zdr`) in the Advanced card, or in your profile config.
 
 - While ZDR is on, the header is sent on **every chat request** except a model you exempt below. A model without an available ZDR upstream fails with `422 cmd_zdr_no_providers`; the request is never retried without the header.
 - **Per-model exceptions** (`zdrOverrides`, issue #155): set `zdrOverrides: { 'catalog/model-id': false }` in the config, or pick the models under **ZDR exception models** right below the ZDR switch on the settings page. Those models are sent **without** `x-cmd-zdr: 1` even while ZDR is on, so they may be served by upstreams that retain prompts. Each option in that picker is labelled `支持 ZDR` / `不支持 ZDR` (`Supports ZDR` / `No ZDR`) from the maintained snapshot, so models with no ZDR-capable upstream are easy to spot. Only `false` removes the header; `true` and absent entries follow the global switch, and the whole table is inert while `zdr` is off. Unset (the default) behaves exactly as before.
@@ -246,15 +248,20 @@ Command Code can serve a request only through upstreams that retain no prompts o
 
 - **Image input is model-gated** — only Vision models accept images; text-only models refuse them, and dsh rejects switching a text-only model into an image-bearing session. The adapter reports the size actually put on the wire (long edge 1568, encoded bytes capped at 1 MiB), and the provider caps a single request (around 50 MB, undocumented); images beyond that budget are replaced by a short "image omitted" note, and an over-sized request is retried once with a smaller image budget.
 - **No `stop` sequences** — requests carrying one fail.
-- **Historical reasoning is replayed on both transports** so a tool-calling loop keeps its chain of thought: `/provider/v1/chat/completions` passes it back as `reasoning_content`, `/v1/generate` carries it as a `reasoning` block inside the rebuilt assistant turn. Only tool calls with a paired tool result are replayed. A turn that recorded no reasoning at all — one produced before a mid-session switch away from a non-thinking model — is filled with a short placeholder when the target model thinks, so a model switch no longer kills the conversation.
-- **API routes follow the official CLI** (since command-code@1.95.0): chat, billing, usage and search all use `/v1/*`. A base URL that still serves only the older `/alpha/*` spelling is detected once — a 404 on the generate route — and the process falls back to it for every later request.
+- **Reasoning replay depends on the protocol.** CLI uses `reasoning` blocks and OpenAI uses `reasoning_content`. Both can supply a placeholder when a thinking model needs one. Messages replays only matching signed thinking blocks or the original encrypted blocks. All three replay only tool calls with matching results.
+- The plugin trims trailing slashes from the gateway URL and keeps the reverse proxy path. Use the credential field for secrets. URLs with a username or password are rejected. After a gateway change, restart any request that stopped because its key could no longer be verified.
+- **Legacy routing is scoped to the complete `apiBase`**, including the reverse proxy path. Each CLI request receiving a 404 on `/v1/generate` can try `/alpha/generate` once. Later CLI, account, sign-in validation, probe and search requests to that gateway use that prefix for the process lifetime. OpenAI, Messages and the catalog stay on `/provider/v1/*`.
+- A malformed stream fails the response to prevent assembling damaged tool arguments. Stream errors use classified diagnostics. On the first history read after the upgrade, the host recomputes outdated cost checkpoints.
+- The account card checks failed or incomplete reports every 30 seconds for up to five automatic reads. A manual refresh starts a new cycle. The sidebar keeps its own schedule. Start sign-in again after reconnecting to a remote host.
 - **Tool parameter schemas are normalized** to the object root the provider requires, so a tool declared without one (a third-party plugin's hand-written schema, an MCP server's `inputSchema`, a generated root `$ref`) no longer fails the turn with `schema must be a JSON Schema of 'type: "object"'`.
 - **Automatic retries apply to the direct `commandcode` route** — bounded retries (including `REASONING_LIMIT`) and per-step budgets are scoped to `provider === 'commandcode'`. Wrapper providers (such as a custom hedging adapter delegating to `commandcode`) must declare their own `providerRetryPolicy()` if they want the same retry coverage.
 - The model catalog is browsable without a key; chat requests need one.
 
 ## Permissions & privacy
 
-The plugin only communicates between your local dsh profile and your Command Code account: locally it touches only the credential store and the models cache (plus `~/.commandcode/auth.json` as a last-resort fallback); on the network it calls only the Command Code API. No telemetry. With **zero data retention** on, chat requests require a ZDR upstream; models without one fail instead of running without the protection.
+- Chat, model listings, account usage and search use the configured gateway. The plugin uses host credentials and a local model cache, with the official CLI's `~/.commandcode/auth.json` as a fallback. Cost and model analytics read history within the host. When a usage sample is invalid, both use the latest valid sample from the same attempt. Missing usage stays unknown.
+- The browser may contact the npm registry for updates and GitHub or jsDelivr for public service status. Browser `localStorage` holds fold preferences, version checks and service-status caches.
+- `DSH_COMMANDCODE_TRACE` is off by default. Enabling it may record model output and tool content locally. Keep raw traces private. ZDR controls upstream routing, is off by default and supports per-model exceptions.
 
 ## Disabling / uninstalling
 
@@ -267,6 +274,7 @@ The plugin only communicates between your local dsh profile and your Command Cod
 npm install
 npm run typecheck   # tsc --noEmit
 npm test            # node --test via tsx
+npm run test:maintenance  # Offline extractor, snapshot and release checks
 npm run build       # tsdown -> lib/
 ```
 

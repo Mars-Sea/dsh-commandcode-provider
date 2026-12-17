@@ -66,6 +66,7 @@
     "test:install": "node scripts/verify-isolated-install.mjs",
     "test:engine": "node scripts/verify-engine-load.mjs",
     "test:pack": "node scripts/verify-package-exports.mjs",
+    "test:maintenance": "node --test scripts/commandcode-upstream/tests/extract-cli.test.mjs && node scripts/check-model-snapshot.mjs && python3 -B -m unittest discover -s scripts/commandcode-upstream/tests && python3 -B -m unittest discover -s scripts/dsh-release-upgrade/tests",
     "test:update": "node scripts/verify-plugin-update.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test tests/**/*.test.ts"
