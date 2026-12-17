@@ -10,7 +10,15 @@
  * @module dsh-commandcode-provider/client/panel-slots
  */
 
-import type { SidebarFooterActionOwnerProps } from './panel-view.tsx'
+/**
+ * Owner share of the sidebar-foot action hole: the shell renders the foot area
+ * and hands each action only the column fold state. There is no button chrome
+ * and no `label` seat — the entry is the whole surface.
+ */
+export interface SidebarFooterActionOwnerProps {
+  /** Whether the sidebar renders wide content (false = 56px rail). */
+  wide: boolean
+}
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface SlotMap {

@@ -552,3 +552,25 @@ test('宿主拒绝的原文随报告返回，但不改变确认结论', async ()
   assert.equal(report.message, message)
   await scope.dispose()
 })
+
+test('先看到新版本后返回的旧保存回执不能倒退凭据引用', async () => {
+  const fake = fakeContext()
+  fake.answerDescribe({ writable: true, namespaces: [row({ revision: 1 })] })
+  const scope = createSettingsScope<Record<string, unknown>>(fake.context, 'llm-commandcode', fake.resolveRemote)
+  await flush()
+  let release!: () => void
+  const gate = new Promise<void>(done => { release = done })
+  fake.answerMutate(row({ revision: 2, value: { apiKeyEnv: 'OLD' } }))
+  const original = fake.settingsNamespace.mutate
+  fake.settingsNamespace.mutate = async (...args) => { const result = await original(...args); await gate; return result }
+  const pending = scope.set('zdr', true)
+  await flush()
+  fake.answerDescribe({ writable: true, namespaces: [row({ revision: 3, value: { apiKeyEnv: 'NEW' } })] })
+  scope.refresh()
+  await flush()
+  release()
+  await pending
+  assert.equal(scope.getSnapshot().revision, 3)
+  assert.equal(scope.getSnapshot().value?.apiKeyEnv, 'NEW')
+  await scope.dispose()
+})

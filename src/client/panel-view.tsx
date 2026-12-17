@@ -31,22 +31,13 @@ import { ServiceStatusPill } from './service-status-pill.tsx'
 import type { ServiceProbeMethod } from './use-service-status.ts'
 // SlotMap merge for `main` / `sidebar.footer.action` (load-bearing: the slots
 // this file's components register into are typed only by that augmentation).
-import './panel-slots.ts'
+import type { SidebarFooterActionOwnerProps } from './panel-slots.ts'
+export type { SidebarFooterActionOwnerProps } from './panel-slots.ts'
 import { AnalyticsView } from './analytics-view.tsx'
 import type { AnalyticsState } from './analytics.ts'
 import type { AnalyticsQuery } from '../analytics-wire.ts'
-import type { CommandCodePriceTable } from '../usage-wire.ts'
+import type { CommandCodePriceTable } from '../price-types.ts'
 import type { SessionCostPricesState } from './prices.ts'
-
-/**
- * Owner share of the sidebar-foot action hole: the shell renders the foot area
- * and hands each action only the column fold state. There is no button chrome
- * and no `label` seat — the entry is the whole surface.
- */
-export interface SidebarFooterActionOwnerProps {
-  /** Whether the sidebar renders wide content (false = 56px rail). */
-  wide: boolean
-}
 
 /**
  * The injected face both panel slots carry. Bound by the client entry so the

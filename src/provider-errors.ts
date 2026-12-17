@@ -162,7 +162,9 @@ export function streamErrorToLlmError(value: unknown, fallbackMessage?: string):
   const detail = [stringValue(record?.code), stringValue(record?.type), message]
     .filter((part): part is string => part !== undefined && part !== '')
     .join(' ')
+  // 原始错误仅供分类，不向会话、日志透传网关回显的请求、凭据或未知对象。
   const statusOption = statusCode !== undefined ? { status: statusCode } : undefined
+  const diagnostic = 'Command Code stream error' + (statusCode === undefined ? '' : ' (HTTP ' + statusCode + ')')
 
   if (OUTPUT_LIMIT_REJECTION.test(detail)) {
     // Checked BEFORE the overflow test, and that ordering is the whole point:
@@ -191,7 +193,7 @@ export function streamErrorToLlmError(value: unknown, fallbackMessage?: string):
     // chrome — and it names the recovery the harness is already performing.
     return bilingual(
       CONTEXT_WINDOW_EXCEEDED_CODE,
-      `Command Code stream error: ${message}`,
+      diagnostic,
       'Command Code API 拒绝了这次请求：内容超出模型上下文窗口。正在压缩上下文后重试；如仍失败，请新建会话或减少上下文',
       statusOption,
     )
@@ -208,7 +210,7 @@ export function streamErrorToLlmError(value: unknown, fallbackMessage?: string):
       : (statusCode !== undefined ? retryableStatus : true))
   if (!retryable) {
     return providerError(
-      `Command Code stream error: ${message}`,
+      diagnostic,
       'PROVIDER_STREAM_ERROR',
       statusOption,
     )
@@ -218,13 +220,13 @@ export function streamErrorToLlmError(value: unknown, fallbackMessage?: string):
     const wait = rejection.resetAtMs === undefined ? 0 : Math.min(RETRY_MAX_DELAY_MS, Math.max(1000, rejection.resetAtMs - Date.now()))
     return bilingual(
       rejection.reason === 'rate-limit' ? 'RATE_LIMIT' : THROTTLED_CODE,
-      `Command Code stream error: ${message}`,
+      diagnostic,
       rejection.reason === 'rate-limit' ? 'Command Code 用量窗口已限流，等待恢复' : 'Command Code 请求暂时被限流，正在重试',
       { ...statusOption, ...(wait > 0 ? { providerRetryAfterMs: wait } : {}) },
     )
   }
   return providerError(
-    `Command Code stream error: ${message}`,
+    diagnostic,
     'SERVER',
     statusOption,
   )
@@ -244,7 +246,7 @@ export function streamErrorToLlmError(value: unknown, fallbackMessage?: string):
  */
 export type AccountRotationReason = 'rate-limit' | 'throttled' | 'invalid-credential' | 'unavailable'
 
-interface ParsedProviderError {
+export interface ParsedProviderError {
   root?: Record<string, unknown>
   nested?: Record<string, unknown> | undefined
   code?: string | undefined

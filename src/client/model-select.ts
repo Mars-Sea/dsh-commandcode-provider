@@ -164,11 +164,11 @@ export type ModelGroupSelectionState = 'none' | 'partial' | 'all'
 
 /** Report whether none, some, or all `groupIds` are currently selected. */
 export function groupSelectionState(
-  selected: readonly string[],
+  selected: readonly string[] | ReadonlySet<string>,
   groupIds: readonly string[],
 ): ModelGroupSelectionState {
   if (groupIds.length === 0) return 'none'
-  const chosen = new Set(selected)
+  const chosen = 'has' in selected ? selected : new Set(selected)
   let hit = 0
   for (const id of groupIds) {
     if (chosen.has(id)) hit += 1

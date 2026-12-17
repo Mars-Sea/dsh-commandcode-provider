@@ -413,3 +413,17 @@ test('loginHint unavailable appends the message to the hint text', () => {
     { text: 'loginUnavailable', className: 'cc-loginError', title: undefined },
   )
 })
+
+test('远端重绑后旧登录的定时轮询和取消都不触达新宿主', async () => {
+  let active = makeRemote({ begin: [{ ok: true, value: { state: 'waiting', authUrl: 'https://test.invalid/login' } }] })
+  const controller = new CommandCodeLoginController(() => active, POLL_MS)
+  await controller.begin('OLD')
+  controller.disconnect()
+  active = makeRemote()
+  await controller.cancel()
+  await sleep(POLL_MS * 2)
+  assert.deepEqual(active.calls, [])
+  assert.equal(controller.state().phase, 'idle')
+  assert.equal(controller.state().targetRef, undefined)
+  controller.dispose()
+})

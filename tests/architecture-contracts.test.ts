@@ -149,7 +149,7 @@ test('module and bundle boundaries stay intact', () => {
     const code = stripComments(readFileSync(file, 'utf8'))
     assert.doesNotMatch(
       code,
-      /from\s+['"]\.\.\/capabilities(?:\.ts)?['"]/,
+      /from\s+['"]\.\.\/(?:capabilities|model-snapshot|model-prices)(?:\.ts)?['"]/,
       `${relative(REPO_ROOT, file)} must not pull Host capabilities snapshots into the browser bundle`,
     )
     assert.doesNotMatch(

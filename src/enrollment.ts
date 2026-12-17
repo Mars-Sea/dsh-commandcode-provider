@@ -1,7 +1,8 @@
 /** 宿主拥有账号开通的副作用；页面/连接只拥有取消权。恢复日志先于凭据写入落盘。 */
 import type { EnrollmentInput, EnrollmentRecord, EnrollmentState } from './enrollment-wire.ts'
 import type { CommandCodeLoginCredentials } from './login.ts'
-import type { CommandCodeLoginStatus } from './login-wire.ts'
+import { LOGIN_TARGET_CHANGED, LOGIN_TARGET_CHANGED_AFTER_WRITE, type CommandCodeLoginStatus } from './login-wire.ts'
+import { createHash } from 'node:crypto'
 
 interface Account { label?: string; apiKeyEnv?: string; apiKey?: string }
 export interface EnrollmentConfig {
@@ -29,13 +30,18 @@ export interface EnrollmentDeps {
   describe(ref: string): Promise<{ configured: boolean; writable: boolean }>
   set(ref: string, key: string): Promise<void>
   unset(ref: string): Promise<void>
-  login(store: (credentials: CommandCodeLoginCredentials) => Promise<void>): EnrollmentLogin
+  login(store: (credentials: CommandCodeLoginCredentials) => Promise<void>, check: () => void): EnrollmentLogin
+  apiBase?(): string
+  resolve?(ref: string): Promise<string | undefined>
 }
 interface Task {
   owner: string
   state: EnrollmentState
   cancelled: boolean
   writeStarted?: boolean
+  writtenDigest?: string
+  gateway?: string | undefined
+  targetChanged?: boolean
   cleanupStarted?: boolean
   work?: Promise<void>
   flow?: EnrollmentLogin
@@ -76,7 +82,7 @@ export class AccountEnrollmentManager {
     if (this.closed) throw new Error('账号开通服务已关闭')
     if (this.records().some((record) => record.id === input.id)) throw new Error('已有未完成记录，请先处理')
     // 状态只带语义键，文案由浏览器侧按界面语言渲染（见 `EnrollmentMessageKey`）。
-    const task: Task = { owner, cancelled: false, state: { id: input.id, ref: '', phase: 'creating', messageKey: 'enrollmentCreating' } }
+    const task: Task = { owner, gateway: this.deps.apiBase?.(), cancelled: false, state: { id: input.id, ref: '', phase: 'creating', messageKey: 'enrollmentCreating' } }
     this.tasks.set(input.id, task)
     task.work = this.run(task, input).catch(() => {
       task.state = { ...task.state, phase: 'cleanup-needed', messageKey: 'enrollmentCleanupPending' }
@@ -193,13 +199,15 @@ export class AccountEnrollmentManager {
         }
       })
       if (task.cancelled) return await this.cleanup(task)
+      this.checkTarget(task)
       const info = await this.deps.describe(task.state.ref)
+      this.checkTarget(task)
       // 分配引用不应覆盖环境或其他凭据；真正写入仍由凭据服务执行权限检查。
       if (info.configured || !info.writable) throw new Error('凭据引用已占用或不可写')
       let suggested: string | undefined
       if (input.mode === 'manual') await this.store(task, input.key!)
       else {
-        const flow = this.deps.login(async (credentials) => { await this.store(task, credentials.apiKey) })
+        const flow = this.deps.login(credentials => this.store(task, credentials.apiKey), () => this.checkTarget(task))
         task.flow = flow
         const result = await new Promise<CommandCodeLoginStatus>((resolve, reject) => {
           const off = flow.onChange(() => {
@@ -211,10 +219,14 @@ export class AccountEnrollmentManager {
             if (task.cancelled) void flow.cancelAndDrain()
           }, (error: unknown) => { off(); reject(error) })
         })
-        if (result.state !== 'success') throw new Error('浏览器登录未完成')
+        if (result.state !== 'success') {
+          if (result.message === LOGIN_TARGET_CHANGED || result.message === LOGIN_TARGET_CHANGED_AFTER_WRITE) task.targetChanged = true
+          throw new Error('浏览器登录未完成')
+        }
         suggested = input.automaticName ? result.userName?.trim() : undefined
       }
       if (task.cancelled) return await this.cleanup(task)
+      this.checkTarget(task)
       // 先登记已登录事实，再尝试命名。命名失败绝不走删除凭据的补偿分支。
       task.state = { ...task.state, phase: 'naming', messageKey: 'enrollmentNaming', ...(suggested ? { suggestedName: suggested } : {}) }
       try {
@@ -231,13 +243,37 @@ export class AccountEnrollmentManager {
       await task.flow?.cancelAndDrain()
       if (task.state.ref && this.records().some((item) => item.id === task.state.id)) await this.cleanup(task)
       else task.state = { ...task.state, phase: task.cancelled ? 'cancelled' : 'failed', messageKey: task.cancelled ? 'enrollmentCancelled' : 'enrollmentFailed' }
+      if (task.targetChanged && task.state.phase === 'failed') task.state = { ...task.state, messageKey: 'enrollmentTargetChanged' }
     } finally { task.flow?.dispose() }
   }
-  private async store(task: Task, key: string): Promise<void> {
+  /** 任务日志、槽位、网关必须仍属于同一次开通，不能仅凭引用名写入。 */
+  private checkTarget(task: Task): void {
+    const { id, ref } = task.state
+    const { value, base } = this.settings().read()
+    const owners = value.accounts?.filter(slot => slot.apiKeyEnv === ref) ?? []
+    const records = value.accountEnrollmentTasks?.filter(item => item.id === id || item.ref === ref) ?? []
+    const record = records[0]
     if (task.cancelled) throw new Error('已取消')
+    if (task.gateway === this.deps.apiBase?.() && this.tasks.get(id) === task &&
+      records.length === 1 && record?.id === id && record.ref === ref && record.phase === 'pending' &&
+      owners.length === 1 && !owners[0]?.apiKey && owners[0]?.label === record.label &&
+      (value.apiKeyEnv ?? 'COMMANDCODE_API_KEY') !== ref && !base?.accounts?.some(slot => slot.apiKeyEnv === ref) &&
+      !value.credentialCleanupRefs?.includes(ref)) return
+    task.targetChanged = true
+    throw new Error(LOGIN_TARGET_CHANGED)
+  }
+  private async store(task: Task, key: string): Promise<void> {
+    this.checkTarget(task)
+    const info = await this.deps.describe(task.state.ref)
+    this.checkTarget(task)
+    if (info.configured || !info.writable) {
+      task.targetChanged = true
+      throw new Error(LOGIN_TARGET_CHANGED)
+    }
     task.state = { ...task.state, phase: 'writing', messageKey: 'enrollmentWriting' }
-    task.writeStarted = true
     await this.deps.set(task.state.ref, key)
+    task.writeStarted = true
+    task.writtenDigest = createHash('sha256').update(key).digest('hex')
     if (!(await this.deps.describe(task.state.ref)).configured) throw new Error('凭据写入未确认')
   }
   private async cleanup(task: Task): Promise<void> {
@@ -247,7 +283,13 @@ export class AccountEnrollmentManager {
     if ((snapshot.value.apiKeyEnv ?? 'COMMANDCODE_API_KEY') === ref || snapshot.base?.accounts?.some((account) => account.apiKeyEnv === ref)) throw new Error('不能清理默认或继承账号')
     await this.change((value) => {
       const record = (value.accountEnrollmentTasks ?? []).find((item) => item.id === id)
-      if (!record || record.phase === 'naming') throw new Error('不能清理已登录账号')
+      if (!record || record.ref !== ref || record.phase === 'naming' ||
+        (value.apiKeyEnv ?? 'COMMANDCODE_API_KEY') === ref ||
+        value.accountEnrollmentTasks?.some(item => item.id !== id && item.ref === ref) ||
+        (value.accounts ?? []).filter(slot => slot.apiKeyEnv === ref).length > 1 ||
+        value.accounts?.some(slot => slot.apiKeyEnv === ref && (slot.apiKey || slot.label !== record.label))) {
+        throw new Error('账号归属已改变，不能自动清理')
+      }
       return {
         accounts: (value.accounts ?? []).filter((account) => account.apiKeyEnv !== ref),
         modelAccountRules: (value.modelAccountRules ?? []).filter((rule) => rule.account !== ref),
@@ -261,6 +303,19 @@ export class AccountEnrollmentManager {
     const info = await this.deps.describe(ref)
     if (info.configured && task.writeStarted) {
       if (!info.writable) throw new Error('凭据不可清理')
+      // 只补偿本任务写入且未被替换的值。重启恢复沿用显式重试和持久化清理记录。
+      if (task.writtenDigest && this.deps.resolve) {
+        const stored = await this.deps.resolve(ref)
+        if (!stored || createHash('sha256').update(stored).digest('hex') !== task.writtenDigest) {
+          throw new Error('凭据已变化，不能自动清理')
+        }
+      }
+      const latest = this.settings().read()
+      if (latest.base?.accounts?.some(slot => slot.apiKeyEnv === ref) ||
+        latest.value.apiKeyEnv === ref || latest.value.accounts?.some(slot => slot.apiKeyEnv === ref) ||
+        !latest.value.accountEnrollmentTasks?.some(item => item.id === id && item.ref === ref && item.phase === 'cleanup')) {
+        throw new Error('清理目标已变化')
+      }
       await this.deps.unset(ref)
       if ((await this.deps.describe(ref)).configured) throw new Error('凭据删除未确认')
     }

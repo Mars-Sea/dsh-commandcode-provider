@@ -1,5 +1,5 @@
 /** Shared, JSON-only billing facts. No Host or browser runtime imports. */
-import type { CommandCodeModelPrice, CommandCodeModelRates, CommandCodePriceTable } from './usage-wire.ts'
+import type { CommandCodeModelPrice, CommandCodeModelRates, CommandCodePriceTable } from './price-types.ts'
 
 export interface CostTokens {
   uncachedInputTokens: number

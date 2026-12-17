@@ -20,6 +20,18 @@ import type z from '@deepseek-ai/schemastery'
 import { Config, resolveAdapterOptions } from '../src/index.ts'
 import { unwrapVolatileConfig } from '../src/config-volatile.ts'
 
+import { pickCommandLocale } from '../src/command-locales.ts'
+
+test('未配置语言时遵循终端环境，显式配置优先', () => {
+  const auto = unwrapVolatileConfig(Config({})).lang
+  assert.equal(pickCommandLocale(auto, { LANG: 'en_US.UTF-8' }), 'en')
+  assert.equal(pickCommandLocale(auto, { LC_ALL: '', LANG: 'en' }), 'en')
+  assert.equal(pickCommandLocale(auto, { LC_ALL: 'zh_CN', LANG: 'en' }), 'zh')
+  assert.equal(pickCommandLocale(auto, { LANG: 'fr' }), 'zh')
+  assert.equal(pickCommandLocale(unwrapVolatileConfig(Config({ lang: 'zh' })).lang, { LANG: 'en' }), 'zh')
+  assert.equal(pickCommandLocale(unwrapVolatileConfig(Config({ lang: 'en' })).lang, {}), 'en')
+})
+
 test('literal API keys are declared secret and stripped from a settings descriptor', () => {
   const value = {
     apiKeyEnv: 'COMMANDCODE_API_KEY',

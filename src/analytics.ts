@@ -2,8 +2,9 @@
 import { assistantStreamFirstTokenTime } from '@deepseek-ai/dsh-llm'
 import type { AssistantStreamRecord } from '@deepseek-ai/dsh-llm'
 import { COST_TOKEN_KEYS, pricingKey, requestCost, zeroCostTokens, type CostTokens } from './cost-facts.ts'
-import type { CommandCodeModelPrice, CommandCodePriceTable } from './usage-wire.ts'
+import type { CommandCodeModelPrice, CommandCodePriceTable } from './price-types.ts'
 import type { AnalyticsMetrics, AnalyticsQuery, AnalyticsReport, AnalyticsScenario } from './analytics-wire.ts'
+import { tokensOf, usageOf } from './history-usage.ts'
 import { isRecord } from './wire-guards.ts'
 
 export interface AnalyticsEvent { seq: number; type: string; time: number; data: unknown }
@@ -13,13 +14,6 @@ export interface RequestFact {
   tokens?: CostTokens; latencyMs?: number; ttftMs?: number; decodeMs?: number
 }
 const record = (v: unknown): Record<string, unknown> | undefined => isRecord(v) ? v : undefined
-const number = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0
-function tokensOf(v: unknown): CostTokens | undefined {
-  const u = record(v)
-  if (!u || !number(u.inputTokens) || !number(u.outputTokens)) return undefined
-  if (u.cacheReadTokens !== undefined && !number(u.cacheReadTokens) || u.cacheWriteTokens !== undefined && !number(u.cacheWriteTokens)) return undefined
-  return { uncachedInputTokens: u.inputTokens, outputTokens: u.outputTokens, cacheReadTokens: u.cacheReadTokens as number ?? 0, cacheWriteTokens: u.cacheWriteTokens as number ?? 0 }
-}
 /** 同一次尝试的用量覆盖前值；重试开始才新建请求，继承前缀只恢复模型选择。 */
 export function foldRequests(session: string, log: AnalyticsLog): RequestFact[] {
   const facts: RequestFact[] = []
@@ -76,15 +70,7 @@ export function foldRequests(session: string, log: AnalyticsLog): RequestFact[] 
     if (d.turn !== turn || d.step !== step) continue
     if (event.type === 'llm/retry') { current.outcome = 'failed'; continue }
     if (!['assistant/message', 'assistant/attempt', 'assistant/chunk'].includes(event.type)) continue
-    const chunk = record(d.chunk)
-    let tokens = tokensOf(d.usage)
-    if (event.type === 'assistant/chunk' && chunk?.type === 'usage') tokens = tokensOf(chunk.usage)
-    if (tokens === undefined && Array.isArray(d.stream)) {
-      for (let i = d.stream.length - 1; i >= 0; i--) {
-        const item = record(d.stream[i]), c = item?.type === 'chunk' ? record(item.chunk) : undefined
-        if (c?.type === 'usage') { tokens = tokensOf(c.usage); if (tokens) break }
-      }
-    }
+    const tokens = usageOf(event.type, d)
     if (tokens) current.tokens = tokens
     if (event.type === 'assistant/message') current.outcome = d.interrupted === true ? 'cancelled' : 'completed'
     // 只有保存了定时流的结算才测速度。旧消息的落盘时间不能冒充模型耗时。

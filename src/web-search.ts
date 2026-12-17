@@ -3,7 +3,7 @@
  *
  * The official CLI's built-in `web_search` tool POSTs
  * `{ query, numResults, allowedDomains?, blockedDomains? }` to
- * `{apiBase}/alpha/web-search` and reads `{ results: [{ title, url, snippet }] }`
+ * `{apiBase}/v1/web-search` and reads `{ results: [{ title, url, snippet }] }`
  * back, authenticating with the SAME `Authorization: Bearer <key>` and
  * `x-command-code-version` headers the model adapter uses. This provider
  * therefore reuses the plugin's existing credential chain and `apiBase`, so
@@ -44,11 +44,11 @@
 import { WebError, type WebSearchProvider, type WebSearchRequest, type WebSearchResult, type WebSearchSource } from '@deepseek-ai/dsh-web'
 import type { WebRuntime } from '@deepseek-ai/dsh-web'
 import { attributionHeaders, type HarnessError } from '@deepseek-ai/dsh-llm'
-import { COMMAND_CODE_CLI_VERSION } from './adapter.ts'
+import { COMMAND_CODE_CLI_VERSION } from './connection-defaults.ts'
 import { isVolatileRef, volatileWrite } from './config-volatile.ts'
 import { readableErrorText } from './readable-error.ts'
 import { IDENTITY_ENCODING_HEADER } from './response-encoding.ts'
-import { apiRoute } from './api-routes.ts'
+import { apiRoute, normalizeApiBase } from './api-routes.ts'
 import { httpOrigin, transportFailureReason } from './transport-failure.ts'
 
 /** Stable id this provider registers under in `ctx.web`. */
@@ -610,22 +610,24 @@ export class CommandCodeSearchProvider implements WebSearchProvider {
 
   /** Cheap local check; must not make network calls. Presence of a parseable base is enough. */
   available(): boolean {
-    const base = this.deps.apiBase()
-    return base.length > 0 && URL.canParse(base)
+    try { return URL.canParse(normalizeApiBase(this.deps.apiBase())) } catch { return false }
   }
 
   async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> {
     throwIfAborted(signal)
-    const apiBase = this.deps.apiBase()
-    if (!URL.canParse(apiBase)) {
+    let apiBase: string
+    try {
+      apiBase = normalizeApiBase(this.deps.apiBase())
+      if (!URL.canParse(apiBase)) throw new TypeError()
+    } catch {
       throw new WebError(
-        `Command Code web search is misconfigured: apiBase ${JSON.stringify(apiBase)} is not a valid URL`,
+        'Command Code web search is misconfigured: apiBase is not a valid URL',
         'WEB_PROVIDER_ERROR',
       )
     }
     const key = await this.resolveKey(signal, apiBase)
     throwIfAborted(signal)
-  const endpoint = `${apiBase.replace(/\/$/, '')}${apiRoute('/web-search')}`
+    const endpoint = `${apiBase}${apiRoute(apiBase, '/web-search')}`
 
     const body = {
       query: request.query,

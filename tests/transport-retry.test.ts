@@ -133,29 +133,26 @@ test('hands a budgeted retry to dsh-llm-retry instead of short-circuiting the wa
   // `next()` for an in-budget transport failure — exactly like the transient
   // branch — so the host keeps owning the wait between attempts.
   //
-  // Asserted against the source rather than by driving `apply()`: mounting the
-  // whole plugin needs a full Cordis context (llm/credentials/web/...), which
-  // would test the harness, not this decision. The behavior `next()` produces is
-  // already pinned above; what was wrong was which branch the listener took.
-  const { readFileSync } = await import('node:fs')
-  const { fileURLToPath } = await import('node:url')
-  const source = readFileSync(fileURLToPath(new URL('../src/index.ts', import.meta.url)), 'utf8')
-  const listener = source.slice(source.indexOf("ctx.on('agent/request-error'"))
-  assert.ok(listener.length > 0, 'the request-error listener must exist')
-
-  // The transport branch must hand downstream, not mint the retry itself.
-  assert.match(
-    listener,
-    /if \(decision === 'retry'\) return next\(\)/,
-    "an in-budget transport failure must return next() so dsh-llm-retry schedules the backoff",
-  )
-  assert.doesNotMatch(
-    listener,
-    /return \{ kind: 'retry' \}/,
-    'the listener must never short-circuit the waterfall with a bare retry decision',
-  )
-  // Exhaustion is still surfaced by throwing (the only way to stop the chain).
-  assert.match(listener, /if \(decision === 'retry'\) return next\(\)[\s\S]*throw new Error\(message\)/)
+  const { registerRetryHooks } = await import('../src/host-retry.ts')
+  const event = {
+    agent: {}, provider: 'commandcode', signal: new AbortController().signal,
+    failure: { code: TRANSPORT_FAILURE_CODE, message: 'offline' },
+  }
+  type Listener = (input: typeof event, next: () => Promise<string>) => Promise<string>
+  let downstream = 0
+  // 已先注册的宿主可以直接返回，模拟其不调用 next 的正常路径。
+  const listeners: Listener[] = [async () => { downstream++; return 'handled by host' }]
+  const host = {
+    on(name: string, fn: Listener, opts?: { prepend?: boolean }) {
+      if (name === 'agent/request-error') opts?.prepend ? listeners.unshift(fn) : listeners.push(fn)
+    },
+    logger: { warn() {} },
+  }
+  registerRetryHooks(host as unknown as Parameters<typeof registerRetryHooks>[0], event.provider, () => 1)
+  const dispatch = (i = 0): Promise<string> => listeners[i]!(event, () => dispatch(i + 1))
+  assert.equal(await dispatch(), 'handled by host')
+  await assert.rejects(dispatch(), /offline/)
+  assert.equal(downstream, 1)
 })
 
 test('the Host schema bound is the ceiling the module exports', async () => {

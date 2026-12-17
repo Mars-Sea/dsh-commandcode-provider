@@ -52,7 +52,7 @@
  * @module dsh-commandcode-provider/model-prices
  */
 
-import type { CommandCodeModelPrice, CommandCodeModelRates, CommandCodePriceTable } from './usage-wire.ts'
+import type { CommandCodeModelPrice, CommandCodeModelRates, CommandCodePriceTable } from './price-types.ts'
 import { KNOWN_PLANS, PEAK_HOUR_RANGES, dealLabel, isFreeModel } from './capabilities.ts'
 import { PLAN_ORDER } from './plan-tiers.ts'
 

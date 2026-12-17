@@ -73,10 +73,11 @@ const COVERED_CLIENT_CONTRIBUTIONS = new Set([
 ])
 
 test('every shipped descriptor registers on the supported engine', () => {
-  const clientEntry = readFileSync(new URL('../src/client/index.ts', import.meta.url), 'utf8')
+  const clientEntry = readFileSync(new URL('../src/client/provider-remote.ts', import.meta.url), 'utf8')
   const mountedNames = [...new Set([...clientEntry.matchAll(/\b([A-Z0-9_]+_REMOTE_CONTRIBUTION)\.descriptors\b/g)].map((m) => m[1]!))]
+  assert.deepEqual(new Set(mountedNames), COVERED_CLIENT_CONTRIBUTIONS)
   for (const name of mountedNames) {
-    assert.ok(COVERED_CLIENT_CONTRIBUTIONS.has(name), `${name} is mounted by src/client/index.ts but missing from strict-codec tests`)
+    assert.ok(COVERED_CLIENT_CONTRIBUTIONS.has(name), `${name} is mounted by src/client/provider-remote.ts but missing from strict-codec tests`)
   }
   const ids = new Set(SHIPPED_DESCRIPTORS.map(descriptor => descriptor.id))
   assert.equal(ids.size, 15, `expected fifteen commandcode endpoints, saw ${[...ids].join(', ')}`)

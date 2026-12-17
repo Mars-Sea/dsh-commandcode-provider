@@ -1,0 +1,93 @@
+import type { Context } from '@deepseek-ai/cordis'
+import { absorbTransientFailure, resetTransientFailures, transientBudgetMessage } from './transient-retry.ts'
+import {
+  DEFAULT_TRANSPORT_MAX_RETRIES,
+  MAX_TRANSPORT_MAX_RETRIES,
+  TRANSPORT_FAILURE_CODE,
+  absorbTransportFailure,
+  resetTransportFailures,
+  transportBudgetMessage,
+  transportResetAction,
+} from './transport-retry.ts'
+
+/** 宿主负责事件顺序和计数重置，等待与实际重试由引擎负责。 */
+export function registerRetryHooks(ctx: Context, providerId: string, readBudget: () => number | undefined): void {
+  // Bounded retry for TRANSPORT failures (issue #39). The route policy allows
+  // long recovery for a confirmed usage window; ordinary 520s now have their
+  // own three-retry cap. A connection that cannot be established needs its
+  // separate budget, or the shared cadence
+  // turned a 10-second connect timeout into an ~8-minute stall, so the first
+  // few transport failures are absorbed here and the rest surface with a
+  // diagnosis. `dsh-llm-retry` still owns the wait between allowed attempts.
+  //
+  // The failure is surfaced by THROWING out of the waterfall: the agent loop
+  // wraps the rejection into the turn's error, so the retry chain stops here.
+  // The failure's own message is carried in the thrown message, and the
+  // diagnostic also goes to the log, which nothing can rewrite.
+  const transportMaxRetries = (): number => {
+    const value = readBudget()
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return DEFAULT_TRANSPORT_MAX_RETRIES
+    return Math.min(Math.trunc(value), MAX_TRANSPORT_MAX_RETRIES)
+  }
+  // `async` is a type-level requirement, not a behavior change: the waterfall's
+  // listener contract is `=> Promise<RequestErrorAction>`, and only an `async`
+  // handler's `throw` is guaranteed to reject that promise (which is how an
+  // exhausted budget surfaces the failure instead of scheduling a retry).
+  //
+  // The session → agent map exists for the reset below: `session/event` carries
+  // the session, and the agent is the natural budget key (it is what the
+  // request-error payload hands over). Weak on BOTH sides so a long-lived Host
+  // cannot be held open by sessions whose turn never appended a `turn/end`.
+  const sessionAgents = new WeakMap<object, object>()
+  ctx.on('agent/request-error', async ({ agent, provider, failure, signal }, next) => {
+    // Checked BEFORE the budget: a cancelled turn is the user's own stop, so it
+    // must neither be answered with a retry nor consume the slot a later live
+    // failure needs.
+    if (signal.aborted || provider !== providerId) return next()
+    const session: unknown = Reflect.get(agent, 'session')
+    if (typeof session === 'object' && session !== null) sessionAgents.set(session, agent)
+    if (absorbTransientFailure(agent, failure.code) === 'exhausted') {
+      throw new Error(transientBudgetMessage(failure.code, failure.message))
+    }
+    // 官方重试器可以直接作出决定，计数必须先于它，退避仍由它负责。
+    const budget = transportMaxRetries()
+    const decision = absorbTransportFailure(agent, failure.code, budget)
+    if (decision === 'ignored') return next()
+    // Leave transport backoff to the official executor (#136).
+    if (decision === 'retry') return next()
+    const message = transportBudgetMessage(failure.message, budget)
+    ctx.logger.warn(`llm-commandcode: transport retry budget exhausted for ${providerId} (${TRANSPORT_FAILURE_CODE})`)
+    throw new Error(message)
+  }, { prepend: true })
+  // Reset the budget at each new STEP — one step is exactly one model request
+  // (`step/start` is appended immediately before the call), so this is what
+  // makes the cap "per logical request" and gives the next step of the same
+  // turn its own grace. `agent/status` → `idle` is deliberately NOT the reset
+  // signal: `setPhase` emits it only on a status CHANGE, and a turn's steps run
+  // inside one `running` phase, so it never fires between them — a budget reset
+  // only there would be per-turn, and a network outage would fail every later
+  // step of that turn instantly instead of retrying each. `assistant/attempt`
+  // is wrong for the opposite reason: the loop appends it for the FAILED
+  // attempt before dispatching `agent/request-error`, so resetting on it would
+  // clear the budget on every failure. `idle` still clears the agent's count,
+  // and the WeakMap drops a finished session on its own.
+  ctx.on('session/event', (session, event) => {
+    const action = transportResetAction(event.type)
+    if (action === 'forget') {
+      sessionAgents.delete(session)
+      return
+    }
+    if (action !== 'reset') return
+    const agent = sessionAgents.get(session)
+    if (agent !== undefined) {
+      resetTransportFailures(agent)
+      resetTransientFailures(agent)
+    }
+  })
+  ctx.on('agent/status', ({ agent, status }) => {
+    if (status === 'idle') {
+      resetTransportFailures(agent)
+      resetTransientFailures(agent)
+    }
+  })
+}

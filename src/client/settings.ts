@@ -7,61 +7,13 @@ import { readModelNames } from '../model-names.ts'
 import { zdrExemptModels } from '../zdr.ts'
 import { CONTEXT_WINDOW_MAX, CONTEXT_WINDOW_MIN, isValidContextWindow, readContextWindowOverrides } from '../context-window.ts'
 import { MAX_OUTPUT_TOKEN_LIMIT, OMIT_OUTPUT_TOKENS, isValidMaxOutputTokens } from '../output-budget.ts'
-import type { SettingsMutationReport, SettingsPathOp } from './settings-scope.ts'
+import type { SettingsPathOp, SettingsScope, SettingsPageApi, CatalogModelOption } from './settings-contract.ts'
+export type { SettingsScopeSnapshot, SettingsScope, SettingsPageApi, CatalogModelOption } from './settings-contract.ts'
 import { SettingsWriter, DEFAULT_API_KEY_REF, accountModelMap, writeCompleted, type StoredRule, type SettingsWriteIntent, type SettingsWriteResult } from './settings-write.ts'
 export { DEFAULT_API_KEY_REF, accountModelMap } from './settings-write.ts'
 
 /** The settings namespace the plugin registers (host half, src/index.ts). */
 export const COMMANDCODE_NS = 'llm-commandcode'
-
-/** The settings-scope snapshot fields consumed by this controller. */
-export interface SettingsScopeSnapshot<T> {
-  status: 'loading' | 'ready' | 'unavailable'
-  value: T | undefined
-  base: unknown
-  user: unknown
-  revision: number | undefined
-  writable: boolean
-  mode: 'host'
-}
-
-/** Current settings-scope service face used without importing a browser plugin value. */
-export interface SettingsScope<T> {
-  getSnapshot(): SettingsScopeSnapshot<T>
-  subscribe(listener: () => void): () => void
-  set(field: string, value: unknown): Promise<void>
-  unset(field: string): Promise<void>
-  /** 多字段共用一次宿主版本检查并返回确认；缺少此能力不能提交配置。 */
-  mutate?(ops: readonly SettingsPathOp[], expectedRevision?: number): Promise<SettingsMutationReport>
-}
-
-/** Result envelope returned by one current Typert Remote call. */
-interface RemoteResult<T> {
-  ok: boolean
-  value?: T
-  error?: { message: string }
-}
-
-/** Credential facts returned without exposing the credential value. */
-interface CredentialInfo {
-  configured: boolean
-  writable: boolean
-}
-
-/** The narrow slice of the wire face this controller needs. */
-export interface SettingsPageApi {
-  /** Credential methods exposed by the current Typert Remote namespace. */
-  credentials: {
-    describe(refs: string[]): Promise<RemoteResult<Record<string, CredentialInfo>>>
-    set(ref: string, value: string): Promise<RemoteResult<void>>
-    unset(ref: string): Promise<RemoteResult<void>>
-  }
-  /**
-   * The model catalog for the model editors (Host-side). Optional: a transport
-   * without the Remote mount leaves the editors on the empty-catalog state.
-   */
-  models?(): Promise<RemoteResult<{ models: CatalogModelOption[] }>>
-}
 
 /** One editable text field's staged state (blank = keep stored value). */
 export interface StagedField {
@@ -127,31 +79,6 @@ export interface AccountItemState {
 /** The immediate account operations, named for the failure copy. */
 export type AccountOperation = 'rename' | 'remove' | 'key' | 'active' | 'models'
 
-/** One selectable catalog model in the settings page's model editors. */
-export interface CatalogModelOption {
-  id: string
-  name: string
-  /**
-   * Minimum plan-tier key (a Host `KNOWN_PLANS` value), or undefined for
-   * models outside the snapshot / older Hosts. Drives the tier headings in
-   * the editor dropdowns; absent tiers render unheaded.
-   */
-  tier?: string
-  /**
-   * Per-model MONTHLY allowance in USD, already resolved Host-side against the
-   * account pool's highest plan (Go, GOAT and Pro publish one). Undefined for
-   * plans without an allowance, for models the page has no row for, and for
-  * older Hosts — the row then shows no allowance instead of a guess.
-  */
-  allowance?: number
-  /**
-   * Whether the Host's maintained snapshot lists a ZDR-capable upstream for
-   * this model (issue #155). The ZDR exception picker labels each option
-   * 支持 ZDR / 不支持 ZDR from this; absent on an older Host — no label.
-   */
-  zdr?: boolean
-}
-
 /** The page's full state face, projected from the scope + drafts + credential. */
 export interface SettingsPageState {
   /** Whether the namespace snapshot is ready. */
@@ -159,6 +86,7 @@ export interface SettingsPageState {
   /** Whether the Host document accepts writes. */
   writable: boolean
   /** Whether the API key is currently configured (Host-reported). */
+  defaultCredentialRef?: string
   apiKeyConfigured: boolean
   /** 没有描述或写入确认时状态未知，不能显示为未配置。 */
   apiKeyKnown: boolean
@@ -264,6 +192,7 @@ type Parsed =
 
 /** One field's staged draft (internal; the public face adds derived flags). */
 interface Staged {
+  keyRef?: string
   text: string
   clear: boolean
 }
@@ -476,6 +405,20 @@ function sameModels(a: readonly string[], b: readonly string[]): boolean {
   return b.every((id) => set.has(id))
 }
 
+// 属性缺失表示未编辑；可见性 null 表示全部隐藏，空数组表示全部可见。
+// 各编辑入口都替换整个字段对象，其引用也是等待写入期间的版本标识。
+interface ModelDrafts {
+  visibleModels?: string[] | null
+  contextWindowOverrides?: Record<string, string>
+  modelNames?: Record<string, string>
+  zdrOverrides?: string[]
+}
+
+function changedValues<T>(values: Record<string, T>, stored: Record<string, T>): boolean {
+  return Object.keys(values).length !== Object.keys(stored).length
+    || Object.keys(values).some(key => values[key] !== stored[key])
+}
+
 /** 共享控制器跨普通切页保存草稿，插件销毁才关闭写入过程。 */
 export class CommandCodeSettingsController {
   private readonly scope: SettingsScope<Record<string, unknown>>
@@ -489,23 +432,10 @@ export class CommandCodeSettingsController {
   private readonly writer: SettingsWriter
   private saveResult: SettingsWriteResult | undefined
   private accountResult: SettingsWriteResult | undefined
-  /**
-   * Staged visible-model selection. Three states, because the persisted model
-   * has only two ways to say "everything": `undefined` = no draft; `null` =
-   * NOTHING visible (an empty allowlist would read as "show all", so this is
-   * written as per-model `modelVisibility` false flags instead); an array = the
-   * explicit allowlist, where `[]` is the "show all" state the card's own
-   * button stages.
-   */
-  private visibleModelsDraft: string[] | null | undefined = undefined
-  /** Staged per-model context-length overrides as raw text (undefined = no draft, issue #86). */
-  private contextWindowOverridesDraft: Record<string, string> | undefined = undefined
-  /** Staged per-model display names as raw text (undefined = no draft, issue #121). */
-  private modelNamesDraft: Record<string, string> | undefined = undefined
-  /** Staged per-model ZDR exception ids (undefined = no draft, issue #155). */
-  private zdrOverridesDraft: string[] | undefined = undefined
+  private drafts: ModelDrafts = {}
   private catalogModels: CatalogModelOption[] = []
   private catalogFailed = false
+  private catalogGeneration = 0
   private saving = false
   private failed = false
   private savedCount = 0
@@ -535,9 +465,7 @@ export class CommandCodeSettingsController {
     this.disposed = true
     this.writer.dispose()
     this.staged.clear()
-    this.visibleModelsDraft = undefined
-    this.contextWindowOverridesDraft = undefined
-    this.zdrOverridesDraft = undefined
+    this.drafts = {}
     for (const dispose of this.disposers) dispose()
     this.disposers.length = 0
     this.listeners.clear()
@@ -574,6 +502,7 @@ export class CommandCodeSettingsController {
     return {
       available: snapshot.status === 'ready',
       writable: snapshot.writable,
+      defaultCredentialRef: this.credentialRef,
       apiKeyConfigured: credential?.configured ?? false,
       apiKeyKnown: credential !== undefined,
       anyAccountConfigured: (credential?.configured ?? false) || accounts.some((account) => account.configured),
@@ -604,17 +533,16 @@ export class CommandCodeSettingsController {
       pendingCredentialCleanup: this.cleanupRefs().filter((ref) => !this.enrollmentRefs(true).includes(ref)),
       accountEnrollmentRefs: this.enrollmentRefs(false),
       visibleModels: this.effectiveVisibleModels(),
-      visibleModelsAll: this.visibleModelsDraft === undefined
+      visibleModelsAll: this.drafts.visibleModels === undefined
         ? this.storedShowsAll()
-        : Array.isArray(this.visibleModelsDraft) && this.visibleModelsDraft.length === 0,
+        : Array.isArray(this.drafts.visibleModels) && this.drafts.visibleModels.length === 0,
       contextWindow: this.field('contextWindow'),
       maxOutputTokens: this.field('maxOutputTokens'),
       contextWindowOverrides: this.effectiveContextWindowOverrides(),
       modelNames: this.effectiveModelNames(),
       catalogModels: this.catalogModels,
       catalogFailed: this.catalogFailed,
-      dirty: plan.length > 0 || this.visibleModelsDirty() || this.contextWindowOverridesDirty()
-        || this.modelNamesDirty() || this.zdrOverridesDirty(),
+      dirty: plan.length > 0 || this.modelChanges().dirty,
       invalid: plan.some((item) => item.change === undefined)
         || this.effectiveContextWindowOverrides().some((row) => row.invalid),
       saving: this.saving,
@@ -638,13 +566,20 @@ export class CommandCodeSettingsController {
     })
   }
 
-  /** Stage one field's draft text. */
-  edit(field: string, text: string): void {
-    if (field !== 'apiKey') this.spec(field)
-    this.staged.set(field, { text, clear: false })
+  private draftChanged(): void {
     this.failed = false
     this.saveResult = undefined
     this.publish()
+  }
+
+  /** Stage one field's draft text. */
+  edit(field: string, text: string): void {
+    if (field !== 'apiKey') this.spec(field)
+    const keyRef = field === 'apiKey' && text !== ''
+      ? this.staged.get(field)?.keyRef ?? this.credentialRef
+      : undefined
+    this.staged.set(field, { text, clear: false, ...(keyRef ? { keyRef } : {}) })
+    this.draftChanged()
   }
 
   /** Reset one section field to its inherited (composition) value. */
@@ -657,24 +592,15 @@ export class CommandCodeSettingsController {
     }
     const spec = this.spec(field)
     this.staged.set(field, { text: spec.format(this.baseValue(field)), clear: true })
-    this.failed = false
-    this.saveResult = undefined
-    this.publish()
+    this.draftChanged()
   }
 
   /** Discard every staged edit. */
   discard(): void {
-    if (this.staged.size === 0 && this.visibleModelsDraft === undefined
-      && this.contextWindowOverridesDraft === undefined && this.modelNamesDraft === undefined
-      && this.zdrOverridesDraft === undefined && !this.failed) return
+    if (this.staged.size === 0 && !Object.keys(this.drafts).length && !this.failed) return
     this.staged.clear()
-    this.visibleModelsDraft = undefined
-    this.contextWindowOverridesDraft = undefined
-    this.modelNamesDraft = undefined
-    this.zdrOverridesDraft = undefined
-    this.failed = false
-    this.saveResult = undefined
-    this.publish()
+    this.drafts = {}
+    this.draftChanged()
   }
 
   /**
@@ -693,21 +619,10 @@ export class CommandCodeSettingsController {
   async save(): Promise<SettingsWriteResult | undefined> {
     if (this.disposed || this.saving) return
     const submitted = new Map(this.staged)
-    const submittedVisible = this.visibleModelsDraft
-    const submittedContextOverrides = this.contextWindowOverridesDraft
-    const submittedModelNames = this.modelNamesDraft
-    const submittedZdrOverrides = this.zdrOverridesDraft
+    const snapshot = { ...this.drafts }
     const plan = this.plan()
-    const visibleDirty = this.visibleModelsDirty()
-    const contextOverrides = this.parsedContextWindowOverrides()
-    const contextOverridesDirty = this.contextWindowOverridesDirty()
-    const modelNames = this.parsedModelNames()
-    const modelNamesDirty = this.modelNamesDirty()
-    const zdrOverridesDirty = this.zdrOverridesDirty()
-    // 一个无法解析的按模型覆盖行与越界的普通字段一样整体阻止本次保存，
-    // 而不是把其余字段写下去、留下这行草稿。
-    if ((plan.length === 0 && !visibleDirty && !contextOverridesDirty && !modelNamesDirty && !zdrOverridesDirty)
-      || plan.some(item => item.change === undefined) || contextOverrides.invalid) return
+    const models = this.modelChanges()
+    if (models.invalid || plan.some(item => item.change === undefined) || (!plan.length && !models.dirty)) return
     const ops = plan.flatMap(item => typeof item.change === 'object' ? [item.change] : [])
     const key = plan.find(item => item.field === 'apiKey')?.change
     this.saving = true
@@ -715,11 +630,8 @@ export class CommandCodeSettingsController {
     this.saveResult = undefined
     // 入队先于通知订阅者，避免通知回调发起的后续操作插队。
     const completion = this.writer.submit({ kind: 'save', ops,
-      ...(visibleDirty ? { visibleModels: submittedVisible ?? [], ...(submittedVisible === null ? { visibleModelsHidden: this.catalogModels.map((model) => model.id) } : {}) } : {}),
-      ...(contextOverridesDirty ? { contextWindowOverrides: contextOverrides.values } : {}),
-      ...(modelNamesDirty ? { modelNames } : {}),
-      ...(zdrOverridesDirty ? { zdrOverrides: this.parsedZdrOverrides() } : {}),
-      ...(typeof key === 'string' ? { key } : {}),
+      ...models.changes,
+      ...(typeof key === 'string' ? { key, keyRef: submitted.get('apiKey')?.keyRef ?? this.credentialRef } : {}),
     })
     this.publish()
     const outcome = await completion
@@ -728,16 +640,18 @@ export class CommandCodeSettingsController {
     this.saveResult = outcome
     this.failed = !writeCompleted(outcome)
     if (!this.failed) this.savedCount += 1
+    const configConfirmed = outcome.config === 'confirmed' || !this.failed
     for (const [field, draft] of submitted) {
       const confirmed = field === 'apiKey'
         ? outcome.credential === 'confirmed' && outcome.issue === undefined
-        : outcome.config === 'confirmed' || writeCompleted(outcome)
+        : configConfirmed
       if (confirmed && this.staged.get(field) === draft) this.staged.delete(field)
     }
-    if ((outcome.config === 'confirmed' || writeCompleted(outcome)) && this.visibleModelsDraft === submittedVisible) this.visibleModelsDraft = undefined
-    if ((outcome.config === 'confirmed' || writeCompleted(outcome)) && this.contextWindowOverridesDraft === submittedContextOverrides) this.contextWindowOverridesDraft = undefined
-    if ((outcome.config === 'confirmed' || writeCompleted(outcome)) && this.modelNamesDraft === submittedModelNames) this.modelNamesDraft = undefined
-    if ((outcome.config === 'confirmed' || writeCompleted(outcome)) && this.zdrOverridesDraft === submittedZdrOverrides) this.zdrOverridesDraft = undefined
+    if (configConfirmed) {
+      for (const field of Object.keys(snapshot) as (keyof ModelDrafts)[]) {
+        if (this.drafts[field] === snapshot[field]) delete this.drafts[field]
+      }
+    }
     this.publish()
     return outcome
   }
@@ -747,18 +661,14 @@ export class CommandCodeSettingsController {
    * "show all" state the card's own button stages, and the stale-cleanup action
    * legitimately lands on it when every selected id turned out to be retired. */
   editVisibleModels(models: string[]): void {
-    this.visibleModelsDraft = [...models]
-    this.failed = false
-    this.saveResult = undefined
-    this.publish()
+    this.drafts.visibleModels = [...models]
+    this.draftChanged()
   }
 
   /** Stage "show all models" (clears the allowlist). */
   clearVisibleModels(): void {
-    this.visibleModelsDraft = []
-    this.failed = false
-    this.saveResult = undefined
-    this.publish()
+    this.drafts.visibleModels = []
+    this.draftChanged()
   }
 
   /**
@@ -773,10 +683,8 @@ export class CommandCodeSettingsController {
     // would mean the opposite of what was asked; refusing beats staging a
     // state that saves as "show all".
     if (this.catalogModels.length === 0) return
-    this.visibleModelsDraft = null
-    this.failed = false
-    this.saveResult = undefined
-    this.publish()
+    this.drafts.visibleModels = null
+    this.draftChanged()
   }
 
   /**
@@ -786,10 +694,8 @@ export class CommandCodeSettingsController {
    * model reselect moves the value to its new key in the same edit.
    */
   editContextWindowOverrides(next: Record<string, string>): void {
-    this.contextWindowOverridesDraft = { ...next }
-    this.failed = false
-    this.saveResult = undefined
-    this.publish()
+    this.drafts.contextWindowOverrides = { ...next }
+    this.draftChanged()
   }
 
   /**
@@ -799,10 +705,8 @@ export class CommandCodeSettingsController {
    * submitted as ONE `set` op together with every other staged field.
    */
   editModelNames(next: Record<string, string>): void {
-    this.modelNamesDraft = { ...next }
-    this.failed = false
-    this.saveResult = undefined
-    this.publish()
+    this.drafts.modelNames = { ...next }
+    this.draftChanged()
   }
 
   /**
@@ -813,10 +717,8 @@ export class CommandCodeSettingsController {
    * cannot re-expose old exceptions.
    */
   editZdrOverrides(next: readonly string[]): void {
-    this.zdrOverridesDraft = [...new Set(next.filter((id) => typeof id === 'string' && id !== ''))]
-    this.failed = false
-    this.saveResult = undefined
-    this.publish()
+    this.drafts.zdrOverrides = [...new Set(next.filter((id) => typeof id === 'string' && id !== ''))]
+    this.draftChanged()
   }
 
   /** The stored exception ids (`zdrOverrides[id] === false`), cleaned. */
@@ -826,7 +728,7 @@ export class CommandCodeSettingsController {
 
   /** Effective exceptions: the staged draft or the stored list. */
   private effectiveZdrOverrides(): string[] {
-    return this.zdrOverridesDraft ?? this.storedZdrOverrides()
+    return this.drafts.zdrOverrides ?? this.storedZdrOverrides()
   }
 
   /** The whole-table value for the write: every selected id mapped to false. */
@@ -835,7 +737,7 @@ export class CommandCodeSettingsController {
   }
 
   private zdrOverridesDirty(): boolean {
-    if (this.zdrOverridesDraft === undefined) return false
+    if (this.drafts.zdrOverrides === undefined) return false
     const stored = new Set(this.storedZdrOverrides())
     const ids = this.effectiveZdrOverrides()
     return ids.length !== stored.size || ids.some((id) => !stored.has(id))
@@ -848,7 +750,7 @@ export class CommandCodeSettingsController {
 
   /** Effective rows: the staged draft verbatim, or the stored values. */
   private effectiveModelNames(): ModelNameRow[] {
-    const source: Record<string, string> = this.modelNamesDraft ?? this.storedModelNames()
+    const source: Record<string, string> = this.drafts.modelNames ?? this.storedModelNames()
     return Object.entries(source)
       .filter(([model]) => model !== '')
       .map(([model, text]) => ({ model, text }))
@@ -864,14 +766,6 @@ export class CommandCodeSettingsController {
     return values
   }
 
-  private modelNamesDirty(): boolean {
-    if (this.modelNamesDraft === undefined) return false
-    const values = this.parsedModelNames()
-    const stored = this.storedModelNames()
-    const keys = new Set([...Object.keys(values), ...Object.keys(stored)])
-    return [...keys].some((model) => values[model] !== stored[model])
-  }
-
   /** The stored per-model overrides, already cleaned by the shared validity rule. */
   private storedContextWindowOverrides(): Record<string, number> {
     return { ...readContextWindowOverrides(this.sectionValue('contextWindowOverrides')) }
@@ -879,7 +773,7 @@ export class CommandCodeSettingsController {
 
   /** Effective rows: the staged draft verbatim, or the stored values formatted. */
   private effectiveContextWindowOverrides(): ContextOverrideRow[] {
-    const draft = this.contextWindowOverridesDraft
+    const draft = this.drafts.contextWindowOverrides
     const source: Record<string, string> = draft !== undefined
       ? draft
       : Object.fromEntries(Object.entries(this.storedContextWindowOverrides()).map(([model, value]) => [model, String(value)]))
@@ -915,12 +809,25 @@ export class CommandCodeSettingsController {
     return { values, invalid }
   }
 
-  private contextWindowOverridesDirty(): boolean {
-    if (this.contextWindowOverridesDraft === undefined) return false
-    const values = this.parsedContextWindowOverrides().values
-    const stored = this.storedContextWindowOverrides()
-    const keys = new Set([...Object.keys(values), ...Object.keys(stored)])
-    return [...keys].some((model) => values[model] !== stored[model])
+  /** 页面脏标记和实际写入消费同一组变更，未编辑的表不参与解析和比较。 */
+  private modelChanges() {
+    const changes: Omit<Extract<SettingsWriteIntent, { kind: 'save' }>, 'kind' | 'ops' | 'key'> = {}
+    let invalid = false
+    if (this.visibleModelsDirty()) {
+      changes.visibleModels = this.drafts.visibleModels ?? []
+      if (this.drafts.visibleModels === null) changes.visibleModelsHidden = this.catalogModels.map(model => model.id)
+    }
+    if (this.drafts.contextWindowOverrides) {
+      const parsed = this.parsedContextWindowOverrides()
+      invalid = parsed.invalid
+      if (changedValues(parsed.values, this.storedContextWindowOverrides())) changes.contextWindowOverrides = parsed.values
+    }
+    if (this.drafts.modelNames) {
+      const names = this.parsedModelNames()
+      if (changedValues(names, this.storedModelNames())) changes.modelNames = names
+    }
+    if (this.zdrOverridesDirty()) changes.zdrOverrides = this.parsedZdrOverrides()
+    return { changes, dirty: invalid || Object.keys(changes).length > 0, invalid }
   }
 
   // --- Immediate account management ---
@@ -1051,6 +958,11 @@ export class CommandCodeSettingsController {
     return plan
   }
 
+  /** 远端卸载期间保留最后一次成功目录，丢弃仍在途的旧读取。 */
+  invalidateCatalog(): void {
+    this.catalogGeneration++
+  }
+
   /**
    * Fetch the model catalog through the Host Remote. Runs once at construction;
    * call again (e.g. from the client entry once the Remote mount lands) to
@@ -1058,6 +970,9 @@ export class CommandCodeSettingsController {
    * recover without a page reload.
    */
   refreshCatalog(): void {
+    if (this.disposed) return
+    const generation = ++this.catalogGeneration
+    const current = () => !this.disposed && this.catalogGeneration === generation
     const models = this.api.models
     if (models === undefined) {
       this.catalogFailed = true
@@ -1065,6 +980,7 @@ export class CommandCodeSettingsController {
       return
     }
     void models().then((response) => {
+      if (!current()) return
       if (response.ok && Array.isArray(response.value?.models)) {
         // Defensive per-entry shaping: the Remote result is untrusted at the
         // boundary, and an older Host predates the tier field.
@@ -1089,8 +1005,8 @@ export class CommandCodeSettingsController {
         this.catalogFailed = true
       }
     }, () => {
-      this.catalogFailed = true
-    }).then(() => this.publish())
+      if (current()) this.catalogFailed = true
+    }).then(() => { if (current()) this.publish() })
   }
 
   // --- Stored accounts and rules ---
@@ -1170,25 +1086,25 @@ export class CommandCodeSettingsController {
 
   /** 目录、白名单与显式显示的旧模型一起投影，目录失败不删除旧选择。 */
   private storedVisibleModels(): string[] {
-    const list = this.storedAllowlist()
+    const list = new Set(this.storedAllowlist())
     const flags = readVisibility(this.scope.getSnapshot().value?.modelVisibility)
     const ids = [...new Set([...list, ...this.catalogModels.map((model) => model.id), ...Object.keys(flags)])]
     return ids.filter((id) => modelIsVisible(id, list, flags))
   }
 
   private effectiveVisibleModels(): string[] {
-    if (this.visibleModelsDraft === undefined) return this.storedVisibleModels()
-    if (this.visibleModelsDraft === null) return []
-    return this.visibleModelsDraft.length === 0
+    if (this.drafts.visibleModels === undefined) return this.storedVisibleModels()
+    if (this.drafts.visibleModels === null) return []
+    return this.drafts.visibleModels.length === 0
       ? this.catalogModels.map((model) => model.id)
-      : this.visibleModelsDraft
+      : this.drafts.visibleModels
   }
 
   private visibleModelsDirty(): boolean {
-    if (this.visibleModelsDraft === undefined) return false
-    if (this.visibleModelsDraft === null) return this.storedShowsAll() || this.storedVisibleModels().length > 0
-    if (this.visibleModelsDraft.length === 0) return !this.storedShowsAll()
-    return this.storedShowsAll() || !sameModels(this.visibleModelsDraft, this.storedVisibleModels())
+    if (this.drafts.visibleModels === undefined) return false
+    if (this.drafts.visibleModels === null) return this.storedShowsAll() || this.storedVisibleModels().length > 0
+    if (this.drafts.visibleModels.length === 0) return !this.storedShowsAll()
+    return this.storedShowsAll() || !sameModels(this.drafts.visibleModels, this.storedVisibleModels())
   }
 
   private publish(): void {

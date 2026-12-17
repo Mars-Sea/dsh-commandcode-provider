@@ -15,7 +15,8 @@
  * @module dsh-commandcode-provider/client/settings-scope
  */
 
-import type { SettingsScope, SettingsScopeSnapshot } from './settings.ts'
+import type { SettingsScope, SettingsScopeSnapshot, SettingsPathOp, SettingsMutationReport, SettingsMutationResult } from './settings-contract.ts'
+export type { SettingsPathOp, SettingsMutationReport, SettingsMutationResult } from './settings-contract.ts'
 import { createSnapshotStore, type SnapshotStore } from './snapshot-store.ts'
 import { readableErrorText } from '../readable-error.ts'
 
@@ -47,28 +48,6 @@ type Envelope<T> = {
 function isConflict(error: { message?: string; code?: string } | undefined): boolean {
   if (error === undefined) return false
   return error.code === 'settings/conflict' || error.code === 'SETTINGS_CONFLICT' || error.message?.includes('SETTINGS_CONFLICT') === true
-}
-
-/** One path-addressed form edit — the `SettingsPathOp` wire shape. */
-export interface SettingsPathOp {
-  op: 'set' | 'unset'
-  path: readonly string[]
-  value?: unknown
-}
-
-/** 本地确认结果，不改宿主远端载体；恢复快照不能冒充本次写入成功。 */
-export type SettingsMutationResult = 'accepted' | 'conflict' | 'failed' | 'cancelled'
-
-/**
- * 一次写入的确认结论加宿主诊断原文。
- *
- * `result` 仍是唯一的判定依据；`message` 只在宿主或传输层拒绝时出现，用来把
- * 「写锁超时」「版本冲突」「远端未挂载」区分开（issue #110）。它从不参与任何
- * 判定分支——提示文案不能反过来改变写入语义。
- */
-export interface SettingsMutationReport {
-  result: SettingsMutationResult
-  message?: string
 }
 
 /** 组装报告；没有原文时不带 `message` 键（`exactOptionalPropertyTypes`）。 */
@@ -219,6 +198,20 @@ class SettingsDescribeMirror {
     return this.store.subscribe(listener)
   }
 
+  private binding = 0
+
+  /** 不同宿主可以从较小的版本号重新开始，旧请求也不能阻塞新连接。 */
+  reset(): void {
+    if (this.disposed) return
+    this.binding++
+    this.generation++
+    this.rerun = false
+    this.inFlight = undefined
+    this.retries = 0
+    this.clearRetry()
+    this.store.set({ status: 'idle', view: null, error: null })
+  }
+
   /** The cheap idempotent entry: kick a first read. */
   ensure(): void {
     void this.load()
@@ -238,7 +231,8 @@ class SettingsDescribeMirror {
       this.rerun = true
       return this.inFlight
     }
-    const run = Promise.resolve().then(() => this.run())
+    const binding = this.binding
+    const run = Promise.resolve().then(() => this.run(binding))
     this.inFlight = run
     return run
   }
@@ -263,9 +257,10 @@ class SettingsDescribeMirror {
     this.store.set({ ...before, view: { ...held, namespaces } })
   }
 
-  private async run(): Promise<void> {
+  private async run(binding = this.binding): Promise<void> {
     try {
-      for (;;) {
+      while (!this.disposed && binding === this.binding) {
+        this.clearRetry()
         const before = this.store.getSnapshot()
         if (before.status === 'idle') this.store.set({ ...before, status: 'loading' })
         this.rerun = false
@@ -290,6 +285,7 @@ class SettingsDescribeMirror {
         } catch (error: unknown) {
           outcome = { failure: readableErrorText(error) }
         }
+        if (this.disposed || binding !== this.binding) return
         if (generation !== this.generation) continue
         if ('view' in outcome) {
           this.retries = 0
@@ -312,7 +308,7 @@ class SettingsDescribeMirror {
         if (!this.rerun) break
       }
     } finally {
-      this.inFlight = undefined
+      if (binding === this.binding) this.inFlight = undefined
     }
   }
 
@@ -355,6 +351,7 @@ class RemoteSettingsScope<T> implements SettingsScope<T> {
   private readonly mirror: SettingsDescribeMirror
   private readonly namespace: string
   private tail: Promise<void> = Promise.resolve()
+  private binding = 0
   private writeGeneration = 0
   private disposed = false
   private unsubscribe: (() => void) | undefined
@@ -390,6 +387,13 @@ class RemoteSettingsScope<T> implements SettingsScope<T> {
     return this.store.subscribe(listener)
   }
 
+  reset(): void {
+    this.binding++
+    this.pendingRevision = undefined
+    this.mirror.reset()
+    this.store.set({ status: 'loading', writable: false, mode: 'host', value: undefined, user: undefined, base: undefined, revision: undefined })
+  }
+
   /** Queue one field write (the single-path `set` op form). */
   async set(field: string, value: unknown): Promise<void> {
     await this.mutate([{ op: 'set', path: [field], value }])
@@ -410,9 +414,13 @@ class RemoteSettingsScope<T> implements SettingsScope<T> {
   mutate(ops: readonly SettingsPathOp[], expectedRevision?: number): Promise<SettingsMutationReport> {
     const ownedOps = structuredClone(ops)
     const generation = ++this.writeGeneration
+    const binding = this.binding
     return this.enqueue(async () => {
-      const revision = expectedRevision ?? this.pendingRevision ?? this.getSnapshot().revision
+      if (binding !== this.binding) return mutationReport('cancelled')
+      const observed = this.getSnapshot().revision
+      const revision = expectedRevision ?? (this.pendingRevision === undefined ? observed : Math.max(observed ?? 0, this.pendingRevision))
       const response = await this.mutateRemote(ownedOps, revision)
+      if (binding !== this.binding) return mutationReport('cancelled')
       if (!response.ok) {
         await this.recover(generation)
         const message = response.error?.message
@@ -423,7 +431,8 @@ class RemoteSettingsScope<T> implements SettingsScope<T> {
         await this.recover(generation)
         return mutationReport('failed')
       }
-      if (this.disposed) return mutationReport('accepted')
+      // 提交曾成功，但更高版本的推送已经取代它，不能回滚镜像或排队写入的版本。
+      if (this.disposed || row.revision < (this.getSnapshot().revision ?? 0)) return mutationReport('accepted')
       if (generation === this.writeGeneration) {
         this.pendingRevision = undefined
         this.mirror.acceptView(row)
@@ -469,6 +478,7 @@ class RemoteSettingsScope<T> implements SettingsScope<T> {
       this.publish({ status: 'unavailable', writable })
       return
     }
+    if (typeof row.revision === 'number' && row.revision < (this.getSnapshot().revision ?? 0)) return
     const decoded = decodeRow(row.value)
     if (decoded === undefined) return
     this.publish({
@@ -529,6 +539,7 @@ export interface ManagedSettingsScope<T> extends SettingsScope<T> {
   mutate(ops: readonly SettingsPathOp[], expectedRevision?: number): Promise<SettingsMutationReport>
   /** Re-read the Host — used when the `remote.settings` namespace mounts after boot. */
   refresh(): void
+  reset(): void
   /** Stop deriving, drop the forwarded-event subscriptions, and settle in-flight work. */
   dispose(): Promise<void>
 }
@@ -575,6 +586,7 @@ export function createSettingsScope<T>(
     unset: (field) => scope.unset(field),
     mutate: (ops, revision) => scope.mutate(ops, revision),
     refresh: () => { void mirror.load() },
+    reset: () => scope.reset(),
     dispose: async () => {
       for (const dispose of disposers.splice(0)) dispose()
       // Before the scope: a pending describe retry would otherwise re-read a

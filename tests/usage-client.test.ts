@@ -150,6 +150,32 @@ test('several explicit requests behind one in-flight read collapse into a single
   assert.equal(remote.calls, 2)
 })
 
+test('初次在途报告不能恢复已删除行，排队刷新失败后同名账户仍能重建', async () => {
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const remote = makeRemote(async () => {
+    if (remote.calls === 1) await gate
+    if (remote.calls === 2) throw new Error('offline')
+    const report = makeReport()
+    report.accounts.push({ ...report.accounts[0]!, id: 'new' })
+    return { ok: true, value: report }
+  })
+  const controller = new CommandCodeUsageController(remote)
+  const rows = () => controller.state().report?.accounts.map(row => row.id) ?? []
+  const observed: string[][] = []
+  controller.subscribe(() => observed.push(rows()))
+  const pending = controller.refresh()
+  controller.forgetAccount('new')
+  await controller.refresh()
+  release()
+  await pending
+  assert.equal(controller.state().status, 'error')
+  assert.deepEqual(rows(), ['default'])
+  assert.ok(observed.every(ids => !ids.includes('new')))
+  await controller.refresh()
+  assert.deepEqual(rows(), ['default', 'new'])
+})
+
 test('forgetAccount drops one confirmed-removed row and nothing else', async () => {
   const report = makeReport()
   report.accounts.push({ ...report.accounts[0]!, id: 'COMMANDCODE_API_KEY_2', label: '第二账号' })
@@ -383,5 +409,26 @@ test('部分端点失败的报告仍算待复检，重试窗口按 30 秒计', a
   now += USAGE_AUTO_RETRY_MS
   await controller.refresh({ auto: true })
   assert.equal(calls, 2, '窗口过后重试一次')
+  controller.dispose()
+})
+
+test('换宿主立即刷新，旧报告和迟到结果都不进入新宿主的失败视图', async () => {
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const remote = makeRemote(async () => {
+    if (remote.calls === 2) await gate
+    else if (remote.calls === 3) throw new Error('offline')
+    return { ok: true, value: makeReport() }
+  })
+  const controller = new CommandCodeUsageController(remote)
+  await controller.refresh()
+  const old = controller.refresh()
+  controller.disconnect()
+  await controller.refresh({ auto: true })
+  assert.equal(remote.calls, 3)
+  release()
+  await old
+  assert.equal(controller.state().status, 'error')
+  assert.equal(controller.state().report, undefined)
   controller.dispose()
 })

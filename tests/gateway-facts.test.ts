@@ -78,6 +78,18 @@ test('单个等待者取消不取消共享刷新，也不产生第二次获取',
   assert.equal(calls, 1)
 })
 
+test('生成只投影本次模型，返回记录独立且不会串到别的网关', async () => {
+  const facts = new GatewayFacts(async () => catalog(32000))
+  const s = source('snapshot-one')
+  await facts.refresh(s)
+  const entry = await facts.snapshotModel(s, model)
+  assert.equal(entry?.publishedMaxTokens, 32000)
+  ;(entry!.supportedEndpoints as string[]).splice(0)
+  assert.deepEqual((await facts.snapshotModel(s, model))?.supportedEndpoints, ['/messages'])
+  assert.equal(await facts.snapshotModel(s, 'absent'), undefined)
+  assert.equal(await facts.snapshotModel(source('snapshot-two'), model), undefined)
+})
+
 test('目录接口返回独立记录与路由数组，不暴露共享可变镜像', async () => {
   const s = source('facts-copy'), facts = new GatewayFacts(async () => catalog(90000))
   const first = await facts.refresh(s)

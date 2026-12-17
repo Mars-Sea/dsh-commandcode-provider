@@ -17,7 +17,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 // Type-only import that loads the module augmentation (`ctx.commands`).
 import type { CommandDefinition } from '@deepseek-ai/dsh-commands'
-import { CommandCodeAdapter } from './adapter.ts'
+import type { CommandCodeAdapter } from './adapter.ts'
 import { readableErrorText } from './readable-error.ts'
 import type { CommandCodeConnectionOptions, CommandCodeUsageReport } from './adapter.ts'
 import type { CommandCodeAccountUsage, CommandCodeAccountsReport } from './usage-wire.ts'

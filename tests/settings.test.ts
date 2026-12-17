@@ -186,6 +186,28 @@ async function flush(): Promise<void> {
 
 // State projection
 
+test('目录重挂载后忽略旧成功、旧失败和销毁后的响应', async () => {
+  for (const fail of [true, false]) {
+    let release!: () => void, calls = 0
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const { controller } = makeController({ api: makeApi({ models: async () => {
+      const n = ++calls
+      if (n === 1) { await gate; if (fail) throw new Error('old') }
+      return { ok: true, value: { models: [{ id: String(n), name: 'test' }] } }
+    } }) })
+    controller.refreshCatalog()
+    await flush()
+    release()
+    await flush()
+    assert.equal(controller.state().catalogModels[0]?.id, '2')
+    assert.equal(controller.state().catalogFailed, false)
+    controller.refreshCatalog()
+    controller.dispose()
+    await flush()
+    assert.equal(controller.state().catalogModels[0]?.id, '2')
+  }
+})
+
 test('reports the API key as unconfigured when no credential is stored', () => {
   const { controller } = makeController()
   const state = controller.state()
@@ -2192,4 +2214,19 @@ test('宿主原文折叠成一行并限长后进入提示', () => {
   assert.match(notice, /…$/)
   assert.ok(notice.length < 340)
   assert.match(notice, /宿主返回：第一段 第二段/)
+})
+
+test('密钥草稿从开始编辑就绑定原凭据引用，换目标后必须重新输入', async () => {
+  const scope = makeScope({ value: { apiKeyEnv: 'OLD' } })
+  const api = makeApi({})
+  const { controller } = makeController({ scope, api })
+  controller.edit('apiKey', 'synthetic')
+  await scope.set('apiKeyEnv', 'NEW')
+  assert.equal((await controller.save())?.issue, 'target-changed')
+  assert.equal(api.store.size, 0)
+  controller.resetField('apiKey')
+  controller.edit('apiKey', 'replacement')
+  assert.equal((await controller.save())?.credential, 'confirmed')
+  assert.ok(api.store.has('NEW'))
+  controller.dispose()
 })

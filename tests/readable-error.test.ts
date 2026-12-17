@@ -39,3 +39,14 @@ test('handles non-object primitives', () => {
   assert.equal(readableErrorText(null), 'null')
   assert.equal(readableErrorText(404), '404')
 })
+
+test('诊断文本移除网址登录信息、敏感查询和凭据头，不记录原值', () => {
+  const marker = crypto.randomUUID()
+  for (const error of [
+    new TypeError('fetch failed https://user:' + marker + '@test.invalid/subpath'),
+    { message: 'rejected https://test.invalid/?token=' + marker },
+    { headers: { authorization: 'Bearer ' + marker, 'x-api-key': marker } },
+    'Authorization: Bearer ' + marker,
+    'request failed, Bearer ' + marker,
+  ]) assert.equal(readableErrorText(error).includes(marker), false)
+})

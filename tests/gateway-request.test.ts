@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { CommandCodeAdapter, type CommandCodeConnectionOptions } from '../src/adapter.ts'
 import { MessageId, type GenerateOptions } from '@deepseek-ai/dsh-llm'
+import { resetApiRoutePrefix } from '../src/api-routes.ts'
 
 // 用真实适配器入口和可控异步等待验证跨模块时序，所有密钥及网关均为合成值。
 const model = 'synthetic/request-facts'
@@ -31,6 +32,194 @@ function answer(url: string): Response {
 const catalog = (limit: number, endpoint = '/chat/completions') => new Response(JSON.stringify({ object: 'list', data: [{ id: model, name: '合成模型', context_length: 1000000, max_output_tokens: limit, supported_endpoints: [endpoint] }] }))
 async function collect<C extends CommandCodeConnectionOptions>(adapter: CommandCodeAdapter<C>) { for await (const _ of adapter.stream(request)) { /* 读取到真实收束。 */ } }
 const budget = (init?: RequestInit): number => { const body = JSON.parse(String(init?.body)); return body.max_tokens ?? body.params?.max_tokens }
+
+test('401 身份复核期间取消，终止探测，保留取消原因并停止轮换', async () => {
+  const control = new AbortController(), barrier = gate()
+  let rotated = false, cancelled = false
+  const adapter = new CommandCodeAdapter({
+    options: () => connection('https://cancel-identity.invalid'),
+    resolveApiKey: async () => 'synthetic',
+    rotateApiKey: async () => { rotated = true; return undefined },
+    fetchImpl: async (url, init) => {
+      if (!String(url).endsWith('/whoami')) return new Response('', { status: 401 })
+      barrier.enter()
+      await barrier.waiting
+      cancelled = init?.signal?.aborted === true
+      return Response.json({})
+    },
+  })
+  const running = adapter.stream({ ...request, signal: control.signal })[Symbol.asyncIterator]().next()
+  await barrier.entered
+  control.abort(new Error('已停止'))
+  barrier.release()
+  await assert.rejects(running, error => error === control.signal.reason)
+  assert.equal(cancelled, true)
+  assert.equal(rotated, false)
+})
+
+test('两次并发 CLI 请求都从实发的新路径独立回退，旧路径再次 404 时不再重试', async t => {
+  t.after(resetApiRoutePrefix)
+  const barrier = gate()
+  let modern = 0, legacy = 0
+  const adapter = new CommandCodeAdapter({
+    options: () => ({ ...connection('https://legacy.invalid/proxy'), protocol: 'cli' as const }),
+    resolveApiKey: async () => 'synthetic',
+    fetchImpl: async url => {
+      if (String(url).endsWith('/proxy/v1/generate')) {
+        if (++modern === 2) barrier.release()
+        await barrier.waiting
+        return new Response('', { status: 404 })
+      }
+      assert.equal(new URL(String(url)).pathname, '/proxy/alpha/generate')
+      return ++legacy <= 2 ? answer('/v1/generate') : new Response('', { status: 404 })
+    },
+  })
+  await Promise.all([collect(adapter), collect(adapter)])
+  await assert.rejects(collect(adapter))
+  assert.deepEqual({ modern, legacy }, { modern: 2, legacy: 3 })
+})
+
+test('同域不同反代前缀独立记忆 CLI 和账户路径', async t => {
+  t.after(resetApiRoutePrefix)
+  let base = 'https://switch.invalid/a'
+  const paths: string[] = []
+  const adapter = new CommandCodeAdapter({
+    options: () => ({ ...connection(base), protocol: 'cli' as const }),
+    resolveApiKey: async () => 'synthetic',
+    fetchImpl: async url => {
+      const path = new URL(String(url)).pathname
+      paths.push(path)
+      if (path === '/a/v1/generate') return new Response('', { status: 404 })
+      return path.endsWith('/generate') ? answer('/v1/generate') : Response.json({})
+    },
+  })
+  for (const prefix of ['a', 'b', 'a']) {
+    base = 'https://switch.invalid/' + prefix
+    await collect(adapter)
+    await adapter.getUsage()
+  }
+  assert.deepEqual(paths.filter(p => p.endsWith('/generate')), ['/a/v1/generate', '/a/alpha/generate', '/b/v1/generate', '/a/alpha/generate'])
+  assert.deepEqual(paths.filter(p => p.endsWith('/whoami')), ['/a/alpha/whoami', '/b/v1/whoami'])
+})
+
+test('同一凭据并发冷读仅合并三个可共享端点，两份摘要各自实时读取', async () => {
+  const calls: string[] = []
+  const adapter = new CommandCodeAdapter({
+    options: () => connection('https://shared.invalid'),
+    resolveApiKey: async () => 'synthetic',
+    fetchImpl: async url => { calls.push(new URL(String(url)).pathname); return Response.json({}) },
+  })
+  await Promise.all([adapter.getUsage(), adapter.getUsage()])
+  assert.equal(calls.filter(p => p.endsWith('/summary')).length, 4)
+  assert.equal(calls.length, 7)
+})
+
+test('身份 GET 连接异常后又返回 503 只重试一次，失败正文释放且不缓存', async () => {
+  let calls = 0, cancelled = 0
+  const adapter = new CommandCodeAdapter({
+    options: () => connection('https://retry.invalid'),
+    resolveApiKey: async () => 'synthetic',
+    fetchImpl: async url => {
+      if (!String(url).endsWith('/whoami')) return Response.json({})
+      if (++calls === 1) throw new Error('offline')
+      return new Response(new ReadableStream({ cancel() { cancelled++ } }), { status: 503 })
+    },
+  })
+  await adapter.getUsage()
+  assert.deepEqual({ calls, cancelled }, { calls: 2, cancelled: 1 })
+  await adapter.getUsage()
+  assert.deepEqual({ calls, cancelled }, { calls: 4, cancelled: 3 })
+})
+
+test('省略输出上限时收到数字拒绝不重发相同请求', async () => {
+  let calls = 0
+  const adapter = new CommandCodeAdapter({
+    options: () => ({ ...connection('https://omitted.invalid'), maxOutputTokens: 0, protocol: 'openai' as const }),
+    resolveApiKey: async () => 'synthetic',
+    fetchImpl: async (_, init) => {
+      assert.equal(budget(init), undefined)
+      calls++
+      return Response.json({ error: { type: 'invalid_request_error', message: 'max_tokens: 131072 > 32000' } }, { status: 400 })
+    },
+  })
+  await assert.rejects(collect(adapter))
+  assert.equal(calls, 1)
+})
+
+test('分析批量投影与选择器逐项解析一致，筛选为空区别于目录读取失败', async () => {
+  const cfg = { ...connection('https://batch.invalid'), modelNames: { [model]: '本地别名' }, visibleModels: [model] }
+  const adapter = new CommandCodeAdapter({
+    options: () => cfg,
+    resolveApiKey: async () => 'synthetic',
+    fetchImpl: async () => Response.json({ object: 'list', data: [model, model + ':free'].map(id => ({
+      id, name: '同名', context_length: 64000, reasoningEfforts: ['low', 'high'],
+    })) }),
+  })
+  const listed = await adapter.listModels('commandcode', { catalogNames: true })
+  assert.equal(listed.length, 1)
+  const expected = await Promise.all(listed.map(async row => {
+    const info = await adapter.resolveModel('commandcode', row.id)
+    return {
+      id: row.id, name: row.name, contextWindow: info.context?.contextWindow ?? null,
+      images: info.inputModalities?.includes('image') ?? false, efforts: info.reasoning?.efforts.map(e => e.id) ?? [],
+    }
+  }))
+  assert.deepEqual(await adapter.listAnalysisModels(), expected)
+  cfg.visibleModels = ['none']
+  assert.deepEqual(await adapter.listAnalysisModels(), [])
+  const offline = new CommandCodeAdapter({
+    options: () => connection('https://offline.invalid'),
+    resolveApiKey: async () => 'synthetic',
+    fetchImpl: async () => { throw new Error('offline') },
+  })
+  await assert.rejects(offline.listAnalysisModels(), /目录/)
+})
+
+test('登录校验、连通性探测和搜索只跟随对应反代路径的 CLI 回退', async t => {
+  t.after(resetApiRoutePrefix)
+  const { validateCommandApiKey } = await import('../src/login.ts')
+  const { probeCommandCode } = await import('../src/service-probe.ts')
+  const { CommandCodeSearchProvider } = await import('../src/web-search.ts')
+  const seen: string[] = []
+  const first = 'https://scoped.invalid/old'
+  const fetchImpl: typeof fetch = async input => {
+    const path = new URL(String(input)).pathname
+    seen.push(path)
+    if (path === '/old/v1/generate') return new Response('', { status: 404 })
+    if (path.endsWith('/generate')) return answer('/v1/generate')
+    return Response.json({ results: [] })
+  }
+  await collect(new CommandCodeAdapter({
+    options: () => ({ ...connection(first), protocol: 'cli' as const }),
+    resolveApiKey: async () => 'synthetic',
+    fetchImpl,
+  }))
+  for (const apiBase of [first, 'https://scoped.invalid/new']) {
+    await validateCommandApiKey(fetchImpl, apiBase, 'synthetic')
+    await probeCommandCode({ apiBase, fetchImpl })
+    const search = new CommandCodeSearchProvider({ apiBase: () => apiBase, resolveKey: async () => 'synthetic', fetchImpl })
+    await search.search({ query: 'test' })
+  }
+  assert.deepEqual(seen, [
+    '/old/v1/generate', '/old/alpha/generate',
+    '/old/alpha/whoami', '/old/alpha/whoami', '/old/alpha/web-search',
+    '/new/v1/whoami', '/new/v1/whoami', '/new/v1/web-search',
+  ])
+})
+
+test('目录按套餐过滤时，计费探测沿用同一份连接配置', async () => {
+  let reads = 0
+  const adapter = new CommandCodeAdapter({
+    options: () => {
+      reads++
+      return { ...connection('https://bill.invalid'), filterModelsByPlan: true }
+    },
+    resolveApiKey: async () => 'synthetic',
+    fetchImpl: async url => String(url).includes('/models') ? catalog(1234) : Response.json({}),
+  })
+  await adapter.listModels('commandcode')
+  assert.equal(reads, 1)
+})
 
 test('凭据等待后连接、协议与隐私仍使用调用开始时的事实', async () => {
   const current = { ...connection('https://frozen-connection.invalid'), protocol: 'openai' as const, zdr: true }
@@ -233,4 +422,62 @@ test('唯一降档重试固定原网关，后续新调用才使用新配置', as
     { url: `${a}/provider/v1/chat/completions`, max: 20000 },
     { url: `${b}/provider/v1/chat/completions`, max: 131072 },
   ])
+})
+
+test('反代尾斜杠不产生双斜杠或错误的旧网关记忆', async t => {
+  t.after(resetApiRoutePrefix)
+  const paths: string[] = []
+  const current = connection('https://slash.invalid/proxy/')
+  const adapter = new CommandCodeAdapter({
+    options: () => ({ ...current, protocol: 'cli' as const }),
+    resolveApiKey: async () => 'synthetic',
+    fetchImpl: async url => {
+      const path = new URL(String(url)).pathname
+      paths.push(path)
+      return path === '/proxy/v1/generate' ? answer(path) : new Response('', { status: 404 })
+    },
+  })
+  await collect(adapter)
+  current.apiBase = current.apiBase.slice(0, -1)
+  await collect(adapter)
+  assert.deepEqual(paths, ['/proxy/v1/generate', '/proxy/v1/generate'])
+})
+
+test('拒绝含用户信息的网关，账户失败不携带 URL 凭据', async () => {
+  let calls = 0
+  const config = connection('https://example:synthetic-marker@invalid.test/proxy')
+  const adapter = new CommandCodeAdapter({ options: () => config, resolveApiKey: async () => 'synthetic',
+    fetchImpl: async () => { calls++; return Response.json({}) } })
+  const report = await adapter.getUsage('synthetic', config)
+  assert.ok(report.failures.length > 0)
+  assert.equal(JSON.stringify(report).includes('synthetic-marker'), false)
+  await assert.rejects(collect(adapter), /apiBase/)
+  assert.equal(calls, 0)
+})
+
+test('编辑器在目录加载期间更换网关，目录和月额度仍取自同一次调用', async () => {
+  let current = connection('https://test.invalid/a')
+  const pending = gate()
+  const adapter = new CommandCodeAdapter({
+    options: () => current,
+    resolveApiKey: async () => 'synthetic',
+    fetchImpl: async input => {
+      const path = new URL(String(input)).pathname
+      const first = path.startsWith('/a/')
+      if (path.endsWith('/models')) {
+        if (first) { pending.enter(); await pending.waiting }
+        return Response.json({ object: 'list', data: [{ id: 'deepseek/deepseek-v4-pro', name: first ? 'A' : 'B', context_length: 100000 }] })
+      }
+      if (path.endsWith('/subscriptions')) return Response.json({ data: { status: 'active', planId: first ? 'individual-go' : 'individual-pro' } })
+      return Response.json({})
+    },
+  })
+  const old = adapter.editorCatalog('commandcode')
+  await pending.entered
+  current = connection('https://test.invalid/b')
+  const fresh = await adapter.editorCatalog('commandcode')
+  pending.release()
+  const prior = await old
+  assert.deepEqual([prior.models[0]?.name, prior.bracket], ['A', 'go'])
+  assert.deepEqual([fresh.models[0]?.name, fresh.bracket], ['B', 'pro'])
 })

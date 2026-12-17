@@ -27,7 +27,7 @@ import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SettingsCommandCodeKey } from '../src/client/locales.ts'
 import { PAGE_CSS } from '../src/client/page-styles.ts'
 import type { SettingsPageState, StagedField } from '../src/client/settings.ts'
-import { USAGE_AUTO_RETRY_LIMIT, USAGE_AUTO_RETRY_MS, type UsagePageState } from '../src/client/usage.ts'
+import { CommandCodeUsageController, USAGE_AUTO_RETRY_LIMIT, USAGE_AUTO_RETRY_MS, type UsagePageState } from '../src/client/usage.ts'
 import type { CommandCodeAccountsReport } from '../src/usage-wire.ts'
 import type { LoginPageState } from '../src/client/login.ts'
 import type { AccountEnrollmentController } from '../src/client/enrollment.ts'
@@ -877,3 +877,45 @@ test('账户卡片存在今日汇总时以单条紧凑统计配合今日/本账�
   assert.equal(periodValues.at(-1)?.props.title, undefined)
   act(() => { root.unmount() })
 })
+
+for (const partial of [false, true]) {
+  test('真实 loading 状态不能重置自动复检预算，部分失败=' + partial, async t => {
+    t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: Date.now() })
+    let calls = 0, release!: () => void
+    const controller = new CommandCodeUsageController({
+      async report() {
+        calls++
+        await new Promise<void>(resolve => { release = resolve })
+        if (!partial) throw new Error('offline')
+        const value = makeReport()
+        value.accounts[0]!.report.failures.push('offline')
+        return { ok: true, value }
+      },
+      async models() { throw new Error('unexpected') },
+    })
+    const props = makeProps([])
+    props.onRefresh = () => { void controller.refresh() }
+    props.onRefreshAuto = () => { void controller.refresh({ auto: true }) }
+    let root!: ReactTestRenderer
+    act(() => { root = create(createElement(AccountsCard, props)) })
+    const update = () => root.update(createElement(AccountsCard, { ...props, usage: controller.state() }))
+    const off = controller.subscribe(update)
+    act(update)
+    for (let i = 0; i < 12; i++) {
+      await act(async () => { release() })
+      act(() => { t.mock.timers.tick(USAGE_AUTO_RETRY_MS) })
+    }
+    assert.equal(calls, USAGE_AUTO_RETRY_LIMIT)
+    act(() => { refreshButton(root).props.onClick({}) })
+    assert.equal(calls, USAGE_AUTO_RETRY_LIMIT + 1)
+    await act(async () => { release() })
+    act(() => { t.mock.timers.tick(USAGE_AUTO_RETRY_MS) })
+    assert.equal(calls, USAGE_AUTO_RETRY_LIMIT + 2)
+    await act(async () => { release() })
+    off()
+    act(() => { root.unmount() })
+    t.mock.timers.tick(USAGE_AUTO_RETRY_MS * 2)
+    assert.equal(calls, USAGE_AUTO_RETRY_LIMIT + 2)
+    controller.dispose()
+  })
+}

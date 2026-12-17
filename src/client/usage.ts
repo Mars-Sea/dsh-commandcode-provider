@@ -112,7 +112,7 @@ const IDLE: UsagePageState = { status: 'idle', report: undefined, error: undefin
  * How long an AUTO refresh may reuse the result of one already in flight or
  * just finished.
  *
- * One report costs four upstream calls, and several surfaces ask for it without
+ * One report costs five upstream calls, and several surfaces ask for it without
  * the user asking for anything: the settings page's account card and the panel
  * both fetch on first paint, and a remount or a re-render can run those effects
  * again seconds apart. That is the same report about the same account — paying
@@ -134,7 +134,7 @@ export const USAGE_AUTO_REFRESH_COALESCE_MS = 5_000
  * pressed refresh, which read as "it errors all the time". The card now keeps a
  * re-check loop while it still has something to fix (`usageCardState()
  * .shouldRefresh`), and this window is what keeps that loop from becoming a
- * request storm: a report costs four upstream calls, and the failure it retries
+ * request storm: a report costs five upstream calls, and the failure it retries
  * is usually a moment-old transient. Success keeps the much smaller
  * {@link USAGE_AUTO_REFRESH_COALESCE_MS} window, because there is nothing to
  * retry there — only a duplicate to collapse.
@@ -146,7 +146,7 @@ export const USAGE_AUTO_RETRY_MS = 30_000
  *
  * The loop exists to clear a blip, not to hammer a permanent refusal: an
  * expired key or a rejected request answers the same way every 30 seconds, and
- * each attempt is four upstream calls. After this many attempts the card keeps
+ * each attempt is five upstream calls. After this many attempts the card keeps
  * its error and waits for the user (the refresh button, a save, or a fresh
  * mount — a remount starts a new loop). The limit lives at the SURFACE rather
  * than in the controller on purpose: the sidebar panel's two-minute tick shares
@@ -166,6 +166,8 @@ export class CommandCodeUsageController {
   private current: UsagePageState = IDLE
   private generation = 0
   private inFlight = false
+  // 只约束删除前已经发出的那次读取，后续同名账户仍可重新出现。
+  private readonly removedDuringRead = new Set<string>()
   private disposed = false
   /**
    * An EXPLICIT refresh arrived while a request was already on the wire. It is
@@ -174,7 +176,7 @@ export class CommandCodeUsageController {
    * Dropping it is what made a removal look like it did nothing. The report a
    * settings write triggers is dispatched AFTER the write, so it answers with
    * the post-write account list — but only if it is actually sent. A first-paint
-   * report (four upstream calls per account) or the sidebar panel's tick is
+   * report (five upstream calls per account) or the sidebar panel's tick is
    * routinely in flight at that moment, and `return`ing there left the card
    * rendering the pre-write list until something else refreshed it.
    */
@@ -190,6 +192,18 @@ export class CommandCodeUsageController {
 
   constructor(remote: UsageRemote) {
     this.remote = remote
+  }
+
+  /** 只有同一远端的刷新才允许保留上一次数据和合并请求。 */
+  disconnect(): void {
+    if (this.disposed) return
+    this.generation++
+    this.inFlight = false
+    this.queued = false
+    this.autoCooldownUntil = 0
+    this.removedDuringRead.clear()
+    this.current = IDLE
+    this.publish()
   }
 
   /** Release every subscription. Idempotent; in-flight results are dropped. */
@@ -233,6 +247,7 @@ export class CommandCodeUsageController {
     }
     if (options?.auto === true && Date.now() < this.autoCooldownUntil) return
     const generation = ++this.generation
+    this.removedDuringRead.clear()
     this.inFlight = true
     this.current = { ...this.current, status: 'loading', error: undefined }
     this.publish()
@@ -241,8 +256,12 @@ export class CommandCodeUsageController {
       if (this.disposed || generation !== this.generation) return
       if (response.ok) {
         const fetchedAt = Date.now()
-        this.current = { status: 'ready', report: response.value, error: undefined, fetchedAt }
-        this.autoCooldownUntil = fetchedAt + (reportIncomplete(response.value)
+        const report = this.removedDuringRead.size === 0 ? response.value : {
+          ...response.value,
+          accounts: response.value.accounts.filter(account => !this.removedDuringRead.has(account.id)),
+        }
+        this.current = { status: 'ready', report, error: undefined, fetchedAt }
+        this.autoCooldownUntil = fetchedAt + (reportIncomplete(report)
           ? USAGE_AUTO_RETRY_MS
           : USAGE_AUTO_REFRESH_COALESCE_MS)
       } else {
@@ -281,6 +300,7 @@ export class CommandCodeUsageController {
    * @param id - The account's slot id, which is its credential reference.
    */
   forgetAccount(id: string): void {
+    if (!this.disposed && this.inFlight) this.removedDuringRead.add(id)
     const report = this.current.report
     if (this.disposed || report === undefined) return
     if (!report.accounts.some((account) => account.id === id)) return

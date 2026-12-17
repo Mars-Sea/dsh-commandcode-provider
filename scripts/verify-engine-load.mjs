@@ -890,6 +890,7 @@ async function checkEnrollmentStream(staged, engineModules) {
   let releaseWrite
   const writing = new Promise((resolve) => { releaseWrite = resolve })
   const keys = new Map()
+  let checkedOwner = false
   let started = false
   const pageId = '00000000-0000-4000-8000-000000000001'
   const id = '00000000-0000-4000-8000-000000000002'
@@ -912,6 +913,12 @@ async function checkEnrollmentStream(staged, engineModules) {
   class ProbeCredentials extends Service {
     constructor(c) { super(c, 'credentials') }
     async describe(ref) { return { configured: keys.has(ref), writable: true } }
+    // 与宿主 ResolvedCredential 一致，清理前要求读回已写入的值核对归属。
+    async resolve(ref) {
+      if (!keys.has(ref)) return undefined
+      checkedOwner = true
+      return { value: keys.get(ref), source: 'file' }
+    }
     async set(ref, key) { started = true; await writing; keys.set(ref, key) }
     async unset(ref) { keys.delete(ref) }
   }
@@ -938,6 +945,7 @@ async function checkEnrollmentStream(staged, engineModules) {
     await ended
     releaseWrite()
     for (let n = 0; n < 100 && config.accountEnrollmentTasks.length; n++) await new Promise((resolve) => setTimeout(resolve, 2))
+    assert.equal(checkedOwner, true, '清理前必须核对凭据归属')
     assert.deepEqual(config.accountEnrollmentTasks, [])
     assert.deepEqual(config.accounts, [])
     assert.equal(keys.size, 0)
@@ -1652,6 +1660,17 @@ async function checkGatewayRequestFacts(staged, engineModules) {
     ], '真实轮换回调必须沿用原连接及账号定义')
     await generate()
     assert.equal(calls.at(-1).url, `${e}/provider/v1/chat/completions`)
+    // 延迟消费同名引用，在没有旧密钥证明的情况下必须中止，后续新请求仍应能用新密钥。
+    const deferred = adapter.stream(request)
+    change({ apiBase: a })
+    keys.set('GATEWAY_FACTS_PROBE', 'synthetic-replaced')
+    const start = calls.length
+    await assert.rejects(async () => { for await (const _ of deferred) { /* 消费旧请求 */ } },
+      error => error.code === 'MISSING_CREDENTIAL')
+    assert.equal(calls.length, start)
+    await generate()
+    assert.equal(calls.at(-1).url, `${a}/provider/v1/chat/completions`)
+    assert.equal(calls.at(-1).key === 'Bearer synthetic-replaced', true)
     process.stdout.write('网关事实真实宿主检查通过：初次解析、轮换、探测与用量固定原来源，新调用读取新配置\n')
   } catch (error) { fail(`网关事实真实宿主检查：${error.stack ?? error.message}`) }
   finally {

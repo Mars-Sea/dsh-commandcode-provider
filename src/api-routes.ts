@@ -11,45 +11,37 @@
  * twins all 200, the two generate streams identical), so the plugin follows
  * the official client instead of the deprecated spelling.
  *
- * The legacy prefix stays reachable as a ONE-SHOT fallback for a base URL that
- * has not moved yet (a self-hosted or staging `apiBase`). A 404 on the
- * generate route is unambiguous — the route either exists or the turn cannot
- * be sent at all — so the caller flips this process to `/alpha` and re-sends
- * once. The account endpoints simply follow whatever prefix is in effect:
- * they already degrade gracefully, and a probe that fails is not worth a
- * second round trip.
+ * 只有 CLI 生成请求在新路径收到 404 才能判定该网关需要回退。
+ * 账号、登录和搜索跟随同一网关的选择，不独立重试。
  */
 export const API_ROUTE_PREFIX = '/v1'
-
-/** The prefix the CLI used before 1.95.0; kept as the fallback above. */
 export const LEGACY_API_ROUTE_PREFIX = '/alpha'
 
-let routePrefix: string = API_ROUTE_PREFIX
-
-/** One wire path under the prefix currently in effect (`/whoami`, not `/alpha/whoami`). */
-export function apiRoute(path: string): string {
-  return `${routePrefix}${path}`
+// 反代路径也是网关身份的一部分，不能只按 origin 记忆。
+const legacyBases = new Set<string>()
+/** 身份键与最终请求使用相同路径，禁止把 URL 凭据交给 fetch 或诊断文本。 */
+export function normalizeApiBase(apiBase: string): string {
+  const trimmed = apiBase.trim()
+  const parsed = URL.parse(trimmed)
+  if (parsed?.username || parsed?.password) throw new TypeError('apiBase 不能包含用户名或密码，请改用凭据设置。')
+  let end = trimmed.length
+  while (end > 0 && trimmed[end - 1] === '/') end--
+  return trimmed.slice(0, end)
 }
 
-/** Whether a `/v1` route was refused and this process fell back to the legacy prefix. */
-export function usingLegacyApiRoutes(): boolean {
-  return routePrefix === LEGACY_API_ROUTE_PREFIX
+export function apiRoute(apiBase: string, path: string): string {
+  return (usingLegacyApiRoutes(apiBase) ? LEGACY_API_ROUTE_PREFIX : API_ROUTE_PREFIX) + path
 }
 
-/**
- * Switch this process to the legacy prefix.
- *
- * Returns true when the switch was made, so the caller knows to retry; false
- * when the prefix was already legacy, which makes a repeated 404 a real error
- * rather than a route mismatch.
- */
-export function fallBackToLegacyApiRoutes(): boolean {
-  if (routePrefix === LEGACY_API_ROUTE_PREFIX) return false
-  routePrefix = LEGACY_API_ROUTE_PREFIX
-  return true
+export function usingLegacyApiRoutes(apiBase: string): boolean {
+  return legacyBases.has(normalizeApiBase(apiBase))
 }
 
-/** Restore the shipped prefix. Tests only; production never resets it. */
+export function fallBackToLegacyApiRoutes(apiBase: string): void {
+  legacyBases.add(normalizeApiBase(apiBase))
+}
+
+/** 测试用，清除进程内的网关选择。 */
 export function resetApiRoutePrefix(): void {
-  routePrefix = API_ROUTE_PREFIX
+  legacyBases.clear()
 }

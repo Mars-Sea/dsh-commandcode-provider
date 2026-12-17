@@ -104,7 +104,7 @@ def main():
     try:
         metadata = json.loads((args.out / 'npm.json').read_text())
         manifest['sources']['cli'] = fetch_cli(metadata, args.out, 'cli')
-        local = re.search(r"COMMAND_CODE_CLI_VERSION\s*=\s*['\"]([^'\"]+)", (args.repo / 'src/adapter.ts').read_text())
+        local = re.search(r"COMMAND_CODE_CLI_VERSION\s*=\s*['\"]([^'\"]+)", (args.repo / 'src/connection-defaults.ts').read_text(encoding='utf-8'))
         if not local:
             raise ValueError('Local version constant not found')
         manifest['localVersion'] = local[1]

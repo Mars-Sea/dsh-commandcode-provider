@@ -3,6 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { modelPriceTable } from './model-prices.ts'
 import { COST_TOKEN_KEYS, TURN_COST_PROJECTION_KEY, costGroupKey, pricingKey, requestCost, zeroCostTokens } from './cost-facts.ts'
 import type { CostTokens, CostUsageGroup, SessionCostFacts, TurnCostEstimates } from './cost-facts.ts'
+import { tokensOf, usageOf } from './history-usage.ts'
 import { isRecord } from './wire-guards.ts'
 
 interface CostState {
@@ -22,36 +23,11 @@ function requestSelection(data: Record<string, unknown>): CostState['selection']
     : null
 }
 
-function tokensOf(value: unknown): CostTokens | undefined {
-  const u = record(value)
-  if (!u || !finite(u.inputTokens) || !finite(u.outputTokens)) return undefined
-  if (u.cacheReadTokens !== undefined && !finite(u.cacheReadTokens) || u.cacheWriteTokens !== undefined && !finite(u.cacheWriteTokens)) return undefined
-  return { uncachedInputTokens: u.inputTokens, outputTokens: u.outputTokens, cacheReadTokens: u.cacheReadTokens as number ?? 0, cacheWriteTokens: u.cacheWriteTokens as number ?? 0 }
-}
-
 /** The four buckets of an already-parsed record, or undefined when one is missing. */
 function costTokensOf(value: unknown): CostTokens | undefined {
   const t = record(value)
   if (!t || !COST_TOKEN_KEYS.every(k => finite(t[k]))) return undefined
   return t as unknown as CostTokens
-}
-
-/** Current v2 settlements store the last usage in their stream; v1 stores chunk events. */
-function usageOf(type: string, data: Record<string, unknown>): CostTokens | undefined {
-  if (type === 'assistant/chunk') {
-    const chunk = record(data.chunk)
-    return chunk?.type === 'usage' ? tokensOf(chunk.usage) : undefined
-  }
-  if (type !== 'assistant/message' && type !== 'assistant/attempt') return undefined
-  const direct = tokensOf(data.usage)
-  if (direct !== undefined) return direct
-  if (!Array.isArray(data.stream)) return undefined
-  for (let i = data.stream.length - 1; i >= 0; i--) {
-    const item = record(data.stream[i])
-    const chunk = item?.type === 'chunk' ? record(item.chunk) : undefined
-    if (chunk?.type === 'usage') return tokensOf(chunk.usage)
-  }
-  return undefined
 }
 
 function parseState(value: unknown): CostState {
@@ -77,6 +53,7 @@ function parseState(value: unknown): CostState {
 
 /** Optional registry uses only synchronous parse/view; no new runtime module is required. */
 export function createCostProjection(table = modelPriceTable()) {
+  // 定价标识供 Web 对账。检查点还必须随历史算法换代，使宿主从事件重算旧前缀。
   const version = pricingKey(table)
   /** Groups that still carry tokens; a retry that replaced a group can drive one to zero. */
   const liveGroups = (groups: CostUsageGroup[]): CostUsageGroup[] =>
@@ -101,7 +78,7 @@ export function createCostProjection(table = modelPriceTable()) {
     for (const k of COST_TOKEN_KEYS) target.tokens[k] += tokens[k]
   }
   return {
-    key: 'commandCodeCost', stateVersion: version,
+    key: 'commandCodeCost', stateVersion: pricingKey(table, 'commandCodeCost-v2'),
     stateSchema: { parse: parseState },
     init: (): CostState => ({ selection: null, at: null, last: null, facts: { pricingKey: version, groups: [], summaryTokens: zeroCostTokens() } }),
     apply(state: CostState, event: LogEvent): CostState {
@@ -202,7 +179,7 @@ function parseTurnCostState(value: unknown): TurnCostState {
 export function createTurnCostProjection(table = modelPriceTable()) {
   return {
     key: TURN_COST_PROJECTION_KEY,
-    stateVersion: pricingKey(table, 'commandCodeTurnCost-v1'),
+    stateVersion: pricingKey(table, 'commandCodeTurnCost-v2'),
     stateSchema: { parse: parseTurnCostState },
     init: (): TurnCostState => ({ selection: null, at: null, running: null, estimates: {} }),
     apply(state: TurnCostState, event: LogEvent): TurnCostState {

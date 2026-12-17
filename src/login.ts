@@ -9,7 +9,7 @@
  * 3. After the user signs in, the Studio page POSTs the credentials JSON
  *    `{ apiKey, state, userId, userName, keyName }` to the loopback callback —
  *    no OAuth code exchange, the page holds the final API key.
- * 4. The delivered key is validated against `GET {apiBase}/alpha/whoami`
+ * 4. The delivered key is validated against `GET {apiBase}/v1/whoami`
  *    before anything is stored.
  *
  * The server contract is CLI-mirrored: POST-only `/callback`, a 10 KB body
@@ -31,11 +31,11 @@
 import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { createServer as createNetServer } from 'node:net'
 import { randomBytes } from 'node:crypto'
-import { DEFAULT_API_BASE } from './adapter.ts'
+import { DEFAULT_API_BASE } from './connection-defaults.ts'
 import { IDENTITY_ENCODING_HEADER } from './response-encoding.ts'
-import { apiRoute } from './api-routes.ts'
+import { apiRoute, normalizeApiBase } from './api-routes.ts'
 import { readableErrorText } from './readable-error.ts'
-import type { CommandCodeLoginFailureReason, CommandCodeLoginStatus } from './login-wire.ts'
+import { LOGIN_TARGET_CHANGED, LOGIN_TARGET_CHANGED_AFTER_WRITE, type CommandCodeLoginFailureReason, type CommandCodeLoginStatus } from './login-wire.ts'
 
 /** 登录总期限包含浏览器回调、密钥验证与存储，不能在收到回调后撤掉保护。 */
 export const LOGIN_TIMEOUT_MS = 120_000
@@ -67,14 +67,16 @@ export interface CommandCodeLoginCredentials {
   keyName: string
 }
 
-/** Outcome of validating a delivered key against `/alpha/whoami`. */
+/** Outcome of validating a delivered key against `/v1/whoami`. */
 export type ApiKeyValidation =
   | { valid: true }
   | { valid: false; error: 'invalid_key' | 'server_error' | 'network_error' }
 
 export interface CommandCodeLoginFlowDeps {
+  /** 将默认或显式目标解析为本次存储的固定引用，同时校验其仍然存在。 */
+  resolveTargetRef?(targetRef: string | undefined): string
   /**
-   * The Provider API base used for `/alpha/whoami` validation; also selects
+   * The Provider API base used for `/v1/whoami` validation; also selects
    * the matching Studio base (staging api → staging studio). A thunk is fine:
    * it is re-read when each attempt starts, so a settings change reaches the
    * next login. Defaults to the public API base.
@@ -126,7 +128,7 @@ export function studioBaseForApiBase(apiBase: string): string {
 }
 
 /**
- * Validate one candidate key against `/alpha/whoami` (pure, exported for
+ * Validate one candidate key against `/v1/whoami` (pure, exported for
  * tests). Mirrors the CLI's verdicts: 401 → invalid_key, other non-OK →
  * server_error, transport failure → network_error.
  */
@@ -137,7 +139,7 @@ export async function validateCommandApiKey(
   signal?: AbortSignal,
 ): Promise<ApiKeyValidation> {
   try {
-    const response = await fetchImpl(`${apiBase}${apiRoute('/whoami')}`, {
+    const response = await fetchImpl(`${normalizeApiBase(apiBase)}${apiRoute(apiBase, '/whoami')}`, {
       method: 'GET',
       headers: { 'Content-Type': 'application/json', ...IDENTITY_ENCODING_HEADER, Authorization: `Bearer ${apiKey}` },
       ...(signal === undefined ? {} : { signal }),
@@ -212,6 +214,7 @@ export class CommandCodeLoginFlow {
   private starting: Promise<CommandCodeLoginStatus> | undefined
   /** A live attempt's destination; different rows may not rejoin it. */
   private targetRef: string | undefined
+  private loginTarget?: { apiBase: string; ref: string | undefined }
   /** A `cancel()` that arrived while a start was still binding (see {@link CommandCodeLoginFlow.cancel}). */
   private cancelPending = false
   /** 取消只能阻止尚未发出的写入；补偿者须等这些实际存储任务结束。 */
@@ -240,7 +243,7 @@ export class CommandCodeLoginFlow {
    */
   async begin(targetRef?: string): Promise<CommandCodeLoginStatus> {
     if (this.disposed) throw new Error('login flow has been disposed')
-    this.deps.validateTargetRef?.(targetRef)
+    const target = { apiBase: this.readApiBase(), ref: this.resolveTarget(targetRef) }
     // Rejoin only a live attempt. A `waiting` status whose server is already
     // torn down means the callback was consumed and the key is being
     // validated: that attempt can no longer receive anything, so handing its
@@ -248,6 +251,7 @@ export class CommandCodeLoginFlow {
     // fresh retires it (the generation check drops its late completion).
     if (this.statusValue.state === 'waiting' && this.server !== undefined) {
       if (this.targetRef !== targetRef) throw new Error('another account login is already in progress')
+      this.checkTarget()
       return this.statusValue
     }
     // ...and rejoin a start that has not published `waiting` yet — see `starting`.
@@ -257,7 +261,8 @@ export class CommandCodeLoginFlow {
     }
     this.cancelPending = false
     this.targetRef = targetRef
-    const starting = this.startAttempt(targetRef)
+    this.loginTarget = target
+    const starting = this.startAttempt(target.apiBase)
     this.starting = starting
     try {
       return await starting
@@ -271,7 +276,7 @@ export class CommandCodeLoginFlow {
    * server, one published `waiting` status. Callers reach it only through
    * `begin()`'s single-flight fence.
    */
-  private async startAttempt(targetRef: string | undefined): Promise<CommandCodeLoginStatus> {
+  private async startAttempt(apiBase: string): Promise<CommandCodeLoginStatus> {
     this.teardown()
     const attempt = ++this.attemptSeq
     this.attemptAbort = new AbortController()
@@ -299,7 +304,7 @@ export class CommandCodeLoginFlow {
       return this.statusValue
     }
 
-    const apiBase = this.readApiBase()
+    if (!this.checkTarget()) return this.statusValue
     this.setStatus({
       state: 'waiting',
       authUrl: buildCommandAuthUrl({ studioBase: studioBaseForApiBase(apiBase), port, state: expectedState }),
@@ -318,7 +323,7 @@ export class CommandCodeLoginFlow {
     this.timer.unref?.()
 
     void settled.then(
-      (credentials) => this.complete(attempt, credentials, targetRef),
+      (credentials) => this.complete(attempt, credentials),
       (failure) => this.failFrom(attempt, failure),
     )
     return this.statusValue
@@ -358,9 +363,27 @@ export class CommandCodeLoginFlow {
     if (wasWaiting) this.setStatus({ state: 'failed', reason: 'cancelled' })
   }
 
+  private resolveTarget(targetRef: string | undefined): string | undefined {
+    this.deps.validateTargetRef?.(targetRef)
+    return this.deps.resolveTargetRef?.(targetRef) ?? targetRef
+  }
+
+  // 绑定端口、接收回调、网络验证和写入之间都可能发生配置热更新。
+  private checkTarget(written = false): boolean {
+    const target = this.loginTarget
+    try {
+      if (target && this.readApiBase() === target.apiBase && this.resolveTarget(this.targetRef) === target.ref) return true
+    } catch {
+      // 账户被移除时，引用解析本身也会失败，统一中止且不泄露目标。
+    }
+    this.teardown()
+    this.setStatus({ state: 'failed', reason: 'error', message: written ? LOGIN_TARGET_CHANGED_AFTER_WRITE : LOGIN_TARGET_CHANGED })
+    return false
+  }
+
   private readApiBase(): string {
     const raw = typeof this.deps.apiBase === 'function' ? this.deps.apiBase() : this.deps.apiBase
-    return raw ?? DEFAULT_API_BASE
+    return normalizeApiBase(raw ?? DEFAULT_API_BASE)
   }
 
   private setStatus(next: CommandCodeLoginStatus): void {
@@ -387,7 +410,7 @@ export class CommandCodeLoginFlow {
   private bindServer(port: number, expectedState: string): Promise<void> {
     return new Promise((resolve, reject) => {
       let binding = true
-      const server = createHttpServer((request, response) => this.handleCallback(request, response, expectedState))
+      const server = createHttpServer((request, response) => this.handleCallback(request, response, expectedState, server))
       this.server = server
       server.once('error', (error: NodeJS.ErrnoException) => {
         if (this.server !== server) {
@@ -422,7 +445,7 @@ export class CommandCodeLoginFlow {
   }
 
   /** One request against the attempt's callback endpoint (CLI-mirrored). */
-  private handleCallback(request: IncomingMessage, response: ServerResponse, expectedState: string): void {
+  private handleCallback(request: IncomingMessage, response: ServerResponse, expectedState: string, server: Server): void {
     // One-shot responses: the server dies with the attempt, and a client
     // pooling the connection would otherwise race its next request against
     // the close.
@@ -461,6 +484,11 @@ export class CommandCodeLoginFlow {
     request.on('end', () => {
       // A destroyed (over-limit) request never processes its partial body.
       if (request.destroyed) return
+      // close() 不会断开已接收的请求，延迟正文不能结算下一轮登录或同轮第二个回调。
+      if (this.server !== server || !this.settle) {
+        json(410, { success: false, error: 'Login attempt expired' })
+        return
+      }
       let payload: unknown
       try {
         payload = JSON.parse(body)
@@ -532,15 +560,16 @@ export class CommandCodeLoginFlow {
    * enrollment wait for it before compensation, without pretending it can be
    * aborted halfway through.
    */
-  private async complete(attempt: number, credentials: CommandCodeLoginCredentials, targetRef: string | undefined): Promise<void> {
-    if (!this.ownsAttempt(attempt)) return
+  private async complete(attempt: number, credentials: CommandCodeLoginCredentials): Promise<void> {
+    if (!this.ownsAttempt(attempt) || !this.checkTarget() || !this.loginTarget) return
+    const { apiBase, ref } = this.loginTarget
     const validation = await validateCommandApiKey(
       this.deps.fetchImpl ?? fetch,
-      this.readApiBase(),
+      apiBase,
       credentials.apiKey,
       this.attemptAbort?.signal,
     )
-    if (!this.ownsAttempt(attempt)) return
+    if (!this.ownsAttempt(attempt) || !this.checkTarget()) return
     if (!validation.valid) {
       const reason: CommandCodeLoginFailureReason = validation.error === 'invalid_key'
         ? 'invalid-key'
@@ -549,7 +578,7 @@ export class CommandCodeLoginFlow {
       this.setStatus({
         state: 'failed',
         reason,
-    message: `${apiRoute('/whoami')} rejected the delivered key (${validation.error}).`,
+        message: `${apiRoute(apiBase, '/whoami')} rejected the delivered key (${validation.error}).`,
       })
       return
     }
@@ -557,10 +586,9 @@ export class CommandCodeLoginFlow {
     // whoami check must win over storing the key.
     if (!this.ownsAttempt(attempt)) return
     try {
-      this.deps.validateTargetRef?.(targetRef)
       const store = Promise.resolve().then(() => {
         // 微任务排队期间的取消仍应阻止副作用。
-        if (this.ownsAttempt(attempt)) return this.deps.storeKey(credentials, targetRef)
+        if (this.ownsAttempt(attempt) && this.checkTarget()) return this.deps.storeKey(credentials, ref)
       })
       this.pendingStores.add(store)
       try { await store } finally { this.pendingStores.delete(store) }
@@ -574,7 +602,7 @@ export class CommandCodeLoginFlow {
       })
       return
     }
-    if (!this.ownsAttempt(attempt)) return
+    if (!this.ownsAttempt(attempt) || !this.checkTarget(true)) return
     this.teardown()
     this.setStatus({ state: 'success', userName: credentials.userName, keyName: credentials.keyName })
   }

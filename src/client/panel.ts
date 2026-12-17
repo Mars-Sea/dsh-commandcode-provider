@@ -16,7 +16,7 @@
  * @module dsh-commandcode-provider/client/panel
  */
 
-import type { CommandCodeUsageReport } from '../adapter.ts'
+import type { CommandCodeUsageReport } from '../usage-types.ts'
 import type { CommandCodeAccountUsage } from '../usage-wire.ts'
 import { peakHour } from '../cost-facts.ts'
 import type { UsagePageState } from './usage.ts'
@@ -671,7 +671,7 @@ export function footerPricingPeriod(windows: ReadonlyArray<readonly [number, num
 
 /**
  * How often the panel re-reads the report while a surface is mounted. The quota
- * windows move slowly and one report costs four upstream calls, so this is a
+ * windows move slowly and one report costs five upstream calls, so this is a
  * background freshness tick, not a live meter.
  */
 export const PANEL_AUTO_REFRESH_MS = 120_000

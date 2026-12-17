@@ -66,6 +66,7 @@ function harness(initial: EnrollmentConfig = {}) {
         changes.push(structuredClone(value))
       },
     }),
+    resolve: async ref => keys.get(ref),
     describe: async (ref) => { if (describeFails) throw new Error('不确定'); return { configured: keys.has(ref), writable: true } },
     set: async (ref, key) => { calls.push('set'); await setHook?.(); keys.set(ref, key) },
     unset: async (ref) => { calls.push('unset'); if (unsetFails) throw new Error('清理失败'); keys.delete(ref) },
@@ -81,7 +82,13 @@ function harness(initial: EnrollmentConfig = {}) {
     succeed: async () => {
       assert.ok(store)
       pendingStore = store({ apiKey: 'browser-key', userId: 'synthetic-user', userName: '浏览器名称', keyName: 'test' })
-      await pendingStore
+      // 真实登录流会将写入异常映射为终态，并等待存储收束后再补偿。
+      try { await pendingStore }
+      catch {
+        pendingStore = undefined
+        emit({ state: 'failed', reason: 'unavailable' })
+        return
+      }
       if (loginState.state !== 'failed') emit({ state: 'success', userName: '浏览器名称' })
     },
   }
@@ -526,4 +533,34 @@ test('观察流断开：页面读宿主的结论，不报连接失败', async ()
   await until(() => controller.store.getSnapshot().active?.phase === 'naming')
   assert.equal(controller.store.getSnapshot().error, undefined)
   controller.dispose()
+})
+
+test('浏览器等待期间引用被占用时拒绝写入和清理他人的凭据', async () => {
+  const h = harness()
+  h.manager.begin(owner, input({ mode: 'browser' }))
+  await until(() => h.manager.status(owner, id).phase === 'waiting')
+  const ref = h.manager.status(owner, id).ref
+  h.keys.set(ref, 'external')
+  await h.succeed()
+  assert.equal((await settled(h)).messageKey, 'enrollmentTargetChanged')
+  assert.deepEqual(h.calls, [])
+  assert.equal(h.keys.get(ref), 'external')
+})
+
+test('取消开通后清理前凭据被替换，保留新值和待核对的记录', async () => {
+  const h = harness()
+  const writing = deferred()
+  h.setHook(() => writing.promise)
+  h.manager.begin(owner, input())
+  await until(() => h.calls.includes('set'))
+  const ref = h.manager.status(owner, id).ref
+  const cancelled = h.manager.cancel(owner, id)
+  h.mutateHook(async ops => {
+    if (ops.some(op => op.path[0] === 'credentialCleanupRefs')) h.keys.set(ref, 'external')
+  })
+  writing.resolve()
+  assert.equal((await cancelled).phase, 'cleanup-needed')
+  assert.equal(h.keys.get(ref), 'external')
+  assert.deepEqual(h.calls, ['set'])
+  assert.equal(h.value().accountEnrollmentTasks?.[0]?.phase, 'cleanup')
 })

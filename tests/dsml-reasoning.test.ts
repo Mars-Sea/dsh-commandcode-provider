@@ -62,6 +62,26 @@ function openaiText(text: string): string {
 function openaiFinish(reason = 'stop'): string {
   return `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: reason }] })}\n\n`
 }
+test('推理中的代码引用和真实泄漏不受分片位置影响', async () => {
+  const run = async (chunks: string[]) => {
+    const response = streamOf([...chunks.map(openaiReasoning), openaiText('ok'), openaiFinish()])
+    for await (const _ of settleStreamResponse(response, {
+      protocol: 'openai', signal: undefined, maxTokens: 2048, apiBase: 'https://test.invalid',
+      streamIdleTimeoutMs: 1000, responseMetadata: { protocol: 'openai', headers: {} },
+      trace: makeTrace().trace, timing: makeTiming(), cleanup() {},
+    })) { /* 必须完成结算。 */ }
+  }
+  const raw = TAG_OPEN('invoke')
+  for (const quoted of ['`' + raw + '`', '```xml\n' + raw + '\n```', '~~~\n' + raw + '\n~~~',
+    '```js\nconst ticks = "```";\nconst doc = "' + raw + '";\n  ```  \n', TAG_OPEN('invoked')]) {
+    for (let i = 1; i < quoted.length; i++) await run([quoted.slice(0, i), quoted.slice(i)])
+    await run([...quoted])
+  }
+  for (const bare of [raw, '</｜DSML｜parameter>', '```\n' + raw, '~~~\n' + raw + '\n~~~ nope', '```\n' + raw + '\n    ```']) {
+    for (let i = 1; i < bare.length; i++) await assert.rejects(run([bare.slice(0, i), bare.slice(i)]), /DSML/i)
+  }
+})
+
 test('the detector matches the raw DSML tool-call tags it must reject', () => {
   assert.equal(containsLeakedDsmlToolCall(fakeInvoke()), true)
   assert.equal(containsLeakedDsmlToolCall('plain prose with no markup'), false)

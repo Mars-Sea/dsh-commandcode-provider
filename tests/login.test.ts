@@ -9,6 +9,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { request } from 'node:http'
 import { createServer as createNetServer } from 'node:net'
 
 import {
@@ -280,6 +281,27 @@ test('a saved extra account login stores its key under that account, not default
     assert.deepEqual(harness.whoamiKeys, ['cc_sk_second_account'])
   } finally {
     harness.dispose()
+  }
+})
+
+test('授权后切换网关不发送凭据，验证中切换默认引用不写入', async () => {
+  for (const changed of ['base', 'ref']) {
+    let base = 'https://first.invalid', ref = 'SAVED', probes = 0, stores = 0
+    const flow = new CommandCodeLoginFlow({
+      apiBase: () => base,
+      resolveTargetRef: () => ref,
+      fetchImpl: async () => { probes++; ref = 'OTHER'; return Response.json({ user: { id: 'u1' } }) },
+      storeKey: async () => { stores++ },
+    })
+    try {
+      const { callbackUrl, state } = parseAuthUrl((await flow.begin()).authUrl!)
+      if (changed === 'base') base = 'https://second.invalid'
+      await fetch(callbackUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(credentials(state)) })
+      const result = await waitFor(flow, status => status.state !== 'waiting')
+      assert.deepEqual({ probes, stores }, { probes: changed === 'base' ? 0 : 1, stores: 0 })
+      assert.equal(result.state, 'failed')
+      assert.match(result.message ?? '', /重新登录/)
+    } finally { flow.dispose() }
   }
 })
 
@@ -682,4 +704,48 @@ test('begin() after the callback starts a fresh attempt instead of reusing the c
   } finally {
     gated.dispose()
   }
+})
+
+test('取消时已被接受的 HTTP 回调不能结束下一轮登录', async t => {
+  const harness = makeFlow()
+  t.after(harness.dispose)
+  const { flow, stored } = harness
+  const first = parseAuthUrl((await flow.begin('A')).authUrl!)
+  const body = JSON.stringify(credentials(first.state))
+  let send!: () => void
+  const accepted = new Promise<void>(done => { send = done })
+  let finish!: () => void
+  const response = new Promise<number | undefined>((resolve, reject) => {
+    const req = request({ hostname: '127.0.0.1', port: first.port, path: '/callback', method: 'POST',
+      headers: { Expect: '100-continue', 'Content-Length': Buffer.byteLength(body) } }, res => {
+      res.resume()
+      res.once('end', () => resolve(res.statusCode))
+    })
+    req.once('error', reject)
+    req.once('continue', send)
+    finish = () => req.end(body)
+    req.flushHeaders()
+  })
+  await accepted
+  flow.cancel()
+  const second = parseAuthUrl((await flow.begin('B')).authUrl!)
+  finish()
+  assert.equal(await response, 410)
+  assert.equal(stored.length, 0)
+  assert.equal(flow.status().state, 'waiting')
+  await fetch(second.callbackUrl, { method: 'POST', body: JSON.stringify(credentials(second.state)) })
+  assert.equal((await waitFor(flow, status => status.state !== 'waiting')).state, 'success')
+  assert.equal(stored.length, 1)
+})
+
+test('存储确认时网关已改变，明确提示原写入和重新登录', async t => {
+  let base = 'https://gateway-a.invalid'
+  const flow = new CommandCodeLoginFlow({ apiBase: () => base, fetchImpl: async () => Response.json({}),
+    storeKey: async () => { base = 'https://gateway-b.invalid' } })
+  t.after(() => flow.dispose())
+  const { callbackUrl, state } = parseAuthUrl((await flow.begin()).authUrl!)
+  await fetch(callbackUrl, { method: 'POST', body: JSON.stringify(credentials(state)) })
+  const result = await waitFor(flow, status => status.state !== 'waiting')
+  assert.equal(result.state, 'failed')
+  assert.match(result.message ?? '', /已写入.*重新登录/)
 })

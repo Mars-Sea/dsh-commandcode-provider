@@ -15,7 +15,6 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import { createSnapshotStore } from './snapshot-store.ts'
-import { readableErrorText } from '../readable-error.ts'
 // Type-only: the client-service augmentations (`slots`/`remote`/`locale` on
 // Context) and the `settings.section` SlotMap entry.
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
@@ -25,15 +24,11 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import { createSettingsScope, type SettingsRemoteNamespace, type SettingsScopeContext } from './settings-scope.ts'
 import { CommandCodeSettingsController, COMMANDCODE_NS, type SettingsPageState } from './settings.ts'
 import type { SettingsPageApi } from './settings.ts'
-import { CommandCodeUsageController, type UsagePageState, type UsageRemote } from './usage.ts'
+import { mountProviderRemote } from './provider-remote.ts'
+import { CommandCodeUsageController, type UsagePageState } from './usage.ts'
 import { CommandCodePricesController, type SessionCostPricesState } from './prices.ts'
-import { CommandCodeLoginController, type LoginPageState, type LoginRemote } from './login.ts'
-import { USAGE_REMOTE_CONTRIBUTION, MODELS_REMOTE_CONTRIBUTION, PRICES_REMOTE_CONTRIBUTION } from '../usage-wire.ts'
-import { PROBE_REMOTE_CONTRIBUTION } from '../service-probe-wire.ts'
-import { LOGIN_REMOTE_CONTRIBUTION } from '../login-wire.ts'
-import { ENROLLMENT_REMOTE_CONTRIBUTION } from '../enrollment-wire.ts'
+import { CommandCodeLoginController, type LoginPageState } from './login.ts'
 import { AccountEnrollmentController, type EnrollmentRemote } from './enrollment.ts'
-import type { TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
 import { CommandCodeSettingsPage } from './section.tsx'
 import { PLUGIN_PACKAGE_NAME } from './version.ts'
 import { pluginUpdateStore, reportPluginUpdateProgress, startPluginUpdate, type PluginUpdateReply, type PluginUpdateStep, type PluginUpdateTarget } from './plugin-upgrade.ts'
@@ -52,7 +47,6 @@ import { CommandCodeNavGlyph } from './settings-nav-glyph.tsx'
 import type {} from './session-cost-slots.ts'
 import { zh, en } from './locales.ts'
 import { PANEL_COPY_EN, PANEL_COPY_ZH, PANEL_LOCALE_NS } from './panel-copy.ts'
-import { ANALYTICS_REMOTE_CONTRIBUTION } from '../analytics-wire.ts'
 import { AnalyticsController } from './analytics.ts'
 import type { AnalyticsQuery } from '../analytics-wire.ts'
 
@@ -183,14 +177,17 @@ function applyClientSurfaces(
   )
   ctx.effect(() => () => { void scope.dispose() }, 'dsh-commandcode-provider: settings scope')
   ctx.inject(['remote.settings'], (settingsCtx) => {
-    settingsNamespace = (settingsCtx.remote as unknown as {
+    const mounted = (settingsCtx.remote as unknown as {
       settings: SettingsRemoteNamespace
     }).settings
+    settingsNamespace = mounted
     // The first read raced this inject and answered "not mounted"; re-read now
     // that the namespace is here (and again whenever it re-mounts).
     scope.refresh()
     settingsCtx.effect(() => () => {
+      if (settingsNamespace !== mounted) return
       settingsNamespace = undefined
+      scope.reset()
     }, 'dsh-commandcode-provider: settings namespace')
   })
   // The model catalog for the settings page's model editors is served by the
@@ -228,123 +225,28 @@ function applyClientSurfaces(
     'dsh-commandcode-provider: credential invalidations',
   )
 
-  // One mount carries every endpoint this plugin serves (report, catalog, price
-  // table, login), keeping the Client's bookkeeping 1:1 with the Host's single
-  // registry registration. Cordis only serves services a fiber declares in
-  // `inject`, and the namespace service exists only after the mount — so the
-  // `remote.commandcode` inject is registered DYNAMICALLY once the mount
-  // lands; a static one would deadlock the plugin, the mounter waiting for its
-  // own mount. A Host half that predates the Remote fails the calls instead,
-  // and the surfaces render their error branches.
-  let usageNamespace: ((typeof ctx.remote)['commandcode'] & LoginRemote) | undefined
-  let usageMountError: string | undefined
-  let reportRejectsTodaySince = false
   // `pricesController` and `refreshUsage` are declared here and assigned below,
   // because the mount effect's inject callback calls them while cordis runs it
   // synchronously — before their own `const` would be initialized. A read in
   // that temporal dead zone THROWS, which `?.` would not save.
   let pricesController: CommandCodePricesController | undefined
   let refreshUsage: (() => void) | undefined
+  let disconnectAccount: (() => void) | undefined
   let analyticsController: AnalyticsController | undefined
-  const contribution: TypertRemoteContribution = {
-    package: USAGE_REMOTE_CONTRIBUTION.package,
-    descriptors: [
-      ...USAGE_REMOTE_CONTRIBUTION.descriptors,
-      ...MODELS_REMOTE_CONTRIBUTION.descriptors,
-      ...PRICES_REMOTE_CONTRIBUTION.descriptors,
-      ...ANALYTICS_REMOTE_CONTRIBUTION.descriptors,
-      ...PROBE_REMOTE_CONTRIBUTION.descriptors,
-      ...LOGIN_REMOTE_CONTRIBUTION.descriptors,
-      ...ENROLLMENT_REMOTE_CONTRIBUTION.descriptors,
-    ],
-  }
-  ctx.effect(() => {
-    let cancelled = false
-    let unmount: (() => Promise<void>) | undefined
-    void ctx.remote.$mount(contribution).then((dispose: () => Promise<void>) => {
-      if (cancelled) {
-        void dispose()
-        return
-      }
-      unmount = dispose
-      ctx.inject(['remote.commandcode'], (namespaceCtx) => {
-        usageNamespace = namespaceCtx.remote.commandcode
-        reportRejectsTodaySince = false
-        // The catalog Remote is live now; (re)fetch it for the model editors,
-        // and the price table the composer's cost readout needs — `ensure()` is
-        // idempotent, so asking earlier could only fail (the namespace did not
-        // exist yet).
-        controller.refreshCatalog()
-        pricesController?.reload()
-        analyticsController?.reload()
-        // ...and the usage report. A surface can (and on a boot with the quota
-        // card on, always does) ask for it BEFORE this mount lands: the answer
-        // then is the synthetic "remote is not mounted" failure, which the
-        // controller stores as `status: 'error'` — and its `shouldRefresh` only
-        // fires from `idle`, so nothing would ever retry it (`usage.ts`). The
-        // namespace is live here, so re-read now and replace that stale answer.
-        refreshUsage?.()
-        namespaceCtx.effect(() => () => {
-          usageNamespace = undefined
-          analyticsController?.reload()
-        }, 'dsh-commandcode-provider: usage namespace')
-      })
-    }, (error: unknown) => {
-      // A mount failure (e.g. a harness without the Remote mount) leaves the
-      // namespace unset; keep the reason so the card can surface it.
-      usageMountError = readableErrorText(error)
-    })
-    return () => {
-      cancelled = true
-      usageNamespace = undefined
-      if (unmount !== undefined) void unmount()
-    }
-  }, 'dsh-commandcode-provider: usage remote')
-  const usageRemote: UsageRemote = {
-    report: async (todaySince?: string) => {
-      const namespace = usageNamespace
-      if (namespace === undefined) {
-        return { ok: false, error: { message: usageMountError ?? 'commandcode/report remote is not mounted' } }
-      }
-      if (reportRejectsTodaySince || todaySince === undefined) {
-        return namespace.report(undefined)
-      }
-      const result = await namespace.report(todaySince)
-      // An un-restarted older Host still registers `commandcode/report` with
-      // `parameters: []`, which rejects an unexpected `todaySince` wire key.
-      // Passing `undefined` omits the key on the wire so the older Host still
-      // returns the billing-period report cleanly.
-      if (!result.ok && /todaySince|unexpected|argument|parameter/i.test(result.error.message)) {
-        const retry = await namespace.report(undefined)
-        if (retry.ok) {
-          reportRejectsTodaySince = true
-          return retry
-        }
-      }
-      return result
+  const remote = mountProviderRemote(ctx, {
+    connected() {
+      controller.refreshCatalog()
+      pricesController?.reload()
+      analyticsController?.reload()
+      refreshUsage?.()
     },
-    models: async () => {
-      const namespace = usageNamespace
-      if (namespace === undefined) {
-        return { ok: false, error: { message: usageMountError ?? 'commandcode/models remote is not mounted' } }
-      }
-      return namespace.models()
+    disconnected() {
+      disconnectAccount?.()
+      controller.invalidateCatalog()
+      analyticsController?.reload()
     },
-    prices: async () => {
-      const namespace = usageNamespace
-      if (namespace === undefined) {
-        return { ok: false, error: { message: usageMountError ?? 'commandcode/prices remote is not mounted' } }
-      }
-      const call = namespace.prices
-      // A Host half older than the price table mounts no such descriptor, so
-      // the namespace member is genuinely missing. Report it as a permanent
-      // failure the readout understands rather than throwing.
-      if (typeof call !== 'function') {
-        return { ok: false, error: { message: 'the Host serves no commandcode/prices endpoint', permanent: true } }
-      }
-      return call.call(namespace)
-    },
-  }
+  })
+  const { usageRemote, loginRemote } = remote
   modelsRemote = () => usageRemote.models()
   const usageController = new CommandCodeUsageController(usageRemote)
   refreshUsage = () => void usageController.refresh()
@@ -360,7 +262,7 @@ function applyClientSurfaces(
   pricesController.subscribe(() => pricesStore.set(pricesController.state()))
 
   analyticsController = new AnalyticsController({ analytics: async query => {
-    const namespace = usageNamespace
+    const namespace = remote.namespace
     if (typeof namespace?.analytics !== 'function') return { ok: false, error: { message: '宿主不支持模型分析，请更新插件' } }
     return namespace.analytics(query)
   } })
@@ -384,27 +286,8 @@ function applyClientSurfaces(
   // The login panel: same namespace, three endpoints. The key NEVER crosses to
   // the browser — the Host validates and stores it through the credentials
   // seam, and a landed login re-reads the credential badges + usage card.
-  const loginRemote: LoginRemote = {
-    loginBegin: async (targetRef?: string) => {
-      if (usageNamespace === undefined) {
-        return { ok: false, error: { message: usageMountError ?? 'commandcode remote is not mounted' } }
-      }
-      return usageNamespace.loginBegin(targetRef)
-    },
-    loginStatus: async () => {
-      if (usageNamespace === undefined) {
-        return { ok: false, error: { message: usageMountError ?? 'commandcode remote is not mounted' } }
-      }
-      return usageNamespace.loginStatus()
-    },
-    loginCancel: async () => {
-      if (usageNamespace === undefined) {
-        return { ok: false, error: { message: usageMountError ?? 'commandcode remote is not mounted' } }
-      }
-      return usageNamespace.loginCancel()
-    },
-  }
   const loginController = new CommandCodeLoginController(() => loginRemote)
+  disconnectAccount = () => { loginController.disconnect(); usageController.disconnect() }
   ctx.effect(() => () => loginController.dispose(), 'dsh-commandcode-provider: login controller')
   const loginStore = createSnapshotStore<LoginPageState>(loginController.state())
   let lastLoginPhase = loginController.state().phase
@@ -429,7 +312,7 @@ function applyClientSurfaces(
   // than the probe endpoint mounts no such method, so the status pill renders
   // "unknown" rather than throw (see panel-view.tsx).
   const probeService = () => {
-    const namespace = usageNamespace
+    const namespace = remote.namespace
     if (typeof namespace?.probe !== 'function') {
       return Promise.resolve({ ok: false as const, error: { message: '宿主未提供连通性探测' } })
     }
@@ -488,8 +371,8 @@ function applyClientSurfaces(
     findPluginUpdate,
     applyPluginUpdate,
     createEnrollment: () => new AccountEnrollmentController(() => {
-      if (!usageNamespace?.enrollmentBegin) throw new Error('宿主不支持账号开通，请更新插件')
-      return usageNamespace as EnrollmentRemote
+      if (!remote.namespace?.enrollmentBegin) throw new Error('宿主不支持账号开通，请更新插件')
+      return remote.namespace as EnrollmentRemote
     }, () => { scope.refresh(); controller.refreshCredentials(); void usageController.refresh() }),
     hooks: {
       commandCodeSettings: store,

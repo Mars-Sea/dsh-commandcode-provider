@@ -2,7 +2,7 @@
  * Host-side connectivity probe behind `commandcode/probe`.
  *
  * Answers one question: can THIS Host reach the configured Command Code API?
- * It therefore sends one unauthenticated GET to `{apiBase}/alpha/whoami` — the
+ * It therefore sends one unauthenticated GET to `{apiBase}/v1/whoami` — the
  * same endpoint the plugin's own login validation and account queries hit, so
  * prefix-mounted reverse proxies, gateway routing and TLS are exercised exactly
  * as real traffic will exercise them.
@@ -14,7 +14,7 @@
  * Code and reported a false failure while real requests worked (issue #111).
  *
  * Statuses are read as REACHABILITY, not authorization: a credential-less GET
- * of `/alpha/whoami` is answered with 401 (or 403 behind some gateways), and
+ * of `/v1/whoami` is answered with 401 (or 403 behind some gateways), and
  * that answer is positive proof the API's auth layer replied from this Host.
  * 404/429/5xx remain HTTP-level failures; a timeout and a transport error stay
  * distinguishable, because "cannot reach it" and "it answered 500" are
@@ -28,7 +28,7 @@
  */
 
 import type { CommandCodeProbeResult, ProbeOutcome } from './service-probe-wire.ts'
-import { apiRoute } from './api-routes.ts'
+import { apiRoute, normalizeApiBase } from './api-routes.ts'
 
 /**
  * Abort a hung probe; the settings row must not wait on a dead endpoint.
@@ -46,7 +46,7 @@ export const PROBE_TIMEOUT_MS = 10_000
  *
  * 2xx/3xx are the positive answers. 401/403 belong here because the probe is
  * deliberately credential-less: the expected answer to an unauthenticated GET
- * of `/alpha/whoami` IS 401, and treating it as a failure would report every
+ * of `/v1/whoami` IS 401, and treating it as a failure would report every
  * healthy host as down. Everything else (404 from a wrong base path, 429, 5xx)
  * means the endpoint the plugin actually uses did not answer as a live API.
  */
@@ -78,11 +78,9 @@ export async function probeCommandCode(options: {
   const now = options.now ?? Date.now
   let url: string
   try {
-    // 与真实请求同一拼接方式（`${apiBase}${path}`，见 adapter 的 fetchJson），
-    // 反向代理挂载的路径前缀因此原样保留。这里刻意不做尾斜杠归一化：探活
-    // 若比真实请求更宽容，就会出现「状态行正常、聊天全 404」的反向误导。
-    if (!URL.canParse(options.apiBase)) throw new TypeError('invalid api base')
-  url = `${options.apiBase}${apiRoute('/whoami')}`
+    const base = normalizeApiBase(options.apiBase)
+    if (!URL.canParse(base)) throw new TypeError('invalid api base')
+    url = `${base}${apiRoute(base, '/whoami')}`
   } catch {
     return { outcome: 'unreachable', status: 0, latencyMs: 0, checkedAt: now() }
   }

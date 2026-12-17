@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Rewrite `MODEL_OUTPUT_TOKEN_LIMITS` in `src/capabilities.ts` from the public
+ * Rewrite `MODEL_OUTPUT_TOKEN_LIMITS` in `src/model-snapshot.ts` from the public
  * models.dev catalog.
  *
  * Command Code's own `/provider/v1/models` publishes `context_length` and
@@ -55,7 +55,7 @@ import { dirname, join } from 'node:path'
 
 const CATALOG_URL = 'https://models.dev/api.json'
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
-const TARGET = join(REPO_ROOT, 'src', 'capabilities.ts')
+const TARGET = join(REPO_ROOT, 'src', 'model-snapshot.ts')
 
 /** `--check` reports drift instead of rewriting. */
 const CHECK_ONLY = process.argv.includes('--check')
@@ -192,7 +192,7 @@ async function readCatalogIds() {
   const source = await readFile(TARGET, 'utf8')
   const start = source.indexOf('export const KNOWN_PLANS')
   const end = source.indexOf('export const KNOWN_SUBSCRIPTION_PLANS')
-  if (start < 0 || end < 0) throw new Error('cannot locate KNOWN_PLANS in src/capabilities.ts')
+  if (start < 0 || end < 0) throw new Error('cannot locate KNOWN_PLANS in src/model-snapshot.ts')
   return [...source.slice(start, end).matchAll(/^ {2}'([^']+)':/gm)].map((m) => m[1])
 }
 
@@ -269,7 +269,7 @@ async function main() {
 
   const current = await readFile(TARGET, 'utf8')
   const match = /export const MODEL_OUTPUT_TOKEN_LIMITS: ReadonlyMap<string, number> = new Map\(\[[\s\S]*?\]\)/.exec(current)
-  if (match === null) throw new Error('cannot locate MODEL_OUTPUT_TOKEN_LIMITS in src/capabilities.ts')
+  if (match === null) throw new Error('cannot locate MODEL_OUTPUT_TOKEN_LIMITS in src/model-snapshot.ts')
   const next = current.replace(match[0], renderTable(rows))
 
   console.log(`catalog: ${ids.length} model id(s); wrote ${rows.length} ceiling(s); left ${skipped.length} to runtime learning`)

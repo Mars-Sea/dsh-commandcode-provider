@@ -134,7 +134,7 @@ export function pickCommandLocale(
   env: Readonly<Record<string, string | undefined>> = process.env as Record<string, string | undefined>,
 ): LocaleId {
   if (override === 'zh' || override === 'en') return override
-  const raw = env.LC_ALL ?? env.LANG ?? ''
+  const raw = env.LC_ALL?.trim() || env.LANG?.trim() || ''
   const tag = raw.toLowerCase().split(/[._-]/)[0] ?? ''
   if (tag === 'en') return 'en'
   return 'zh'

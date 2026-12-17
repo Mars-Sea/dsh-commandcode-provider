@@ -10,7 +10,7 @@
  * @module dsh-commandcode-provider/client/prices
  */
 
-import type { CommandCodePriceTable } from '../usage-wire.ts'
+import type { CommandCodePriceTable } from '../price-types.ts'
 import { readableErrorText } from '../readable-error.ts'
 
 /** The narrow slice of the mounted Remote this controller calls. */

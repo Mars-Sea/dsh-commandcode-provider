@@ -25,65 +25,41 @@
  * @module dsh-commandcode-provider
  */
 
+import { Config, type HostCommandCodeOptions, resolveAdapterOptions, DEFAULT_API_KEY_ENV } from './host-config.ts'
+export { DEFAULT_MODELS_CACHE_PATH, Config, type ResolvedCommandCodeOptions, resolveAdapterOptions } from './host-config.ts'
 import { installCostProjection } from './cost-projection.ts'
 import { createAnalyticsReader } from './analytics-history.ts'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
 
 import type { Context } from '@deepseek-ai/cordis'
 // Type-only: pulls the `ctx.web` service merge into this program. The selection
 // itself is typed through `src/web-search.ts`.
 import type {} from '@deepseek-ai/dsh-web'
-import z from '@deepseek-ai/schemastery'
-import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { LlmError } from '@deepseek-ai/dsh-llm'
-import { credentialRef, type CredentialRef } from '@deepseek-ai/dsh-credentials'
+import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import type {} from '@deepseek-ai/dsh-settings'
-import { CommandCodeAdapter, DEFAULT_API_BASE, resolveAuthFileApiKey, windowVerdict } from './adapter.ts'
+import { CommandCodeAdapter, resolveAuthFileApiKey } from './adapter.ts'
 import { assertUsableApiKey } from './api-key.ts'
-import { absorbTransientFailure, resetTransientFailures, transientBudgetMessage } from './transient-retry.ts'
-import { DEFAULT_REQUEST_TIMEOUT_MS, DEFAULT_STREAM_IDLE_TIMEOUT_MS } from './adapter.ts'
-import type { AccountRotationReason, CommandCodeConnectionOptions, CommandCodeUsageReport, SessionTitleEffort } from './adapter.ts'
-import { CommandCodeAccountPool, accountUsable, captureAccountSelection, type CommandCodeAccountSelection } from './accounts.ts'
-import type { CommandCodeAccountConfig, CommandCodeAccountSlot, CommandCodeModelAccountRule } from './accounts.ts'
+import type { AccountRotationReason } from './adapter.ts'
+import { CommandCodeAccountPool, captureAccountSelection } from './accounts.ts'
+import type { CommandCodeAccountSlot, CommandCodeModelAccountRule } from './accounts.ts'
 import { applyCommands } from './commands.ts'
 import { applyUsageRemote } from './usage-remote.ts'
 import { probeCommandCode } from './service-probe.ts'
-import type { CommandCodeAccountsReport, CommandCodeCatalog } from './usage-wire.ts'
+import type { CommandCodeCatalog } from './usage-wire.ts'
 import { CommandCodeLoginFlow, loginCredentialRef } from './login.ts'
 import type { CommandCodeLoginCredentials } from './login.ts'
 import { AccountEnrollmentManager, type EnrollmentSettings } from './enrollment.ts'
-import type { EnrollmentRecord } from './enrollment-wire.ts'
 import { pickCommandLocale, type LocaleId } from './command-locales.ts'
 import { CommandCodeSearchProvider, createCommandCodeSearchSelection } from './web-search.ts'
 import type { WebSearchSelectionHandle, WebSelectionLogger, WebSelectionSettings } from './web-search.ts'
 import { applyCommandCodeTuiSettings } from './tui-settings.ts'
-import {
-  DEFAULT_TRANSPORT_MAX_RETRIES,
-  MAX_TRANSPORT_MAX_RETRIES,
-  TRANSPORT_FAILURE_CODE,
-  absorbTransportFailure,
-  resetTransportFailures,
-  transportBudgetMessage,
-  transportResetAction,
-} from './transport-retry.ts'
 import { KNOWN_PLANS, supportsZeroDataRetention } from './capabilities.ts'
-import { markVolatileFields, unwrapVolatileConfig } from './config-volatile.ts'
-import {
-  CONTEXT_WINDOW_MAX,
-  CONTEXT_WINDOW_MIN,
-  isValidContextWindow,
-  readContextWindowOverrides,
-} from './context-window.ts'
-import { readModelNames } from './model-names.ts'
-import { readZdrOverrides } from './zdr.ts'
-import {
-  MAX_OUTPUT_TOKEN_LIMIT,
-  OMIT_OUTPUT_TOKENS,
-  isValidMaxOutputTokens,
-} from './output-budget.ts'
-import { readableErrorText } from './readable-error.ts'
+import { isVolatileRef, unwrapVolatileConfig } from './config-volatile.ts'
+import { DEFAULT_API_BASE } from './connection-defaults.ts'
+import { normalizeApiBase } from './api-routes.ts'
+import { registerRetryHooks } from './host-retry.ts'
+import { readAccountReports } from './account-reports.ts'
 
 export {
   COMMAND_CODE_CLI_VERSION,
@@ -175,373 +151,9 @@ export const name = 'llm-commandcode'
 export const inject = ['llm']
 
 const NS = 'llm-commandcode'
-const DEFAULT_API_KEY_ENV = 'COMMANDCODE_API_KEY'
 
 /** The single provider route this plugin owns. */
 export const PROVIDER = 'commandcode'
-/** Default models cache path (mirrors the pi plugin's on-disk cache). */
-export const DEFAULT_MODELS_CACHE_PATH = join(homedir(), '.commandcode', 'models-cache.json')
-
-/**
- * Plugin config, validated by the same-named schemastery schema and doubling
- * as the `llm-commandcode` settings-section shape. Every field is optional:
- * a missing API key resolves through {@link Config.apiKeyEnv} at each request
- * (the web Models page writes it), with the official Command Code CLI auth
- * file (`~/.commandcode/auth.json`) as the last fallback.
- */
-export interface Config {
-  /** Credential reference (environment-variable name) resolved per request; defaults to `COMMANDCODE_API_KEY`. */
-  apiKeyEnv?: string
-  /** Literal API key override (composition config only); takes precedence over `apiKeyEnv`. */
-  apiKey?: string
-  /** API base; defaults to the public Command Code Provider API. */
-  apiBase?: string
-  /** Working directory reported to the API; defaults to the process cwd. */
-  workingDir?: string
-  /** Model catalog cache path; defaults to `~/.commandcode/models-cache.json`. */
-  modelsCachePath?: string
-  /** Milliseconds to wait for the generate response's first byte; defaults to 300s. */
-  requestTimeoutMs?: number
-  /** Milliseconds a stream may stall before being treated as a dead connection; defaults to 300s. */
-  streamIdleTimeoutMs?: number
-  /**
-   * Opt-in cache mitigation for the CLI route: after this model has answered,
-   * durably offload its earlier images before later turns. Old pixels then
-   * require a fresh read/attachment if the model needs to inspect them again.
-   * Defaults to false to preserve full image history.
-   */
-  offloadSeenImagesForCache?: boolean
-  /**
-   * Transport failures one request absorbs before the failure is surfaced;
-   * defaults to 5. The route's policy allows long waits for confirmed usage
-   * windows, while ordinary transient errors have a separate three-retry
-   * budget. A transport failure is not
-   * one of those, and after ~15.5 s of grace the wait is pure stall, so it is
-   * capped here (issue #39). 0 surfaces every transport failure immediately.
-   */
-  transportMaxRetries?: number
-  /**
-   * Whether the model picker hides models above the account's subscription
-   * tier; defaults to true. The filter fails open (unknown plan, billing
-   * endpoint failure, or a positive on-demand credit balance all keep the
-   * full catalog visible). Set false to always list every model.
-   */
-  filterModelsByPlan?: boolean
-  /**
-   * Visible-model allowlist: catalog model ids shown in pickers. Empty or
-   * unset means "show everything"; applied after the subscription-tier filter.
-   */
-  visibleModels?: string[]
-  /**
-   * Per-model visibility overrides from the terminal settings page's checkbox
-   * list, keyed by catalog id (`true` = listed, `false` = hidden). An id here
-   * decides that model on its own; an id absent here follows `visibleModels`.
-   * dsh-TUI keys a staged edit by the field's path, so the checkboxes need one
-   * path per model — a map.
-   */
-  modelVisibility?: Record<string, boolean>
-  /**
-   * 自定义模型名称（issue #121）：按目录模型 id 覆盖宿主模型选择器里的显示名，
-   * 值是要显示的确切文本。用于让按模型名称判断条件的外部插件（如峰谷提醒、
-   * 缓存计价插件）能匹配上——默认显示名带 ` (CC)` 后缀，上游目录名还可能带
-   * ` (latest)`，两者都会让这类匹配落空。
-   *
-   * 默认空表＝沿用 `${catalogName} (CC)`，行为不变。只改 `LlmModelInfo.name`：
-   * 模型 id、请求体里的 `model`、本插件的计价与峰谷、价格表、选择器排序都不受
-   * 影响（排序仍按目录原名）。设置页目录、模型分析与搜索仍显示目录原名。
-   */
-  modelNames?: Record<string, string>
-  /**
-   * 自定义上下文长度（全局值，issue #86）：宣告给宿主的上下文窗口不再取
-   * 模型目录的 `context_length`，而用这个值——上下文计量、自动压缩时机与
-   * 选择器上的上下文标注都跟随它。对没有 {@link contextWindowOverrides}
-   * 条目的每个目录模型生效；留空（默认）跟随目录。只对目录中存在的模型
-   * 生效，未知模型保持既有的「无上下文宣告」。范围 1 – 10 000 000 个整数 token。
-   */
-  contextWindow?: number
-  /**
-   * 按模型的自定义上下文长度，键为目录模型 id；优先于全局
-   * {@link contextWindow}。配置校验拒绝非整数及越界值；绕过校验的程序化
-   * 调用还会丢弃无效条目，按全局值、目录值的顺序回落。
-   */
-  contextWindowOverrides?: Record<string, number>
-  /**
-   * 单轮输出预算上限（issue #74）。不填（默认）＝沿用既有推导：模型公布或
-   * 运行时学到的输出上限、以及网关总上限（131 072）三者取最小。填正整数＝
-   * 再与推导值取最小，永远不会突破三者；越界值由配置校验拒绝。
-   * 填 `0`＝**不发送** `max_tokens` 字段，把单轮输出规模交回平台自行限制——
-   * 这是报告者要的「不再被硬切」，但仅 CLI（`/v1/generate`）与 OpenAI
-   * （`/provider/v1/chat/completions`）两条传输支持：Anthropic Messages 端点
-   * 必填该字段，缺失会被上游拒绝，因此 Claude 链路仍按推导值发送。
-   * 宿主显式传入的每次调用预算（如会话标题的 64）优先于此设置。
-   */
-  maxOutputTokens?: number
-  /**
-   * Effort level session-title auxiliary calls ask for. `off` (default) keeps
-   * issue #88's contract: a 64-token title budget cannot survive a thinking
-   * stage, so a model that publishes `off` is asked to skip it. `low` asks for
-   * the cheapest level every transport accepts — the Messages wire has no
-   * `off`, and a body carrying it is refused with HTTP 400 `invalid_request`
-   * (measured 2026-11-25 on `deepseek/deepseek-v4.1-flash`, which the catalog
-   * now serves through `/provider/v1/messages`). `inherit` leaves the decision
-   * to the caller. Whatever the policy asks for is still gated per wire, so an
-   * inexpressible level omits the field instead of producing an invalid body.
-   */
-  titleEffort?: SessionTitleEffort
-  /**
-   * Extra accounts for multi-account rotation. The top-level
-   * `apiKey`/`apiKeyEnv` (plus the CLI auth file) always form the first
-   * (`default`) account; each entry here adds one more, and an entry with
-   * neither `apiKey` nor `apiKeyEnv` is ignored. A pre-stream 429/401 marks
-   * the key and the next account's key is retried transparently.
-   */
-  accounts?: CommandCodeAccountConfig[]
-  /** 账号开通恢复日志，只保留引用与阶段。 */
-  accountEnrollmentTasks?: EnrollmentRecord[]
-  /**
-   * Manually selected active account: a slot id — `default`, or an extra
-   * account's credential reference (e.g. `COMMANDCODE_API_KEY_2`). It serves
-   * whenever usable; an unknown id or an exhausted one falls back to rotation
-   * order. Unset means "first usable account".
-   */
-  activeAccount?: string
-  /**
-   * Model → account routing rules, each listing catalog model ids for an
-   * account slot id. A matching rule's account serves before {@link
-   * activeAccount} and the passive rotation order; an unusable routed account
-   * falls back, so the router is a hint, never a hard gate. First match wins.
-   */
-  modelAccountRules?: CommandCodeModelAccountRule[]
-  /**
-   * Whether to use Command Code as the backend for dsh's model-facing
-   * `web_search` tool. Enabled registers a `commandcode` search provider on
-   * `ctx.web` AND selects it over the shipped `deepseek-official` (or a sibling
-   * plugin's pin), reusing the SAME key and apiBase as chat. Selection is the
-   * `web` profile entry's volatile `searchProvider`, written through the host
-   * settings service and read by `WebRuntime.search()` on the next call, so a
-   * toggle change lands without a restart or a remount. Disabling gives the
-   * field back to the deployment's composed value, so a sibling search plugin
-   * (e.g. modsearch) keeps working (issue #26) — EXCEPT when the user layer
-   * already carries someone else's explicit pin (the shipped web-search
-   * settings page writes `deepseek-search-api`): that choice is never
-   * displaced, and the provider stays registered but unselected. Defaults true.
-   */
-  webSearch?: boolean
-  /**
-   * Whether the Web sidebar shows the plans & quota card
-   * (`sidebar.footer.action`). Defaults to false, so an unset document mounts
-   * no sidebar quota surface and no background usage poll for it; the
-   * dashboard cell behind it stays registered. Read by the browser client; the
-   * adapter ignores it.
-   */
-  showSidebarQuota?: boolean
-  /**
-   * Whether requests enforce zero data retention: the provider then routes
-   * them only through upstreams that keep no prompts/completions and never
-   * train on them (its own opt-in, `CMD_ZDR=1` in the CLI / `x-cmd-zdr: 1` on
-   * the Provider API). Defaults to FALSE: `zdr` changes WHERE a request is
-   * served. Every chat request carries the header when enabled, and a model
-   * with no ZDR-capable upstream fails with 422 `cmd_zdr_no_providers` rather
-   * than losing the guarantee. ZDR capacity is priced pass-through and usually
-   * costs more; the price readout keeps quoting the ordinary catalog rates
-   * (the real per-request price shows in Command Code's Studio).
-   */
-  zdr?: boolean
-  /**
-   * 按目录模型 id 覆盖 ZDR（issue #155）：`false` 让该模型在全局 {@link zdr}
-   * 开启时不发 `x-cmd-zdr: 1`（设置页里的「ZDR 例外模型」）；`true` 或缺省沿用
-   * 全局选择。整张表只在全局开启时生效：`zdr: false` 时无效（全部放开），
-   * 且 `true` 不会单独开启 ZDR——开启始终是全局 opt-in。默认空表＝行为与
-   * 之前完全一致。命中例外的模型不受 ZDR 保护；设置页的「ZDR 例外模型」
-   * 选择器会给每个选项标注它是否支持 ZDR。
-   */
-  zdrOverrides?: Record<string, boolean>
-  /**
-   * Language override for the `/commandcode` Host-side command's user-facing
-   * copy. Host commands cannot read the client's `ctx.locale`, so this is the
-   * explicit knob: `'zh'` or `'en'`, defaulting to `'zh'`. The web settings
-   * page is unaffected — it follows the browser's language preference on its
-   * own. The declared type is `string` (the schemastery `pattern` cannot
-   * narrow literal types); `pickCommandLocale` treats an unknown value as
-   * "unset" and then reads `LC_ALL`/`LANG`, which is only reachable when
-   * `lang` is absent from a programmatically built config.
-   */
-  lang?: string
-  /**
-   * Wire-protocol override (issue #145). Unset/`auto` keeps the shipped
-   * routing: billing and cache facts pick the transport, with the Provider API
-   * as the fallback. `'openai'` prefers `/provider/v1/chat/completions`,
-   * `'cli'` forces `/v1/generate`, and `'messages'` forces the Anthropic
-   * Messages translation layer at `/provider/v1/messages`.
-   *
-   * The Messages endpoint is the one transport where a non-Claude model can
-   * leak DSML tool-call markup into its thinking block and lose every replayed
-   * thinking signature (issue #145), so this is the escape hatch a user needs
-   * in order to leave it without patching the plugin. It relaxes routing, not
-   * safety: the leak detectors fire on every transport, so switching here
-   * changes the failure mode, never whether a fabricated turn is rejected.
-   */
-  protocol?: 'auto' | 'cli' | 'openai' | 'messages'
-}
-
-/**
- * The Config schema: every field volatile except the composition-only `apiKey`
- * secret. 0.1.7's settings forms are projected from the schema's
- * `meta.volatile` nodes, so an unmarked field would be invisible to AND
- * unwritable from the settings page. The loader also hands `apply()` a live
- * reference per marked field, so writes commit in place without remounting
- * this fiber — the `loader/volatile-update` listener at the bottom of `apply`
- * re-derives the two facts that are not re-read per request.
- */
-export const Config: z<Config> = z.object(markVolatileFields({
-  apiKeyEnv: z.string().role('credential-ref').default(DEFAULT_API_KEY_ENV),
-  // `role('secret')` is load-bearing, not decoration: a literal key is the one
-  // credential path this plugin cannot keep out of a profile Config document
-  // (the page writes through the credentials seam instead), so the harness must
-  // strip it from every descriptor read (`settings.describe()` runs with
-  // `redactSecrets: true`). Without the role the literal rides back to the
-  // browser verbatim — including on a remote-Host setup, where that is another
-  // machine.
-  // DELIBERATELY not volatile: no settings surface writes it (both the web
-  // page and the dsh-TUI section write keys through the credentials seam), so
-  // it stays composition-only, and a config-file edit to it reloading this
-  // fiber is the correct behavior for a secret literal.
-  apiKey: z.string().role('secret'),
-  apiBase: z.string(),
-  workingDir: z.string(),
-  modelsCachePath: z.string(),
-  requestTimeoutMs: z.number().min(1).max(MAX_TIMER_DELAY_MS),
-  streamIdleTimeoutMs: z.number().min(1).max(MAX_TIMER_DELAY_MS),
-  offloadSeenImagesForCache: z.boolean().default(false),
-  transportMaxRetries: z.number().min(0).max(MAX_TRANSPORT_MAX_RETRIES),
-  filterModelsByPlan: z.boolean(),
-  visibleModels: z.array(z.string()),
-  modelVisibility: z.dict(z.boolean()),
-  modelNames: z.dict(z.string()),
-  // 自定义上下文长度（issue #86）：全局值与按模型覆盖共用同一边界，越界
-  // 在 schema 层就被拒绝，页面输入用相同常量在输入时报错。
-  contextWindow: z.number().min(CONTEXT_WINDOW_MIN).max(CONTEXT_WINDOW_MAX).step(1),
-  contextWindowOverrides: z.dict(z.number().min(CONTEXT_WINDOW_MIN).max(CONTEXT_WINDOW_MAX).step(1)),
-  // 输出预算（issue #74）：0 是「不发送该字段」的省略哨兵，正数是最小值上限，
-  // 两者都不得超过网关总上限——用户填得更大也只会被网关拒绝。
-  maxOutputTokens: z.number().min(OMIT_OUTPUT_TOKENS).max(MAX_OUTPUT_TOKEN_LIMIT).step(1),
-  titleEffort: z.union(['off', 'low', 'inherit']).default('off'),
-  webSearch: z.boolean().default(true),
-  showSidebarQuota: z.boolean().default(false),
-  accounts: z.array(z.object({
-    label: z.string(),
-    apiKeyEnv: z.string().role('credential-ref'),
-    /** Literal key for one extra slot; see the top-level `apiKey` secret note. */
-    apiKey: z.string().role('secret'),
-  })),
-  activeAccount: z.string(),
-  // 与账户移除原子提交的清理队列，仅存引用；凭据服务失败或页面中断后可重试。
-  credentialCleanupRefs: z.array(z.string().role('credential-ref')),
-  accountEnrollmentTasks: z.array(z.object({
-    id: z.string(), ref: z.string().role('credential-ref'),
-    phase: z.union(['pending', 'naming', 'cleanup']), label: z.string(),
-  })),
-  modelAccountRules: z.array(z.object({
-    models: z.array(z.string()),
-    account: z.string(),
-  })),
-  // Off by default: turning it on changes which upstream serves the request
-  // (and usually what it costs), so nobody gets ZDR routing by accident.
-  zdr: z.boolean().default(false),
-  // 按模型 ZDR 例外（issue #155）：空表＝沿用上面的全局开关。
-  zdrOverrides: z.dict(z.boolean()),
-  lang: z.string().pattern(/^(zh|en)$/).default('zh' as const),
-  // Issue #145: the escape hatch out of the Messages translation layer. Absent
-  // means `auto`, so an untouched document keeps the shipped routing.
-  protocol: z.union(['auto', 'cli', 'openai', 'messages']),
-}, ['apiKey']))
-
-/** One resolution's complete request facts: connection plus credential reference. */
-export interface ResolvedCommandCodeOptions extends CommandCodeConnectionOptions {
-  apiKeyEnv: CredentialRef
-  /** 本次调用的账号定义，与连接从同一次易变配置读取。 */
-  accountSelection?: CommandCodeAccountSelection
-}
-
-/** 宿主入口总是携带账号定义；程序化连接解析仍兼容既有返回形状。 */
-type HostCommandCodeOptions = ResolvedCommandCodeOptions & { accountSelection: CommandCodeAccountSelection }
-
-/**
- * The one explicit resolve step from raw config to validated connection
- * facts. Programmatic construction may bypass Schemastery normalization, so
- * every default is re-judged here — for the composition entry at load and for
- * every settings-backed read.
- */
-export function resolveAdapterOptions(config: Config): ResolvedCommandCodeOptions {
-  return {
-    apiKeyEnv: credentialRef(config.apiKeyEnv ?? DEFAULT_API_KEY_ENV),
-    apiBase: config.apiBase ?? DEFAULT_API_BASE,
-    workingDir: config.workingDir ?? process.cwd(),
-    modelsCachePath: config.modelsCachePath ?? DEFAULT_MODELS_CACHE_PATH,
-    requestTimeoutMs: config.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS,
-    streamIdleTimeoutMs: config.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_TIMEOUT_MS,
-    offloadSeenImagesForCache: config.offloadSeenImagesForCache === true,
-    filterModelsByPlan: config.filterModelsByPlan ?? true,
-    visibleModels: Array.isArray(config.visibleModels)
-      ? config.visibleModels.filter((id) => typeof id === 'string' && id !== '')
-      : undefined,
-    // Only real booleans survive: a hand-edited document can carry anything,
-    // and a malformed flag must fall back to the array rather than hide a
-    // model.
-    modelVisibility: readModelVisibility(config.modelVisibility),
-    // 自定义模型名称（issue #121）：只保留非空字符串，程序化构造绕过 schema
-    // 时也清洗一次；空表读为「未设置」，显示名沿用目录名 + (CC)。
-    modelNames: readModelNames(config.modelNames),
-    // 自定义上下文长度：程序化构造可能绕过 schemastery 归一化，这里重新
-    // 判定一次，越界或非数值回落到目录公布值（见 context-window.ts）。
-    contextWindow: isValidContextWindow(config.contextWindow) ? config.contextWindow : undefined,
-    contextWindowOverrides: readContextWindowOverrides(config.contextWindowOverrides),
-    // 输出预算（issue #74）：程序化构造可能绕过 schemastery，这里重新判定一次，
-    // 越界或非整数回落到「未设置」，而不是让请求带上一个网关会拒绝的预算。
-    maxOutputTokens: isValidMaxOutputTokens(config.maxOutputTokens) ? config.maxOutputTokens : undefined,
-    // 标题档位（issue #88 的补充）：枚举由 schema 收口，程序化构造可能绕过它，
-    // 未知值回落到 off，而不是把一个未经校验的字符串交给连接。
-    titleEffort: isSessionTitleEffort(config.titleEffort) ? config.titleEffort : 'off',
-    // The connection carries the switch; the adapter enforces it on every
-    // chat request rather than depending on a client-side coverage snapshot.
-    zdr: config.zdr === true,
-    // 按模型 ZDR 例外（issue #155）：程序化构造可能绕过 schema，这里像
-    // modelVisibility 一样清洗成布尔表；无条目读为未设置。
-    zdrOverrides: readZdrOverrides(config.zdrOverrides),
-    // 协议覆盖（issue #145）：schema 收口了枚举，程序化构造可能绕过它，
-    // 未知值回落到 auto（= 未设置），而不是把一个未经校验的字符串交给连接。
-    // auto 与未设置同义，两者都不写出该字段（exactOptionalPropertyTypes）。
-    ...(isProtocolOverride(config.protocol) && config.protocol !== 'auto'
-      ? { protocol: config.protocol }
-      : {}),
-  }
-}
-
-/** Narrow a programmatic config value to the protocol override enum. */
-function isProtocolOverride(
-  value: unknown,
-): value is 'auto' | 'cli' | 'openai' | 'messages' {
-  return value === 'auto' || value === 'cli' || value === 'openai' || value === 'messages'
-}
-
-/** Narrow a programmatic config value to the title-effort enum. */
-function isSessionTitleEffort(value: unknown): value is SessionTitleEffort {
-  return value === 'off' || value === 'low' || value === 'inherit'
-}
-
-/**
- * Per-model visibility overrides, cleaned for the adapter: a non-object or a
- * non-boolean entry is dropped rather than reaching the picker filter, and an
- * all-empty map reads as no map. Returns a fresh id → boolean map, or
- * undefined when nothing is set.
- */
-function readModelVisibility(raw: unknown): Readonly<Record<string, boolean>> | undefined {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined
-  const entries = Object.entries(raw).filter(
-    (entry): entry is [string, boolean] => entry[0] !== '' && typeof entry[1] === 'boolean',
-  )
-  return entries.length === 0 ? undefined : Object.fromEntries(entries)
-}
 
 export function apply(ctx: Context, config: Config): void {
   installCostProjection(ctx)
@@ -550,9 +162,14 @@ export function apply(ctx: Context, config: Config): void {
   // — the loader commits a settings write IN PLACE on the reference, so a
   // cached plain snapshot would go stale on the very next write.
   const current = (): Config => unwrapVolatileConfig(config)
+  let activeCredentials: { base: string; digests: Map<string, string> } | undefined
   const options = (): HostCommandCodeOptions => {
     const raw = current()
-    return { ...resolveAdapterOptions(raw), accountSelection: captureAccountSelection({
+    const connection = resolveAdapterOptions(raw)
+    if (activeCredentials?.base !== connection.apiBase) {
+      activeCredentials = { base: connection.apiBase, digests: new Map() }
+    }
+    return { ...connection, credentialDigests: activeCredentials.digests, accountSelection: captureAccountSelection({
       slots: slots(raw), preferredId: preferredId(raw), modelAccountRules: raw.modelAccountRules ?? [],
     }) }
   }
@@ -634,14 +251,29 @@ export function apply(ctx: Context, config: Config): void {
   })
 
   // 所有调用者显式持有连接；恢复探测与健康状态不能使用等待后才读取的新网关。
-  const scopedPool = (connection: HostCommandCodeOptions): CommandCodeAccountPool => pool.scope({
+  const scopedPool = (connection: HostCommandCodeOptions, signal?: AbortSignal): CommandCodeAccountPool => pool.scope({
     apiBase: connection.apiBase,
     ...connection.accountSelection,
-    probeWindow: (key) => adapter.probeWindowLimits(key, connection),
+    ...(signal && { signal }),
+    // 异步读取可能跨越网关切换。旧请求只接受切换前已确认属于该引用的密钥。
+    checkCredential(slot, digest) {
+      if (slot.literal?.trim()) return
+      const ref = slot.ref ?? slot.id
+      const known = connection.credentialDigests
+      const raw: unknown = config.apiBase
+      const base = isVolatileRef(raw) ? raw.get() : raw
+      if (activeCredentials?.digests === known && activeCredentials.base === connection.apiBase
+        && normalizeApiBase(typeof base === 'string' ? base : DEFAULT_API_BASE) === connection.apiBase) {
+        known.set(ref, digest)
+      } else if (known.get(ref) !== digest) {
+        throw new LlmError('网关已变更，请重新发起请求。', 'MISSING_CREDENTIAL')
+      }
+    },
+    probeWindow: (key) => adapter.probeWindowLimits(key, connection, signal),
   })
 
-  const resolveApiKey = async (connection: HostCommandCodeOptions, model?: string): Promise<string> => {
-    const resolved = await scopedPool(connection).resolveKey(model === undefined ? {} : { model })
+  const resolveApiKey = async (connection: HostCommandCodeOptions, model?: string, signal?: AbortSignal): Promise<string> => {
+    const resolved = await scopedPool(connection, signal).resolveKey(model === undefined ? {} : { model })
     if (resolved !== undefined) {
       return assertUsableApiKey(resolved.key, 'llm-commandcode', resolved.slot.ref ?? `${resolved.slot.label} (config.apiKey)`)
     }
@@ -670,6 +302,7 @@ export function apply(ctx: Context, config: Config): void {
       connection: HostCommandCodeOptions,
       model?: string,
       rotation?: { tried: readonly string[]; resetAtMs?: number },
+      signal?: AbortSignal,
     ): Promise<string | undefined> => {
       // Only the two account-health reasons become account marks: an
       // `unavailable` rejection (no credits, a model outside this account's
@@ -683,7 +316,8 @@ export function apply(ctx: Context, config: Config): void {
       // `throttled` both mark but with different causes, so the pool's own
       // diagnosis never reports a plain throttle as an exhausted usage window
       // (issue #54).
-      const accounts = scopedPool(connection)
+      signal?.throwIfAborted()
+      const accounts = scopedPool(connection, signal)
       if (rejection !== 'unavailable') {
         accounts.markRejected(rejectedKey, rejection, rotation?.resetAtMs)
       } else if (model !== undefined) {
@@ -729,141 +363,12 @@ export function apply(ctx: Context, config: Config): void {
   ])
   ctx.llm.registerAdapter([PROVIDER], adapter)
 
-  // Bounded retry for TRANSPORT failures (issue #39). The route policy allows
-  // long recovery for a confirmed usage window; ordinary 520s now have their
-  // own three-retry cap. A connection that cannot be established needs its
-  // separate budget, or the shared cadence
-  // turned a 10-second connect timeout into an ~8-minute stall, so the first
-  // few transport failures are absorbed here and the rest surface with a
-  // diagnosis. `dsh-llm-retry` still owns the wait between allowed attempts.
-  //
-  // The failure is surfaced by THROWING out of the waterfall: the agent loop
-  // wraps the rejection into the turn's error, so the retry chain stops here.
-  // The failure's own message is carried in the thrown message, and the
-  // diagnostic also goes to the log, which nothing can rewrite.
-  const transportMaxRetries = (): number => {
-    const value = current().transportMaxRetries
-    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return DEFAULT_TRANSPORT_MAX_RETRIES
-    return Math.min(Math.trunc(value), MAX_TRANSPORT_MAX_RETRIES)
-  }
-  // `async` is a type-level requirement, not a behavior change: the waterfall's
-  // listener contract is `=> Promise<RequestErrorAction>`, and only an `async`
-  // handler's `throw` is guaranteed to reject that promise (which is how an
-  // exhausted budget surfaces the failure instead of scheduling a retry).
-  //
-  // The session → agent map exists for the reset below: `session/event` carries
-  // the session, and the agent is the natural budget key (it is what the
-  // request-error payload hands over). Weak on BOTH sides so a long-lived Host
-  // cannot be held open by sessions whose turn never appended a `turn/end`.
-  const sessionAgents = new WeakMap<object, object>()
-  ctx.on('agent/request-error', async ({ agent, provider, failure, signal }, next) => {
-    // Checked BEFORE the budget: a cancelled turn is the user's own stop, so it
-    // must neither be answered with a retry nor consume the slot a later live
-    // failure needs.
-    if (signal.aborted || provider !== PROVIDER) return next()
-    const session: unknown = Reflect.get(agent, 'session')
-    if (typeof session === 'object' && session !== null) sessionAgents.set(session, agent)
-    if (absorbTransientFailure(agent, failure.code) === 'exhausted') {
-      throw new Error(transientBudgetMessage(failure.code, failure.message))
-    }
-    // 官方重试器可以直接作出决定，计数必须先于它，退避仍由它负责。
-    return next()
-  }, { prepend: true })
+  registerRetryHooks(ctx, PROVIDER, () => current().transportMaxRetries)
 
-  ctx.on('agent/request-error', async ({ agent, provider, failure, signal }, next) => {
-    if (signal.aborted || provider !== PROVIDER) return next()
-    const decision = absorbTransportFailure(agent, failure.code, transportMaxRetries())
-    if (decision === 'ignored') return next()
-    // Leave transport backoff to the official executor (#136).
-    if (decision === 'retry') return next()
-    const message = transportBudgetMessage(failure.message, transportMaxRetries())
-    ctx.logger.warn(`llm-commandcode: transport retry budget exhausted for ${PROVIDER} (${TRANSPORT_FAILURE_CODE})`)
-    throw new Error(message)
-  })
-  // Reset the budget at each new STEP — one step is exactly one model request
-  // (`step/start` is appended immediately before the call), so this is what
-  // makes the cap "per logical request" and gives the next step of the same
-  // turn its own grace. `agent/status` → `idle` is deliberately NOT the reset
-  // signal: `setPhase` emits it only on a status CHANGE, and a turn's steps run
-  // inside one `running` phase, so it never fires between them — a budget reset
-  // only there would be per-turn, and a network outage would fail every later
-  // step of that turn instantly instead of retrying each. `assistant/attempt`
-  // is wrong for the opposite reason: the loop appends it for the FAILED
-  // attempt before dispatching `agent/request-error`, so resetting on it would
-  // clear the budget on every failure. `idle` still clears the agent's count,
-  // and the WeakMap drops a finished session on its own.
-  ctx.on('session/event', (session, event) => {
-    const action = transportResetAction(event.type)
-    if (action === 'forget') {
-      sessionAgents.delete(session)
-      return
-    }
-    if (action !== 'reset') return
-    const agent = sessionAgents.get(session)
-    if (agent !== undefined) {
-      resetTransportFailures(agent)
-      resetTransientFailures(agent)
-    }
-  })
-  ctx.on('agent/status', ({ agent, status }) => {
-    if (status === 'idle') {
-      resetTransportFailures(agent)
-      resetTransientFailures(agent)
-    }
-  })
-
-  // Per-account usage for the /commandcode dashboard and the settings
-  // page's account card: every pool account (configured or not) gets one
-  // entry, each fetched with its own key so plan/credit facts never mix.
-  const usageReports = async (todaySince?: string): Promise<CommandCodeAccountsReport> => {
+  const usageReports = (todaySince?: string) => {
     const connection = options()
-    const accounts = scopedPool(connection)
-    // describeAccounts (not deduped) so two slots sharing one credential are
-    // both reported as configured; the active badge follows the deduped
-    // serving selection.
-    const keyed = new Map((await accounts.describeAccounts()).map((account) => [account.slot.id, account.key]))
-    const reports = await Promise.all(connection.accountSelection.slots.map(async (slot): Promise<CommandCodeUsageReport> => {
-      const key = keyed.get(slot.id)
-      if (key === undefined) return { failures: [] }
-      try {
-        const report = await adapter.getUsage(key, connection, { todaySince })
-        // 先把报告里已超限的窗口记进账号池，再算徽标：否则卡片显示「每周 100%」，
-        // 自动模式却仍把它当可用的第一个账号（issue #105）。
-        if (report.credits !== undefined) {
-          accounts.noteWindowReport(key, windowVerdict([report.credits.fiveHour, report.credits.weekly]))
-        }
-        return report
-      } catch (error: unknown) {
-        return { failures: [readableErrorText(error)] }
-      }
-    }))
-    // activeAccount() (not the bare selectActiveAccount import) so a stale
-    // `unknown` mark on the pinned account self-heals the same way a real
-    // request would, instead of the badge reading it forever until the next
-    // chat message happens to clear it (issue #51's follow-up report).
-    const active = await accounts.activeAccount()
-    // 先完成共享恢复，再读健康事实；不能用探测前的标记展示已恢复账号。
-    const described = await accounts.describeAccounts()
-    const byId = new Map(described.map((account) => [account.slot.id, account]))
-    const entries = connection.accountSelection.slots.map((slot, index) => {
-      const account = byId.get(slot.id)
-      const report = reports[index] ?? { failures: [] }
-      const state = account?.state
-      // The mark mirrors servability: a usable account (never marked, or a
-      // cooldown whose reset passed) shows no mark; a cooldown without a
-      // known reset still shows "rate-limit" (it is not serving).
-      const usable = accountUsable(state)
-      return {
-        id: slot.id,
-        label: slot.label,
-        configured: account !== undefined,
-        active: account !== undefined && active?.slot.id === slot.id,
-        mark: usable ? '' : state?.kind === 'disabled' ? 'invalid-credential' : 'rate-limit',
-        cooldownUntil: !usable && state?.kind === 'cooldown' ? state.until : 0,
-        report,
-      }
-    })
-    return { accounts: entries }
+    return readAccountReports(scopedPool(connection), connection.accountSelection.slots,
+      key => adapter.getUsage(key, connection, { todaySince }))
   }
 
   // The /commandcode usage command rides the optional `commands` service: a
@@ -886,11 +391,13 @@ export function apply(ctx: Context, config: Config): void {
   // activate it.
   const loginFlow = new CommandCodeLoginFlow({
     apiBase: () => options().apiBase,
-    validateTargetRef: (targetRef): void => {
-      loginCredentialRef(targetRef, current().apiKeyEnv ?? DEFAULT_API_KEY_ENV, current().accounts ?? [])
+    resolveTargetRef: (targetRef) => {
+      const config = current()
+      return loginCredentialRef(targetRef, config.apiKeyEnv ?? DEFAULT_API_KEY_ENV, config.accounts ?? [])
     },
     storeKey: async ({ apiKey }: CommandCodeLoginCredentials, targetRef): Promise<void> => {
-      const ref = credentialRef(loginCredentialRef(targetRef, current().apiKeyEnv ?? DEFAULT_API_KEY_ENV, current().accounts ?? []))
+      if (targetRef === undefined) throw new Error('登录目标未确定，请重新登录。')
+      const ref = credentialRef(targetRef)
       const credentials = ctx.get('credentials')
       if (credentials === undefined) {
         throw new Error('the credentials service is unavailable in this profile; paste the key manually')
@@ -910,13 +417,7 @@ export function apply(ctx: Context, config: Config): void {
     // marker or a `modelNames` override: the editors label models by their
     // official name, while the picker alone shows the custom display name
     // (issue #121).
-    const models = await adapter.listModels(PROVIDER, { unfiltered: true, catalogNames: true })
-    // Per-model monthly allowance (how far this one model stretches the plan's
-    // credit pool). The page publishes Go, GOAT and Pro figures, so the POOL's
-    // bracket decides whether a figure exists at all — a Max/Provider account
-    // gets none rather than a neighbouring tier's number. `listModels` above
-    // already consulted the same cached billing facts, so this costs one lookup.
-    const bracket = await adapter.allowanceTier()
+    const { models, bracket } = await adapter.editorCatalog(PROVIDER)
     return {
       models: models.map((model) => {
         const tier = KNOWN_PLANS[model.id]
@@ -954,7 +455,9 @@ export function apply(ctx: Context, config: Config): void {
       if (!credentials) throw new Error('凭据服务不可用')
       await credentials.unset(credentialRef(ref))
     },
-    login: (storeKey) => new CommandCodeLoginFlow({ apiBase: () => options().apiBase, storeKey }),
+    apiBase: () => options().apiBase,
+    resolve: ref => resolveRef(credentialRef(ref)),
+    login: (storeKey, validateTargetRef) => new CommandCodeLoginFlow({ apiBase: () => options().apiBase, storeKey, validateTargetRef }),
   })
   ctx.effect(() => () => enrollment.dispose(), 'dsh-commandcode-provider: account enrollment')
   applyUsageRemote(ctx, { adapter, reports: usageReports, login: loginFlow, enrollment, listModels: catalogForEditors, analytics: createAnalyticsReader(ctx, adapter), probe: () => probeCommandCode({ apiBase: options().apiBase }) })
@@ -997,7 +500,7 @@ export function apply(ctx: Context, config: Config): void {
     webCtx.web.registerSearchProvider(new CommandCodeSearchProvider({
       resolveKey: async (apiBase) => {
         const connection = options()
-        if (apiBase !== undefined) connection.apiBase = apiBase
+        if (apiBase !== undefined && connection.apiBase !== apiBase) return undefined
         const resolved = await scopedPool(connection).resolveKey()
         return resolved === undefined ? undefined : resolved.key
       },

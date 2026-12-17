@@ -17,6 +17,7 @@
  * @module dsh-commandcode-provider/accounts
  */
 
+import { createHash } from 'node:crypto'
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import { providerError } from './llm-error.ts'
 import { THROTTLED_CODE } from './transient-retry.ts'
@@ -59,9 +60,14 @@ const EXPLICIT_ACCOUNT_PROBE_INTERVAL_MS = 60_000
  */
 const MODEL_UNAVAILABLE_TTL_MS = 5 * 60_000
 
+// 长期运行的健康表只保留摘要。真实凭据只参与当前请求、选择与同一轮去重。
+function credentialId(key: string): string {
+  return createHash('sha256').update(key).digest('hex')
+}
+
 /** One model-scoped soft mark's Map key (NUL keeps the two halves unambiguous). */
 function modelUnavailableKey(apiKey: string, model: string): string {
-  return `${apiKey}\u0000${model}`
+  return `${credentialId(apiKey)}\u0000${model}`
 }
 
 /** One extra account's raw configuration (composition config or settings). */
@@ -115,7 +121,7 @@ export interface CommandCodeAccountState {
   /**
    * The evidence behind the mark — what the pool may CLAIM when it reports that
    * no account can serve. `window`: the provider named a usage window, or a
-   * `/alpha/billing/credits` probe read one as exceeded. `throttle`: a 429 that
+   * `/v1/billing/credits` probe read one as exceeded. `throttle`: a 429 that
    * said nothing about a window (a burst limiter, or a model-/spend-level limit
    * the billing endpoint cannot show). `auth`: a 401.
    */
@@ -135,7 +141,7 @@ export interface ResolvedAccount {
 }
 
 /**
- * One account's real rate-limit state, probed from `/alpha/billing/credits`:
+ * One account's real rate-limit state, probed from `/v1/billing/credits`:
  * `exceeded` is true when ANY of the account's usage windows is spent, and
  * `resetAt` is the latest reset among them (the binding constraint — an open
  * five-hour window buys nothing while the weekly quota is exhausted).
@@ -276,28 +282,56 @@ export function captureAccountSelection(selection: CommandCodeAccountSelection):
   })
 }
 
+interface GatewayHealth {
+  states: Map<string, CommandCodeAccountState>
+  probes: Map<string, number>
+  modelUnavailable: Map<string, number>
+}
+
 /** 账号选择与展示共用恢复规则；宿主作用域内的状态按网关与密钥共享。 */
 export class CommandCodeAccountPool {
-  /** 当前作用域内按密钥共享的健康状态；不记录到日志。 */
-  private states = new Map<string, CommandCodeAccountState>()
-  /** 当前网关与密钥的显式探测时间，限制失败探测的频率。 */
-  private explicitProbes = new Map<string, number>()
-  /**
-   * 模型级 `unavailable` 软标记：`key\0model` → 过期时刻（毫秒）。
-   * 只影响选择顺序，从不参与 {@link accountUsable}，所以免费模型仍可用。
-   */
-  private modelUnavailable = new Map<string, number>()
-  private scopedStates = new Map<string, { states: Map<string, CommandCodeAccountState>; probes: Map<string, number>; modelUnavailable: Map<string, number> }>()
+  private gateway?: string
+  private signal?: AbortSignal
+  private checkCredential?: (slot: CommandCodeAccountSlot, digest: string) => void
+  private scopedStates = new Map<string | undefined, GatewayHealth>()
   constructor(private readonly deps: CommandCodeAccountPoolDeps) {}
 
-  /** 每个调用持有自己的定义和探测，只有同网关的健康事实共享；不临时改写全局依赖。 */
-  scope(context: CommandCodeAccountSelection & { apiBase: string; probeWindow: CommandCodeAccountPoolDeps['probeWindow'] }): CommandCodeAccountPool {
-    const selection = captureAccountSelection(context)
-    let shared = this.scopedStates.get(context.apiBase)
-    if (shared === undefined) {
-      shared = { states: new Map(), probes: new Map(), modelUnavailable: new Map() }
-      this.scopedStates.set(context.apiBase, shared)
+  // 每次按网关查表，避免老调用持有已淘汰的空表，和同网关的新调用各写一份。
+  private get health(): GatewayHealth | undefined {
+    return this.scopedStates.get(this.gateway)
+  }
+
+  private healthForWrite(): GatewayHealth {
+    const existing = this.health
+    if (existing) return existing
+    // 只读访问不登记。达到清理水位后，每次新写最多检查八个旧网关。
+    // 遇到仍生效的 401/429、探测节流或模型降级时移到队尾，继续回收过期项。
+    // 水位不是硬上限，不能为了限容而靠切换网关绕过有效标记。
+    for (let checked = 0; checked < 8 && this.scopedStates.size >= 128; checked++) {
+      const oldest = this.scopedStates.entries().next().value
+      if (!oldest) break
+      const [base, entry] = oldest
+      const now = this.now()
+      this.scopedStates.delete(base)
+      if ([...entry.states.values()].some(state => !accountUsable(state))
+        || [...entry.probes.values()].some(at => now - at < EXPLICIT_ACCOUNT_PROBE_INTERVAL_MS)
+        || [...entry.modelUnavailable.values()].some(until => until > now)) {
+        this.scopedStates.set(base, entry)
+      }
     }
+    const health: GatewayHealth = { states: new Map(), probes: new Map(), modelUnavailable: new Map() }
+    this.scopedStates.set(this.gateway, health)
+    return health
+  }
+
+  /** 每个调用持有自己的定义和探测，只有同网关的健康事实共享；不临时改写全局依赖。 */
+  scope(context: CommandCodeAccountSelection & {
+    apiBase: string
+    probeWindow: CommandCodeAccountPoolDeps['probeWindow']
+    signal?: AbortSignal
+    checkCredential?: (slot: CommandCodeAccountSlot, digest: string) => void
+  }): CommandCodeAccountPool {
+    const selection = captureAccountSelection(context)
     const scoped = new CommandCodeAccountPool({
       ...this.deps,
       slots: () => selection.slots,
@@ -305,9 +339,9 @@ export class CommandCodeAccountPool {
       modelAccountRules: () => selection.modelAccountRules,
       probeWindow: context.probeWindow,
     })
-    scoped.states = shared.states
-    scoped.explicitProbes = shared.probes
-    scoped.modelUnavailable = shared.modelUnavailable
+    if (context.signal) scoped.signal = context.signal
+    if (context.checkCredential) scoped.checkCredential = context.checkCredential
+    scoped.gateway = context.apiBase
     scoped.scopedStates = this.scopedStates
     return scoped
   }
@@ -317,16 +351,8 @@ export class CommandCodeAccountPool {
    * without any resolvable key are omitted — they still appear in the
    * settings page as unconfigured, they just cannot serve requests.
    */
-  async resolvedAccounts(): Promise<ResolvedAccount[]> {
-    const out: ResolvedAccount[] = []
-    const seen = new Set<string>()
-    for (const slot of this.deps.slots()) {
-      const key = await this.resolveSlotKey(slot)
-      if (key === undefined || seen.has(key)) continue
-      seen.add(key)
-      out.push({ slot, key, state: this.states.get(key) })
-    }
-    return out
+  resolvedAccounts(): Promise<ResolvedAccount[]> {
+    return this.resolveSlots(true)
   }
 
   /**
@@ -335,14 +361,26 @@ export class CommandCodeAccountPool {
    * view reports them individually), while slots without any resolvable key
    * are omitted. The serving path uses {@link resolvedAccounts} instead.
    */
-  async describeAccounts(): Promise<ResolvedAccount[]> {
-    const out: ResolvedAccount[] = []
+  describeAccounts(): Promise<ResolvedAccount[]> {
+    return this.resolveSlots(false)
+  }
+
+  private async resolveSlots(deduplicate: boolean): Promise<ResolvedAccount[]> {
+    const out: { slot: CommandCodeAccountSlot; key: string; digest: string }[] = []
+    const seen = new Set<string>()
     for (const slot of this.deps.slots()) {
+      this.signal?.throwIfAborted()
       const key = await this.resolveSlotKey(slot)
-      if (key === undefined) continue
-      out.push({ slot, key, state: this.states.get(key) })
+      this.signal?.throwIfAborted()
+      if (key === undefined || (deduplicate && seen.has(key))) continue
+      if (deduplicate) seen.add(key)
+      const digest = credentialId(key)
+      this.checkCredential?.(slot, digest)
+      out.push({ slot, key, digest })
     }
-    return out
+    // 后面的凭据可能阻塞，所有候选都在最后一个异步读取之后取得健康状态。
+    const states = this.health?.states
+    return out.map(({ slot, key, digest }) => ({ slot, key, state: states?.get(digest) }))
   }
 
   /**
@@ -389,13 +427,12 @@ export class CommandCodeAccountPool {
     if (routed !== undefined) return this.pick(routed)
     const chosen = selectActiveAccount(serveable, preferred)
     if (chosen !== undefined) {
-      const revived = await this.reviveExplicit(available, model, preferred, chosen)
-      return this.pick(revived ?? chosen)
+      const probe = this.probeExplicit(available, model, preferred, chosen)
+      if (!probe) return this.pick(chosen)
+      await probe
+    } else {
+      await this.probeAllMarked(available)
     }
-
-    // Every account still in play is marked: probe the real windows before
-    // giving up.
-    await this.probeAllMarked(available)
 
     // Re-resolve once: the probe pass above may have revived keys, and both the
     // revival check and the error classification read the same post-probe
@@ -406,7 +443,11 @@ export class CommandCodeAccountPool {
     const latest = tried === undefined || tried.length === 0
       ? latestAccounts
       : latestAccounts.filter((account) => !tried.includes(account.key))
-    const revived = selectActiveAccount(latest, preferred)
+    // 等待期间候补也可能失效，重新按模型路由、固定账户和轮换顺序选择一次。
+    const eligible = this.withoutModelUnavailable(latest, model)
+    const revived = selectAccountForModel(eligible, model, this.deps.modelAccountRules?.())
+      ?? selectActiveAccount(eligible, preferred)
+      ?? selectActiveAccount(latest, preferred)
     if (revived !== undefined) return this.pick(revived)
 
     // Nothing still in play can serve — but an account this request already used
@@ -450,10 +491,12 @@ export class CommandCodeAccountPool {
     const preferred = this.deps.preferredId?.()
     const chosen = selectActiveAccount(accounts, preferred)
     if (chosen !== undefined) {
-      const revived = await this.reviveExplicit(accounts, '', preferred, chosen)
-      return revived ?? chosen
+      const probe = this.probeExplicit(accounts, '', preferred, chosen)
+      if (!probe) return chosen
+      await probe
+    } else {
+      await this.probeAllMarked(accounts)
     }
-    await this.probeAllMarked(accounts)
     return selectActiveAccount(await this.resolvedAccounts(), preferred)
   }
 
@@ -472,25 +515,26 @@ export class CommandCodeAccountPool {
    * keeps its window unknown on purpose, so a probe can still find out.
    */
   markRejected(apiKey: string, rejection: AccountRejection, resetAtMs?: number): void {
+    if (this.health?.states.get(credentialId(apiKey))?.kind === 'disabled') return
     if (rejection === 'invalid-credential') {
-      this.states.set(apiKey, { kind: 'disabled', cause: 'auth', reason: 'invalid API key (401)', until: 0 })
+      this.healthForWrite().states.set(credentialId(apiKey), { kind: 'disabled', cause: 'auth', reason: 'invalid API key (401)', until: 0 })
       // 凭据换了，模型级结论（余额/套餐）随之作废。
       this.clearModelUnavailable(apiKey)
     } else if (rejection === 'throttled') {
       // Deliberately NOT a cooldown from `resetAtMs`: a throttle carries no
       // window fact, and the `unknown` mark is what keeps the key eligible for
       // the window probe that can still find a real one.
-      this.states.set(apiKey, { kind: 'unknown', cause: 'throttle', reason: 'rate limited (429)', until: 0 })
+      this.healthForWrite().states.set(credentialId(apiKey), { kind: 'unknown', cause: 'throttle', reason: 'rate limited (429)', until: 0 })
     } else if (resetAtMs !== undefined && resetAtMs > Date.now()) {
-      this.states.set(apiKey, { kind: 'cooldown', cause: 'window', reason: 'usage window exhausted (429)', until: resetAtMs })
+      this.healthForWrite().states.set(credentialId(apiKey), { kind: 'cooldown', cause: 'window', reason: 'usage window exhausted (429)', until: resetAtMs })
     } else {
-      this.states.set(apiKey, { kind: 'unknown', cause: 'window', reason: 'usage window exhausted (429)', until: 0 })
+      this.healthForWrite().states.set(credentialId(apiKey), { kind: 'unknown', cause: 'window', reason: 'usage window exhausted (429)', until: 0 })
     }
   }
 
   /**
    * 用量报告读到的窗口结论（设置页账号卡片、`/commandcode` 拉取的
-   * `/alpha/billing/credits`）：某个窗口已超限，就按探测的同一口径给这个密钥
+   * `/v1/billing/credits`）：某个窗口已超限，就按探测的同一口径给这个密钥
    * 打标记——有可信重置时刻记为到期自动恢复的 `cooldown`，否则为 `unknown`。
    *
    * 为什么需要（issue #105）：轮转原本只认真实请求的拒绝，进程重启或冷却过早
@@ -502,10 +546,12 @@ export class CommandCodeAccountPool {
    * 在窗口数据里看不到（issue #54），据此清标记会让每次刷新卡片都换来一次注定
    * 被拒的请求；清除仍只走有节流的探测路径。401 禁用的密钥不改。
    */
-  noteWindowReport(apiKey: string, verdict: AccountWindowProbe | undefined): void {
+  noteWindowReport(apiKey: string, verdict: AccountWindowProbe | undefined, started?: Pick<ResolvedAccount, 'state'>): void {
     if (verdict === undefined || !verdict.exceeded) return
-    const state = this.states.get(apiKey)
-    if (state?.kind === 'disabled') return
+    const state = this.health?.states.get(credentialId(apiKey))
+    // 并发拒绝或其他探测替换了状态时，在途报告只用于展示，不能改写新事实。
+    if (state?.kind === 'disabled' || (started && started.state !== state)) return
+    if (state?.kind === 'cooldown' && state.until >= verdict.resetAt) return
     this.stampWindowMark({ key: apiKey, state }, verdict)
   }
 
@@ -524,18 +570,21 @@ export class CommandCodeAccountPool {
   markModelUnavailable(apiKey: string, model: string): void {
     if (model === '') return
     const now = this.now()
-    this.modelUnavailable.set(modelUnavailableKey(apiKey, model), now + MODEL_UNAVAILABLE_TTL_MS)
+    const marks = this.healthForWrite().modelUnavailable
+    marks.set(modelUnavailableKey(apiKey, model), now + MODEL_UNAVAILABLE_TTL_MS)
     // 顺手清掉过期项：条目数是「账号 × 模型」，不该随会话无限增长。
-    for (const [key, until] of this.modelUnavailable) {
-      if (until <= now) this.modelUnavailable.delete(key)
+    for (const [key, until] of marks) {
+      if (until <= now) marks.delete(key)
     }
   }
 
   /** Drop every model-scoped mark for one key (a new credential invalidates them). */
   private clearModelUnavailable(apiKey: string): void {
-    const prefix = `${apiKey}\u0000`
-    for (const key of this.modelUnavailable.keys()) {
-      if (key.startsWith(prefix)) this.modelUnavailable.delete(key)
+    const prefix = `${credentialId(apiKey)}\u0000`
+    const marks = this.health?.modelUnavailable
+    if (!marks) return
+    for (const key of marks.keys()) {
+      if (key.startsWith(prefix)) marks.delete(key)
     }
   }
 
@@ -551,10 +600,11 @@ export class CommandCodeAccountPool {
     accounts: readonly ResolvedAccount[],
     model: string,
   ): readonly ResolvedAccount[] {
-    if (model === '') return accounts
+    const marks = this.health?.modelUnavailable
+    if (model === '' || !marks?.size) return accounts
     const now = this.now()
     const healthy = accounts.filter((account) => {
-      const until = this.modelUnavailable.get(modelUnavailableKey(account.key, model))
+      const until = marks.get(modelUnavailableKey(account.key, model))
       return until === undefined || until <= now
     })
     return healthy.length > 0 ? healthy : accounts
@@ -621,7 +671,7 @@ export class CommandCodeAccountPool {
    */
   private canProbeExplicit(account: ResolvedAccount): boolean {
     if (account.state?.kind !== 'unknown') return false
-    const last = this.explicitProbes.get(account.key)
+    const last = this.health?.probes.get(credentialId(account.key))
     return last === undefined || this.now() - last >= EXPLICIT_ACCOUNT_PROBE_INTERVAL_MS
   }
 
@@ -631,25 +681,22 @@ export class CommandCodeAccountPool {
   }
 
   /**
-   * Probe one explicitly selected account's window and apply the answer. A
-   * window that is no longer exceeded drops the mark, so the user's own
-   * selection serves again on this very request; an exceeded one is stamped as
-   * a cooldown carrying the provider's reset time, after which
-   * {@link accountUsable} lets the account back in with no further probe. A
-   * probe that fails changes nothing: the mark stays `unknown` and the next
-   * attempt waits out the interval.
+   * 对显式账户和全池恢复使用同一套窗口探测与条件写入规则。
+   * 窗口恢复时清除原标记，超额时记录重置时间，探测失败则保留原状态。
    */
-  private async probeExplicit(account: ResolvedAccount): Promise<ResolvedAccount | undefined> {
-    this.explicitProbes.set(account.key, this.now())
+  private async probeMarked(account: ResolvedAccount): Promise<void> {
+    if (account.state?.kind === 'disabled' || account.state !== this.health?.states.get(credentialId(account.key))) return undefined
     let probe: AccountWindowProbe | undefined
     try {
       probe = await this.deps.probeWindow(account.key)
     } catch {
       return undefined
     }
-    if (probe === undefined) return undefined
+    // 每次拒绝或窗口更新都会换一个状态对象。只允许本次探测改写发起时的那一版。
+    this.signal?.throwIfAborted()
+    if (probe === undefined || account.state !== this.health?.states.get(credentialId(account.key))) return undefined
     if (!probe.exceeded) {
-      this.states.delete(account.key)
+      this.health?.states.delete(credentialId(account.key))
       // The throttle timestamp SURVIVES the revival. Deleting it read as "this
       // key was never probed", so the next request probed again — and the loop
       // that follows is exactly the one the interval exists to bound: the probe
@@ -659,7 +706,7 @@ export class CommandCodeAccountPool {
       // billing GET plus one doomed upstream attempt per request, forever. The
       // stamp costs nothing when the revival was right: a serving account is
       // never probed at all.
-      return { slot: account.slot, key: account.key, state: undefined }
+      return
     }
     // A reset time is what makes the mark expire on its own; without one the
     // mark stays `unknown` — see `stampWindowMark`.
@@ -678,14 +725,14 @@ export class CommandCodeAccountPool {
    */
   private stampWindowMark(account: Pick<ResolvedAccount, 'key' | 'state'>, probe: AccountWindowProbe): void {
     if (probe.resetAt > 0) {
-      this.states.set(account.key, {
+      this.healthForWrite().states.set(credentialId(account.key), {
         kind: 'cooldown',
         cause: 'window',
         reason: account.state?.reason ?? 'usage window exhausted (429)',
         until: probe.resetAt,
       })
     } else if (account.state?.kind !== 'cooldown') {
-      this.states.set(account.key, {
+      this.healthForWrite().states.set(credentialId(account.key), {
         kind: 'unknown',
         cause: 'window',
         reason: account.state?.reason ?? 'usage window exhausted (429)',
@@ -699,23 +746,20 @@ export class CommandCodeAccountPool {
    * would currently serve) is not the account the user actually asked for,
    * re-probe that explicit account's mark before accepting the fallback —
    * so a rate-limit mark never demotes the user's own selection for good
-   * (issue #51). Returns the revived account, or `undefined` when there is
-   * nothing to revive (explicit account already serving, not due for a
-   * probe, or the probe found it still exceeded). Shared by {@link resolveKey}
-   * (the request path) and {@link activeAccount} (the display path), so both
-   * agree on what "currently usable" means instead of drifting apart.
+   * (issue #51). 仅在发起探测时返回 Promise，调用者等待后重新读取候选。
    */
-  private async reviveExplicit(
+  private probeExplicit(
     accounts: readonly ResolvedAccount[],
     model: string,
     preferred: string | undefined,
     chosen: ResolvedAccount,
-  ): Promise<ResolvedAccount | undefined> {
+  ): Promise<void> | undefined {
     const explicit = this.explicitAccount(accounts, model, preferred)
     if (explicit === undefined || explicit.key === chosen.key || !this.canProbeExplicit(explicit)) {
       return undefined
     }
-    return this.probeExplicit(explicit)
+    this.healthForWrite().probes.set(credentialId(explicit.key), this.now())
+    return this.probeMarked(explicit)
   }
 
   /**
@@ -726,21 +770,7 @@ export class CommandCodeAccountPool {
    * RATE_LIMIT. Shared by {@link resolveKey} and {@link activeAccount}.
    */
   private async probeAllMarked(accounts: readonly ResolvedAccount[]): Promise<void> {
-    await Promise.all(accounts.map(async (account) => {
-      if (account.state?.kind === 'disabled') return
-      let probe: AccountWindowProbe | undefined
-      try {
-        probe = await this.deps.probeWindow(account.key)
-      } catch {
-        return
-      }
-      if (probe === undefined) return
-      if (!probe.exceeded) {
-        this.states.delete(account.key)
-        return
-      }
-      this.stampWindowMark(account, probe)
-    }))
+    await Promise.all(accounts.map(account => this.probeMarked(account)))
   }
 
   /** Hand out the chosen account's key. */

@@ -9,6 +9,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
+import { AccountHttp } from '../src/account-http.ts'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import { CommandCodeAccountPool, accountUsable, matchModelRule, selectAccountForModel } from '../src/accounts.ts'
@@ -69,6 +70,57 @@ function makePool(fixture: PoolFixture): { pool: CommandCodeAccountPool; probeCa
   })
   return { pool, probeCalls }
 }
+
+test('同凭据的两行只读取一份报告，等待中更换凭据的行不沿用旧数据', async () => {
+  const { readAccountReports } = await import('../src/account-reports.ts')
+  const slots = [defaultSlot(), extraSlot(2)]
+  const keys = { COMMANDCODE_API_KEY: 'first', COMMANDCODE_API_KEY_2: 'first' }
+  const { pool } = makePool({ slots, keys })
+  let count = 0
+  const result = await readAccountReports(pool, slots, async () => {
+    count++
+    keys.COMMANDCODE_API_KEY_2 = 'second'
+    return { failures: [], account: { id: 'a', name: 'one', userName: 'one' } }
+  })
+  assert.equal(count, 1)
+  assert.equal(result.accounts.length, 2)
+  assert.equal(result.accounts[0]?.report.account?.id, 'a')
+  assert.equal(result.accounts[1]?.configured, true)
+  assert.equal(result.accounts[1]?.report.account, undefined)
+  assert.equal(result.accounts[1]?.report.failures.length, 1)
+})
+
+test('迟到的限流不会把已失效凭据重新变成可探测状态', async () => {
+  const { pool } = makePool({ keys: { COMMANDCODE_API_KEY: 'first' } })
+  pool.markRejected('first', 'invalid-credential')
+  pool.markRejected('first', 'throttled')
+  assert.equal((await pool.describeAccounts())[0]?.state?.kind, 'disabled')
+})
+
+test('旧额度探测不能让并发判定无效的凭据重新参与选择', async () => {
+  for (const mode of ['全池', '固定', '专用模型']) {
+    const { pool } = makePool({ keys: { COMMANDCODE_API_KEY: 'first', COMMANDCODE_API_KEY_2: 'second' } })
+    let release!: () => void
+    const pending = new Promise<void>(resolve => { release = resolve })
+    let start!: () => void
+    const started = new Promise<void>(resolve => { start = resolve })
+    const scoped = pool.scope({
+      apiBase: 'https://race.invalid',
+      slots: mode === '全池' ? [defaultSlot()] : [defaultSlot(), extraSlot(2)],
+      ...(mode === '固定' && { preferredId: 'default' }),
+      modelAccountRules: mode === '专用模型' ? [{ models: ['demo'], account: 'default' }] : [],
+      probeWindow: async () => { start(); await pending; return { exceeded: false, resetAt: 0 } },
+    })
+    scoped.markRejected('first', 'throttled')
+    const choice = scoped.resolveKey({ model: 'demo' })
+    await started
+    scoped.markRejected('first', 'invalid-credential')
+    release()
+    if (mode === '全池') await assert.rejects(choice, { code: 'INVALID_CREDENTIAL' })
+    else assert.equal((await choice)?.slot.id, 'account-2')
+    assert.equal((await scoped.describeAccounts())[0]?.state?.kind, 'disabled')
+  }
+})
 
 test('hands out the default account key', async () => {
   const { pool } = makePool({ keys: { COMMANDCODE_API_KEY: 'key-1' } })
@@ -1093,4 +1145,76 @@ test('the model-scoped mark expires by the clock', async () => {
   // 假定 TTL 为 5 分钟：6 分钟后首选顺序恢复。
   now += 6 * 60_000
   assert.equal((await pool.resolveKey({ model }))?.key, 'key-1')
+})
+
+test('等待首选账户探测期间禁用候补，展示和请求都重选下一位', async () => {
+  for (const display of [false, true]) {
+    let start!: () => void, finish!: () => void
+    const entered = new Promise<void>(resolve => { start = resolve })
+    const waiting = new Promise<void>(resolve => { finish = resolve })
+    const pool = new CommandCodeAccountPool({
+      slots: () => [defaultSlot(), extraSlot(2), extraSlot(3)], preferredId: () => 'default',
+      resolveRef: async ref => ref, authFileKey: () => undefined,
+      probeWindow: async () => { start(); await waiting; return { exceeded: true, resetAt: 0 } },
+    })
+    pool.markRejected(defaultSlot().ref!, 'throttled')
+    const pending = display ? pool.activeAccount() : pool.resolveKey()
+    await entered
+    pool.markRejected(extraSlot(2).ref!, 'invalid-credential')
+    finish()
+    assert.equal((await pending)?.slot.id, 'account-3')
+  }
+})
+
+test('不同预算的在途查询各自返回，但旧组织不能覆盖新组织', async () => {
+  let complete!: (value: Response) => void
+  const first = new Promise<Response>(resolve => { complete = resolve })
+  let calls = 0
+  const http = new AccountHttp(async () => ++calls === 1 ? first : Response.json({ org: 'new' }))
+  const read = (budget: number) => http.get('test', 'https://test.invalid/whoami', {}, budget)
+  const old = read(3000)
+  assert.equal((await read(1000)).record?.org, 'new')
+  complete(Response.json({ org: 'old' }))
+  assert.equal((await old).record?.org, 'old')
+  assert.equal((await read(3000)).record?.org, 'new')
+  assert.equal(calls, 2)
+})
+
+test('冷却和禁用在大量网关切换后仍有效，空闲网关不占用健康表', async () => {
+  let now = Date.now()
+  const { pool } = makePool({ keys: { COMMANDCODE_API_KEY: 'test-account' }, now: () => now })
+  const scope = (id: number) => pool.scope({
+    apiBase: 'https://test.invalid/path/' + id, slots: [defaultSlot()], modelAccountRules: [],
+    probeWindow: async () => undefined,
+  })
+  const prior = scope(1)
+  const stale = scope(2)
+  prior.markRejected('test-account', 'invalid-credential')
+  scope(3).markRejected('test-account', 'rate-limit', Date.now() + 60_000)
+  for (let i = 4; i < 504; i++) assert.ok(await scope(i).resolveKey())
+  scope(2).markRejected('test-account', 'invalid-credential')
+  // 永久标记与大量已过期的模型偏好交错，轮查不能每次遇到永久项就漏收一个。
+  for (let i = 4; i < 1004; i++) {
+    scope(i).markModelUnavailable('test-account', 'example')
+    now += 360_000
+  }
+  await assert.rejects(scope(1).resolveKey(), { code: 'INVALID_CREDENTIAL' })
+  await assert.rejects(stale.resolveKey(), { code: 'INVALID_CREDENTIAL' })
+  await assert.rejects(scope(3).resolveKey(), { code: 'RATE_LIMIT' })
+  assert.ok(pool['scopedStates'].size <= 128)
+})
+
+test('在途报告不得缩短更新的周限额冷却，已知期限不能被同一窗口的短值覆盖', async () => {
+  const { pool } = makePool({ keys: { COMMANDCODE_API_KEY: 'synthetic' } })
+  const before = (await pool.describeAccounts())[0]!
+  const reset = Date.now() + 3_600_000
+  pool.markRejected(before.key, 'rate-limit', reset)
+  const short = { exceeded: true, resetAt: reset - 3_480_000 }
+  pool.noteWindowReport(before.key, short, before)
+  assert.equal((await pool.activeAccount()), undefined)
+  assert.equal((await pool.describeAccounts())[0]?.state?.until, reset)
+  pool.noteWindowReport(before.key, short)
+  assert.equal((await pool.describeAccounts())[0]?.state?.until, reset)
+  pool.noteWindowReport(before.key, { exceeded: true, resetAt: reset + 1000 }, before)
+  assert.equal((await pool.describeAccounts())[0]?.state?.until, reset)
 })

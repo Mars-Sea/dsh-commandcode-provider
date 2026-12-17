@@ -25,13 +25,17 @@ import {
   REMOTE_PACKAGE,
 } from './wire-shared.ts'
 
+// 复用旧版本理解的 error 类型，用固定详情让新客户端可本地化提示。
+export const LOGIN_TARGET_CHANGED_AFTER_WRITE = '凭据已写入原引用，但登录目标已变更。请核对原账号并重新登录。'
+export const LOGIN_TARGET_CHANGED = '网关或凭据引用已变更，请重新登录。'
+
 /** Why a login attempt ended in `failed` (stable across versions for copy). */
 export type CommandCodeLoginFailureReason =
   /** The Studio page reported the authorization was denied by the user. */
   | 'denied'
   /** No callback arrived within the flow's timeout window. */
   | 'timeout'
-  /** The delivered key failed `/alpha/whoami` validation (401). */
+  /** The delivered key failed `/v1/whoami` validation (401). */
   | 'invalid-key'
   /** The validation request could not reach the API. */
   | 'network'

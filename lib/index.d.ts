@@ -1,24 +1,23 @@
-import { GenerateOptions, LlmAdapter, LlmError, LlmImageRequestPricing, LlmModelInfo, LlmProviderInfo, LlmResolvedModelInfo, ResolvedRetryPolicy, StreamChunk, projectOffloadedImages, requiredImageOffload } from "@deepseek-ai/dsh-llm";
 import z from "@deepseek-ai/schemastery";
 import { CredentialRef } from "@deepseek-ai/dsh-credentials";
+import { GenerateOptions, LlmAdapter, LlmError, LlmImageRequestPricing, LlmModelInfo, LlmProviderInfo, LlmResolvedModelInfo, ResolvedRetryPolicy, StreamChunk, projectOffloadedImages, requiredImageOffload } from "@deepseek-ai/dsh-llm";
 import { TypertRemoteService, TypertSchema } from "@deepseek-ai/dsh-typert-protocol";
 import { WebRuntime, WebSearchProvider, WebSearchRequest, WebSearchResult } from "@deepseek-ai/dsh-web";
-import { Context } from "@deepseek-ai/cordis";
 import { AttachmentStore, ImageAttachmentRef } from "@deepseek-ai/dsh-attachment";
+import { Context } from "@deepseek-ai/cordis";
 import { CommandDefinition } from "@deepseek-ai/dsh-commands";
 /**
- * Why a pre-stream rejection rotates to another account. `rate-limit` (a usage
- * window the provider NAMED), `throttled` (a 429 that named no window) and
- * `invalid-credential` are the three the pool records as marks; `unavailable`
- * is an account-scoped rejection that must NOT become a mark — the account's
- * key is valid and its windows may be open, the ACCOUNT just cannot serve THIS
- * request — so the pool moves on without remembering anything.
+ * Endpoint protocol selected for one generate call.
  *
- * The window/throttle split decides what the pool may CLAIM, never whether it
- * rotates (issue #54); the evidence that separates them is in
- * {@link classifyAccountRejection}.
+ * `messages` is the Anthropic Messages surface at
+ * `{apiBase}/provider/v1/messages`, the only Provider API route the Claude
+ * family answers (posted to `/chat/completions` they refuse with `400 Model
+ * "<id>" must be called via /provider/v1/messages`). `openai` is the
+ * documented Chat Completions surface; `cli` is Command Code's private
+ * `/v1/generate` transport, kept for Go-plan keys (the one plan without
+ * Provider API access) and as the `upgrade_required` fallback.
  */
-type AccountRotationReason = 'rate-limit' | 'throttled' | 'invalid-credential' | 'unavailable';
+type CommandCodeProtocol = 'cli' | 'openai' | 'messages';
 type Phase = 'credentials' | 'images' | 'body' | 'serialization' | 'headers';
 type Outcome = 'finished' | 'error' | 'aborted' | 'cancelled';
 interface RequestTimingSummary {
@@ -39,73 +38,9 @@ interface RequestTimingSummary {
   }>;
 }
 type RequestTimingSink = (summary: RequestTimingSummary) => void | Promise<void>;
-/**
- * Endpoint protocol selected for one generate call.
- *
- * `messages` is the Anthropic Messages surface at
- * `{apiBase}/provider/v1/messages`, the only Provider API route the Claude
- * family answers (posted to `/chat/completions` they refuse with `400 Model
- * "<id>" must be called via /provider/v1/messages`). `openai` is the
- * documented Chat Completions surface; `cli` is Command Code's private
- * `/v1/generate` transport, kept for Go-plan keys (the one plan without
- * Provider API access) and as the `upgrade_required` fallback.
- */
-type CommandCodeProtocol = 'cli' | 'openai' | 'messages';
-declare const DEFAULT_MAX_OUTPUT_TOKENS = 131072;
 type GenerateOptions$1 = Omit<GenerateOptions, 'purpose'> & {
   purpose?: string;
 };
-declare const COMMAND_CODE_CLI_VERSION = "1.96.1";
-declare const DEFAULT_API_BASE = "https://api.commandcode.ai";
-/**
- * The output budget this bundle asks for, and the ceiling it will never exceed.
- * The figure and its probe evidence live in `./output-budget.ts` — the module
- * the browser settings page also bounds its input by — and are re-exported here
- * under the historical name so existing importers are unaffected.
- */
-declare const DEFAULT_GENERATE_MAX_TOKENS = 131072;
-/** How long the picker's plan-filter billing facts stay cached before refetching. */
-declare const BILLING_ACCESS_TTL_MS: number;
-/**
- * Head-of-request timeout: how long to wait for the first response byte.
- *
- * 300 s, and that number is the official CLI's, not a round choice. Decompiled
- * from `command-code@1.66.0`: its `createNodeTransport` fetch passes only the
- * caller's `signal` and sets no timeout at all, so the model request inherits
- * Node/undici's own default — measured at 301.0 s against a local server that
- * accepts the connection and never sends headers. The previous 60 s default was
- * five times stricter than the CLI it emulates, and being stricter only ever
- * costs legitimate requests: a slow upstream first token on the Provider API
- * route can outlast 60 s, and the official CLI simply waits it out. Measured
- * headers (2026-09-28, 26 250-token prompt, `max_tokens: 16` to separate the
- * header from the generation): `/alpha/generate` 2.12 / 2.56 / 2.75 s,
- * `/provider/v1/chat/completions` 5.52 / 2.98 / 3.70 s — a ~1.1 s median gap
- * with the Provider API route varying over a 2.5 s span against the CLI route's
- * 0.6 s. A gateway that is genuinely dead now takes longer to name itself,
- * which is what the consecutive-timeout streak exists to bound (three
- * attempts, then a diagnosis instead of another re-send).
- */
-declare const DEFAULT_REQUEST_TIMEOUT_MS = 300000;
-/** Stream idle timeout: a generation that stalls this long is a dead connection. */
-declare const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 300000;
-declare function projectSlugFromPath(pathName: string): string;
-/** Read a usable Command Code credential from the official CLI auth file. */
-declare function resolveAuthFileApiKey(): string | undefined;
-/**
- * The engine's durable-offload contract, as one object.
- *
- * Both members are required together: a half-populated policy would either lose
- * the surface's marks (re-sending evicted images as pixels) or lose the count
- * (silently sending an over-budget body), and neither is worth a partial
- * opt-in. The defaults are the engine's own helpers; the object exists so tests
- * can substitute a counting stub.
- */
-interface SurfaceImagePolicy {
-  /** Render the surface's durable offload marks as placeholder text. */
-  projectOffloadedImages: typeof projectOffloadedImages;
-  /** How many more leading retained occurrences must be offloaded. */
-  requiredImageOffload: typeof requiredImageOffload;
-}
 /** Connection facts resolved fresh per request by the plugin entry. */
 interface CommandCodeConnectionOptions {
   /** API base; the CLI generate route and Provider API live under it (`/v1/generate`, `/provider/v1/chat/completions`, `/provider/v1/models`). */
@@ -223,171 +158,6 @@ interface CommandCodeConnectionOptions {
  */
 type ResolveAttachments = () => AttachmentStore | undefined;
 /**
- * What the rotation hook knows about the request it is rotating within.
- *
- * Not exported: the only consumer is the `rotateApiKey` shape below, so the
- * name never reaches the published `.d.ts` and the package's `exports` map
- * leaves no deep-import path to it.
- */
-interface AccountRotationContext {
-  /** Every API key this request has already used, just-rejected key included. */
-  tried: readonly string[];
-  /** The provider's own reset time for a `rate-limit` rejection, in millis. */
-  resetAtMs?: number;
-}
-/** Everything the adapter needs beyond the request itself. */
-interface CommandCodeAdapterDeps<C extends CommandCodeConnectionOptions = CommandCodeConnectionOptions> {
-  /** 可选的数值耗时接收器；不接收提示词、凭据或错误正文。 */
-  onRequestTiming?: RequestTimingSink;
-  /** Resolve the current connection facts (fresh per request, settings-aware). */
-  options: () => C;
-  /**
-   * Resolve a usable API key for the given connection facts and the request's
-   * model id, or throw `MISSING_CREDENTIAL`. The model is optional: hosts
-   * without model-aware routing ignore it.
-   */
-  resolveApiKey: (connection: C, model?: string) => Promise<string>;
-  /**
-   * Multi-account rotation hook: the request sent with `rejectedKey` was
-   * refused before any response body streamed, for an account-scoped reason
-   * (see {@link AccountRotationReason}). The host marks that key when the
-   * reason warrants it and returns the next account's key to retry with, or
-   * `undefined` to surface the failure. Only pre-stream rejections rotate — a
-   * mid-stream failure never replays a partially consumed generation against
-   * another account.
-   *
-   * `rotation.tried` lists every key this request has already used (the
-   * just-rejected one included). The host must not offer one of them again:
-   * with several accounts a rejection that does not mark the key (a plan or
-   * balance rejection is model-specific, not account-fatal) would otherwise
-   * re-offer the same account on every attempt and the pool could never reach
-   * the accounts behind it. `rotation.resetAtMs` carries the provider's own
-   * reset time when the rejection body published one, so the host can hold the
-   * key out until then instead of waiting for a billing probe to learn the
-   * same fact.
-   */
-  rotateApiKey?: (rejectedKey: string, rejection: AccountRotationReason, connection: C, model?: string, rotation?: AccountRotationContext) => Promise<string | undefined>;
-  /**
-   * Every API key the host can serve from, in rotation order and deduplicated
-   * — the multi-account pool's own list. The picker's plan filter asks all of
-   * them, because the pool (not any single account) is what serves a request;
-   * a host without a pool omits this seam and the filter falls back to the key
-   * that would serve the current request.
-   */
-  resolveAccountKeys?: (connection: C) => Promise<readonly string[]>;
-  /** HTTP transport override (tests); defaults to the global `fetch`. */
-  fetchImpl?: typeof fetch;
-  /** Resolve the optional durable attachment service for image input (tests); defaults to none. */
-  resolveAttachments?: ResolveAttachments;
-  /**
-   * Request-image policy override (tests); defaults to the engine's own
-   * `projectOffloadedImages`/`requiredImageOffload`. Injecting a stub is how a
-   * test observes the budget rungs a 413 walks.
-   */
-  imageOffload?: SurfaceImagePolicy;
-}
-/** Account identity from `/alpha/whoami`; reached only through `CommandCodeUsageReport`. */
-interface CommandCodeAccount {
-  id: string;
-  name: string;
-  userName: string;
-}
-/** Usage summary from `/alpha/usage/summary`; reached only through `CommandCodeUsageReport`. */
-interface CommandCodeUsage {
-  totalCount: number;
-  totalCost: number;
-  successRate: number;
-  completedCount: number;
-  failedCount: number;
-  totalTokensIn: number;
-  totalTokensOut: number;
-  totalCredits: number;
-  periodBasis: string;
-  /** 官方汇总返回的统计起点；缺失时不把查询参数当作已确认的统计范围。 */
-  periodStart?: number;
-}
-/** Credit/limit state from `/alpha/billing/credits`. */
-interface CommandCodeCredits {
-  monthlyCredits: number;
-  purchasedCredits: number;
-  freeCredits: number;
-  /**
-   * Whether the endpoint actually published a monthly balance. The scalar
-   * above defaults to 0 for shape stability, which is a LIE about an omitted
-   * field — and a false "0 left, fully consumed" on the dashboard. Consumers
-   * that render the figure must check this first: an explicit `false` means
-   * "not reported", not "nothing left".
-   *
-   * Optional on purpose. `undefined` means the flag itself was never recorded —
-   * an older Host half, or a frame from before this field existed — and is read
-   * as "assume reported", which is the behavior that shipped. Only an explicit
-   * `false` from a Host that knows the balance was omitted suppresses the
-   * figure, so a cross-version pair does not lose a real balance.
-   */
-  monthlyReported?: boolean;
-  purchasedReported?: boolean;
-  freeReported?: boolean;
-  /**
-   * Five-hour rolling window limits, absent when the endpoint reported no such
-   * window. Absence is NOT "a window with no cap": a reported window with
-   * `cap === 0` is uncapped spend, while an absent one was never reported at
-   * all, and only the un-reported case must keep a figure off the dashboard.
-   */
-  fiveHour?: {
-    used: number;
-    cap: number;
-    exceeded: boolean;
-    resetAt: number;
-  };
-  /** Weekly window limits; absent under the same rule as {@link fiveHour}. */
-  weekly?: {
-    used: number;
-    cap: number;
-    exceeded: boolean;
-    resetAt: number;
-  };
-}
-/** Subscription plan state from `/alpha/billing/subscriptions`; reached only through `CommandCodeUsageReport`. */
-interface CommandCodePlan {
-  /** Raw subscription plan id (e.g. `individual-pro`); empty when unreported. */
-  planId: string;
-  /** Display name (e.g. `Pro`); falls back to the raw id for unknown plans. */
-  name: string;
-  /** Raw subscription status (`active`, `trialing`, `past_due`, …); empty when unreported. */
-  status: string;
-  /** The plan's monthly credit total per {@link KNOWN_SUBSCRIPTION_PLANS}; null for unknown plans. */
-  monthlyCredits: number | null;
-  /** Billing period end in millis; 0 when the endpoint did not report one. */
-  currentPeriodEnd: number;
-  /** 官方订阅账期起点，毫秒；旧宿主或未报告该字段时缺省。 */
-  currentPeriodStart?: number;
-}
-/**
- * Why every account endpoint failed at once (the report then carries no data
- * at all, so the degraded per-endpoint view would hide the root cause behind
- * a generic "partial data" note). Undefined for partial failures.
- */
-type UsageBlockReason = 'invalid-key' | 'service-unavailable' | 'invalid-response' | 'network';
-/** Everything the usage endpoints report, fetched together. */
-interface CommandCodeUsageReport {
-  account?: CommandCodeAccount;
-  usage?: CommandCodeUsage;
-  /** Official today-so-far summary (`[local 00:00, now)`); omitted when unconfirmed. */
-  todayUsage?: CommandCodeUsage;
-  credits?: CommandCodeCredits;
-  plan?: CommandCodePlan;
-  /** Endpoint failures degrade the report instead of failing it. */
-  failures: string[];
-  /**
-   * The single reason every endpoint failed, when they all did: `invalid-key`
-   * (every call rejected with 401 — the stored key is wrong or expired),
-   * `service-unavailable` (every call answered 5xx), `invalid-response`
-   * (every call answered but its body was not usable JSON), or `network`
-   * (no HTTP response at all). Undefined when any endpoint succeeded.
-   */
-  blocked?: UsageBlockReason;
-}
-/**
  * Effort level the session-title auxiliary call asks for.
  *
  * `off` (default) keeps #88's contract: 64 output tokens cannot survive a
@@ -397,402 +167,6 @@ interface CommandCodeUsageReport {
  * decision to the caller.
  */
 type SessionTitleEffort = 'off' | 'low' | 'inherit';
-declare class CommandCodeAdapter<C extends CommandCodeConnectionOptions = CommandCodeConnectionOptions> extends LlmAdapter {
-  private readonly deps;
-  /**
-   * Read both catalog views and merge them into one routing list.
-   *
-   * `/provider/v1/models` is the routing view: it is the model list this
-   * adapter's plan filter, context and output budgets are keyed by, but since
-   * command-code@1.82.4 it carries NO capability fields. `reasoningEfforts`,
-   * `inputModalities`, `minimumPlan` and `zdr` live only in
-   * `?view=client` — the view the official CLI itself consumes (its own
-   * `getSupportedEfforts()` resolves through it), so it is the authoritative
-   * source for what the picker may offer.
-   *
-   * Only the fields this adapter reads are copied across, and only for ids the
-   * routing view already lists: the client view also carries retired `hidden`
-   * rows, which must not enter the picker. A failed capability read is not a
-   * failed catalog: the routing rows still serve, and every capability falls
-   * back to its snapshot (`KNOWN_EFFORTS` etc.) exactly as before.
-   */
-  private readonly gatewayFacts;
-  private readonly fetchImpl;
-  private readonly resolveAttachments;
-  /**
-   * The durable-offload contract, resolved once (tests may inject a stub). The
-   * contract cannot change while the process runs.
-   */
-  private readonly surfaceOffload;
-  private readonly billingAccess;
-  private readonly billingAccessInflight;
-  /**
-   * Successful account-endpoint responses, keyed by gateway + key + exact URL.
-   *
-   * The settings card and the picker's advisory plan filter ask the SAME three
-   * endpoints about the SAME account (`/alpha/whoami`, then credits and
-   * subscriptions in parallel). Here that is four round trips per surface for
-   * two answers — and the card refreshes on a timer, so the picker keeps paying
-   * for rows it already has. Sharing the raw responses removes the duplicate
-   * without either surface having to know about the other: whoever asks second
-   * within {@link ACCOUNT_FACTS_TTL_MS} reads the same record instead of the
-   * wire.
-   *
-   * Only SUCCESSFUL records are kept. A failure must be retried rather than
-   * replayed, or an endpoint that recovered a second ago would keep reporting
-   * yesterday's outage — and the usage report's per-endpoint `failures` and
-   * {@link classifyTotalFailure} verdict would describe a request this process
-   * never made.
-   */
-  private readonly accountJson;
-  private readonly protocolCache;
-  private readonly messagesImageFallbackCache;
-  /** Namespace account-derived facts by gateway without exposing the key. */
-  private accountCacheKey;
-  /**
-   * Consecutive header timeouts for the last request shape, counted ACROSS
-   * `stream()` calls: dsh-llm-retry re-invokes this same instance, so this is
-   * the only place a streak can live. Keyed by `sessionId` (not by `agent`:
-   * `GenerateOptions` carries no agent reference, only `sessionId`) so
-   * concurrent sessions on this one shared adapter instance cannot clear or
-   * inflate each other's count. A call with no `sessionId` (a one-shot,
-   * session-less caller) falls back to {@link GLOBAL_HEADER_TIMEOUT_KEY},
-   * matching the old single-slot behavior for exactly that case. Bounded by
-   * {@link MAX_HEADER_TIMEOUT_STREAK_ENTRIES} with FIFO eviction (`Map`
-   * preserves insertion order) since the key space is per-session rather than
-   * per-account/model, so it is not naturally small like `protocolCache`.
-   */
-  private readonly headerTimeoutStreaks;
-  private static readonly MAX_HEADER_TIMEOUT_STREAK_ENTRIES;
-  constructor(deps: CommandCodeAdapterDeps<C>);
-  /**
-   * Grade one failed attempt: a headers timeout that repeats on an unchanged
-   * payload eventually leaves the retryable whitelist.
-   *
-   * `providerRetryPolicy()` cannot express this itself — dsh-llm's
-   * `NormalRetryPolicyConfig` carries one `maxRetries` for every listed code.
-   * Escalating here stops repeated identical header timeouts with a specific
-   * diagnosis; the agent listener separately caps ordinary transient errors.
-   *
-   * @returns the error to surface: unchanged for any other failure, the
-   * original timeout below the threshold, and a terminal one at it.
-   */
-  private gradeHeaderTimeout;
-  /**
-   * Display metadata for the picker's provider group header. The base class
-   * returns the raw route id (`commandcode`, all lowercase) as the name, which
-   * is what the model selector shows as this group's sticky title; return the
-   * proper display name instead, matching the Models settings page card (the
-   * configurable-provider `displayName`). The id must stay equal to the route.
-   */
-  providerInfo(provider: string): LlmProviderInfo;
-  /**
-   * The official executor owns backoff and provider reset waits. Its high
-   * route-wide cap lets a confirmed `RATE_LIMIT` window recover in-session;
-   * our request-error listeners limit `SERVER`/`TIMEOUT`/`EMPTY_RESPONSE`/
-   * `REASONING_LIMIT`/`THROTTLED` to three retries and `TRANSPORT` to its separate budget.
-   * Waits double from 500 ms and cap at 15 minutes (±10% jitter). Permanent failures
-   * (an invalid key's `INVALID_CREDENTIAL`, `UNSUPPORTED_CONTENT`, plan
-   * rejections) are absent from the whitelist and surface immediately instead
-   * of looping. Waits the pool/adapter attach as `providerRetryAfterMs` are
-   * honored verbatim at or below the 15-minute cap and never attached above it
-   * (in normal mode a longer attached wait makes the executor abandon the
-   * retry outright — see RETRY_MAX_DELAY_MS).
-   *
-   * Captured once at route registration (dsh-llm snapshots this value), so a
-   * future config knob for it would apply on profile restart, not per request.
-   */
-  providerRetryPolicy(_provider: string): ResolvedRetryPolicy;
-  /**
-   * Visual-token pricing for one exact model route (see `./image-tokens.ts`).
-   *
-   * Without this the token meter prices EVERY image with its structural
-   * heuristic — a handful of tokens for a full screenshot — so an image-heavy
-   * session reports far less context than it is actually carrying. The price is
-   * computed at the dimensions this route would send (the same request target
-   * `readImageRequest` encodes to), so the estimate tracks the wire rather than
-   * the stored original. One price per occurrence, in order, is a hard
-   * requirement — the meter throws when the counts differ.
-   */
-  imageRequestPricing(_provider: string, model: string): LlmImageRequestPricing | undefined;
-  /**
-   * The dimensions and byte target this route actually puts on the wire.
-   *
-   * The base default answers with the NORMALIZED original (`image.width`,
-   * `image.height`, `image.bytes`), which is right only for an adapter that
-   * does not resize. This route always re-encodes through
-   * `readImageRequest(ref, requestImageTarget(ref))` — long edge 1568, encoded
-   * bytes capped at 1 MiB — so the default would over-report both dimensions
-   * and bytes for every image, most visibly for Retina screenshots.
-   *
-   * `imageRequestPricing` above already prices at this same target; exposing it
-   * here keeps the harness's own readers (the CUA screenshot path calls
-   * `ctx.llm.imageRequestTarget`) consistent with what the gateway receives.
-   * @param _provider - registered provider route; one route per adapter here.
-   * @param _model - exact model id; the target is model-independent on this route.
-   * @param image - normalized attachment whose request projection is resolved.
-   * @returns the same target `readImageRequest` encodes to, before base64 expansion.
-   */
-  imageRequestTarget(_provider: string, _model: string, image: ImageAttachmentRef): {
-    maxBytes: number;
-    maxImageBytes: number;
-    imageTargetBytes: number;
-    width: number;
-    height: number;
-  };
-  /**
-   * List the models the picker (or a settings-page editor) may offer.
-   *
-   * @param opts.unfiltered - serve the whole catalog regardless of plan/visibility
-   *   filters (the settings page's model editors).
-   * @param opts.catalogNames - return the upstream catalog name verbatim, with
-   *   neither the ` (CC)` marker nor a `modelNames` override. The settings-page
-   *   catalog endpoint and the model-analytics reader need the ORIGINAL name for
-   *   their dropdowns/reports, so the custom display name stays confined to the
-   *   model picker (issue #121); a name shared by multiple ids gets its
-   *   disambiguating id suffix (issue #149). Optional so the host's
-   *   `_provider`-only call keeps its shape.
-   */
-  listModels(provider: string, opts?: {
-    unfiltered?: boolean;
-    catalogNames?: boolean;
-  }): Promise<readonly LlmModelInfo[]>;
-  /**
-   * The per-model allowance bracket this account POOL falls into, or undefined
-   * when there is nothing honest to show.
-   *
-   * The pricing page publishes per-model monthly allowances for Go, GOAT and
-   * Pro. A pool whose highest plan is Provider,
-   * Max or Ultra gets undefined rather than a neighbouring tier's figure. Taking
-   * the HIGHEST tier matches the question the picker already answers for a pool
-   * (see `modelVisibleForAnyAccount`): what the user can reach, not what the one
-   * account serving this request happens to be. The fail-open shape is the same
-   * too — an unreachable billing endpoint yields undefined, which hides the
-   * allowance instead of inventing one.
-   */
-  allowanceTier(): Promise<'go' | 'goat' | 'pro' | undefined>;
-  resolveModel(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo>;
-  /**
-   * Resolve and validate the key one account-endpoint call will use.
-   *
-   * Every account endpoint runs the chat path's own plugin-local API-key check,
-   * or a key carrying a character no HTTP header can hold throws inside `fetch`
-   * BEFORE any I/O — once per endpoint — and the report reads as "the network is
-   * down". The credential reference is read structurally: it belongs to the
-   * host's resolved options, not to this adapter's connection type, and it only
-   * names the key in the rejection message.
-   *
-   * Separate from {@link accountHeadersFor} so a caller that also needs to key a
-   * cache by the same identity does not have to resolve the key twice.
-   */
-  private usableAccountKey;
-  /** The headers every authenticated account endpoint shares. */
-  private accountHeaders;
-  /** Headers for an already-validated key; see {@link usableAccountKey}. */
-  private accountHeadersFor;
-  /**
-   * Fetch one JSON GET and return its HTTP status with a parsed record. The
-   * catalog, billing probe, and usage report each apply their own failure
-   * policy. Non-2xx and unusable bodies come back without a record; only
-   * a failure before receiving the response propagates to the caller.
-   * 正文读取、JSON 解析与顶层结构分别诊断，不能把已收到响应后的断流当成格式错误。
-   *
-   * `timeoutMs` is the caller's budget, unless it provides its own signal.
-   * The usage report passes the connection's request budget rather than the
-   * catalog/picker's shorter default.
-   */
-  private fetchJson;
-  /**
-   * Every account's billing facts behind the picker's plan filter, in the
-   * pool's rotation order and cached per key for {@link BILLING_ACCESS_TTL_MS}
-   * (so the extra accounts cost their three requests once per TTL, not once
-   * per picker load). `undefined` means the filter cannot be evaluated at all
-   * — no key resolved — which {@link modelVisibleForAnyAccount} reads as
-   * "show everything".
-   */
-  private loadPoolBillingAccess;
-  /**
-   * The API keys the picker's plan filter must consult: every account the host
-   * can serve from, in rotation order, when the host exposes one. A host
-   * without a pool (or without the seam) reports just the key that would serve
-   * this request — exactly the pre-pool behaviour.
-   */
-  private poolAccountKeys;
-  /**
-   * One account's billing facts, cached for {@link BILLING_ACCESS_TTL_MS} and
-   * shared across concurrent callers. `undefined` means "unknown — show
-   * everything" (fail-open).
-   */
-  private loadBillingAccessForKey;
-  /**
-   * One account-endpoint GET, served from {@link accountJson} when `share` and
-   * the same URL answered successfully within {@link ACCOUNT_FACTS_TTL_MS}.
-   *
-   * `timeoutMs` is the CALLER's budget; a cache hit spends none of it. Failures
-   * are never cached, so this can only ever save a request that would have
-   * re-read an answer this process already had.
-   *
-   * `share: false` marks a VOLATILE endpoint — one whose answer is the number
-   * the user is actually looking at, and which must therefore never be replayed
-   * from an earlier request. The usage card's summary is exactly that: its
-   * headline counts and cost are the reason the card exists, and stamping a
-   * cached copy with the current time would misreport when they were read.
-   * Identity and billing facts are the opposite: a plan tier or an org id that
-   * is 30 s old is still the truth, and those are what the picker duplicates.
-   *
-   * `retryOnce` adds ONE more GET after a fast failure — a transport drop or a
-   * 5xx. The account report has no retry/rotation chain of its own (unlike the
-   * chat path), so a single blip used to become a permanent-looking
-   * "部分端点数据不可用" note on the settings card. A TIMEOUT is deliberately not
-   * retried: the first attempt already spent the caller's whole budget (up to
-   * `requestTimeoutMs`), and re-sending would only double a hang the user is
-   * already staring at. 4xx is not retried either — an expired key or a bad
-   * `since` answers the same way the second time. The picker's fail-open reads
-   * keep the old single-attempt behaviour: they are advisory and a retry there
-   * would only slow the model list down.
-   */
-  private accountJsonGet;
-  /**
-   * 401 二次核实：在把账户永久标为 `invalid-credential` 之前直连查一次 `/alpha/whoami`（不走共享缓存）。
-   * 仅当 whoami 明确返回 2xx 时判定密钥仍然有效，避免偶发网关 401 误伤正常账号。
-   */
-  private isAccountKeyAlive;
-  /**
-   * The billing facts behind the picker's plan filter, mirroring the CLI's
-   * `createBilling` flow: whoami yields the org id, then the subscriptions
-   * and credits endpoints answer in parallel. The plan id is honored only
-   * when the subscription reports an active-ish status (the CLI's rule); when
-   * the subscriptions endpoint fails entirely, `credits.planId` is the
-   * fallback (the CLI stamps plan identity from it too). Any failure resolves
-   * to `undefined` (fail-open) rather than breaking the picker.
-   */
-  private fetchBillingAccess;
-  /** Fresh cached billing tier weight for a key, or undefined when not known. */
-  private cachedBillingTierWeight;
-  /** Cached protocol decision for a key, or undefined when expired/unknown. */
-  private cachedProtocol;
-  private rememberProtocol;
-  private modelCacheKey;
-  /** True when a recent image-bearing request on this dual-endpoint model had to fall back from `/messages` to `/chat/completions`. */
-  private shouldBypassMessagesForImages;
-  private rememberMessagesImageFallback;
-  /**
-   * True when the catalog serves `model` ONLY through `/provider/v1/messages`.
-   *
-   * The catalog's `supported_endpoints` is authoritative (it is what upstream
-   * publishes per model); `requiresMessagesEndpoint()` — the `claude-*` prefix
-   * rule — is the fallback for a catalog entry that carries no route list,
-   * which is the shape every pre-1.55 cache file has.
-   *
-   * Models whose catalog entry lists `/messages` WITHOUT `/chat/completions`
-   * are Messages-only (the Claude family): Chat Completions refuses them with
-   * HTTP 400, so they take `/provider/v1/messages` even when `protocol: 'openai'`
-   * is requested.
-   *
-   * Models that advertise BOTH `/messages` and `/chat/completions` (e.g.
-   * `deepseek/deepseek-v4.1-flash`) still prefer `/provider/v1/messages` under
-   * `auto` routing because `/provider/v1/chat/completions` does not populate or
-   * report prompt cache hits for them (0% hit rate vs ~98.5% on `/messages`,
-   * ~14x cost — issue #142). Rare DSML tool-call leaks on the Messages layer
-   * (#139) are instead caught and rejected for retry at the stream boundary in
-   * `src/stream-response.ts`, while an explicit `protocol: 'openai'` preference
-   * is still honoured for dual-endpoint models.
-   */
-  private isMessagesOnly;
-  private routesToMessages;
-  /**
-   * Choose the initial protocol for one request.
-   *
-   * Models the Provider API serves only through `/provider/v1/messages` (the
-   * Claude family) take the Messages transport on any tier and even under a
-   * forced `'openai'` preference: that option is documented as "prefer the
-   * Provider API, still fall back", and the 400 these models answer with on
-   * Chat Completions (`Model "<id>" must be called via /provider/v1/messages`)
-   * is a hard refusal, not a preference to honour.
-   *
-   * That decision is deliberately NOT written to `protocolCache`, which is
-   * keyed by gateway and API key: it depends on the model, not just the account, so
-   * remembering it would pin the whole ACCOUNT to one transport and drag
-   * every other model along (issue #46).
-   *
-   * Otherwise a fresh protocol cache entry wins, then a cached (not
-   * network-fetched) billing tier of Go — the one plan without Provider API
-   * access. Unknown accounts default to Chat Completions and fall back to the
-   * CLI transport only after an `upgrade_required` rejection.
-   */
-  private resolveProtocol;
-  /**
-   * Fetch account, usage, credit, and subscription state from the Command
-   * Code account endpoints (`/alpha/whoami`, `/alpha/usage/summary`,
-   * `/alpha/billing/credits`, `/alpha/billing/subscriptions`).
-   * Each endpoint degrades independently: a failed one lands in `failures`
-   * while the rest still report, so a transient outage never blanks the whole
-   * view. Requires a usable API key (throws `MISSING_CREDENTIAL` otherwise).
-   * Pass `apiKey` to report on a specific account of a multi-account pool;
-   * the default resolves the currently active account.
-   *
-   * Two failure modes are NOT "the network is down", and the report must say
-   * so rather than let {@link classifyTotalFailure} blame the connection: a
-   * key that no HTTP header can carry (a stray newline from a paste, a
-   * full-width character) makes `fetch` throw a `TypeError` before any I/O,
-   * for every endpoint at once, so this path runs the same local check too and
-   * answers `blocked: 'invalid-key'`; and the four endpoints get the SAME
-   * per-request budget as a chat call (`connection.requestTimeoutMs`, default
-   * 60 s), not the catalog's 10 s probe budget, because on a slow link a 10 s
-   * cap made every account query time out while chat kept working.
-   */
-  getUsage(apiKey?: string, capturedConnection?: C, usageOptions?: {
-    todaySince?: string | undefined;
-  }): Promise<CommandCodeUsageReport>;
-  /**
-   * Probe one account's real usage windows from `/alpha/billing/credits`. The
-   * multi-account pool calls this when every account is marked exhausted: an
-   * account whose windows no longer report `exceeded` is revived, and the
-   * `resetAt` values feed the "earliest reset" error message.
-   *
-   * BOTH windows the endpoint publishes are read, not just `fiveHour`. An
-   * account can have an open five-hour window and an exhausted WEEKLY quota at
-   * the same time (the two are metered separately), and reading only the
-   * shorter one revived such an account as "usable" — the pool then handed it
-   * out, the provider rejected the request again, and the next all-marked pass
-   * revived it once more (issue #51's follow-up: "切到一个不可用账号").
-   * `exceeded` is therefore true when ANY published window is exceeded, and
-   * `resetAt` is the LATEST reset among the exceeded ones — the binding
-   * constraint, because a clear five-hour window buys nothing while the weekly
-   * quota is spent.
-   *
-   * Returns `undefined` when the probe itself failed (transport, non-200, or a
-   * payload with no window limits at all) — a failed probe never changes pool
-   * state. The credit balances are deliberately NOT part of this answer: they
-   * carry no reset time, and the server remains the final gate on them.
-   */
-  probeWindowLimits(apiKey: string, connection?: C): Promise<{
-    exceeded: boolean;
-    resetAt: number;
-  } | undefined>;
-  stream(options: GenerateOptions$1): AsyncIterable<StreamChunk>;
-  private streamWithTiming;
-  /**
-   * One turn, with at most one output-ceiling downshift.
-   *
-   * The ceiling a model accepts is not published anywhere the request can be
-   * built from (see `modelOutputTokenLimit`), and the endpoint states it only
-   * by refusing. That refusal is worth one retry rather than a failed turn: the
-   * harness's own recovery for it — compact the context — cannot help, because
-   * nothing about the context is wrong, and resending the identical request
-   * would be refused identically (issue #71). Reading the stated ceiling off
-   * the rejection turns one wasted turn into one, for good: it is recorded
-   * process-wide, so the next request for this model is built correctly
-   * without spending the round trip again.
-   *
-   * Only BEFORE the first chunk reaches the host. Once a delta has been
-   * delivered the answer is already partly on screen, and a second request
-   * would duplicate it — so from that point the error stands and says what is
-   * actually wrong. One downshift per turn, and a second refusal surfaces.
-   */
-  private streamRequest;
-  private streamAttempt;
-}
 /** One extra account's raw configuration (composition config or settings). */
 interface CommandCodeAccountConfig {
   /** Display label shown in the usage dashboard and settings page. */
@@ -841,7 +215,7 @@ interface CommandCodeAccountState {
   /**
    * The evidence behind the mark — what the pool may CLAIM when it reports that
    * no account can serve. `window`: the provider named a usage window, or a
-   * `/alpha/billing/credits` probe read one as exceeded. `throttle`: a 429 that
+   * `/v1/billing/credits` probe read one as exceeded. `throttle`: a 429 that
    * said nothing about a window (a burst limiter, or a model-/spend-level limit
    * the billing endpoint cannot show). `auth`: a 401.
    */
@@ -859,7 +233,7 @@ interface ResolvedAccount {
   state: CommandCodeAccountState | undefined;
 }
 /**
- * One account's real rate-limit state, probed from `/alpha/billing/credits`:
+ * One account's real rate-limit state, probed from `/v1/billing/credits`:
  * `exceeded` is true when ANY of the account's usage windows is spent, and
  * `resetAt` is the latest reset among them (the binding constraint — an open
  * five-hour window buys nothing while the weekly quota is exhausted).
@@ -946,21 +320,19 @@ interface CommandCodeAccountSelection {
 /** 账号选择与展示共用恢复规则；宿主作用域内的状态按网关与密钥共享。 */
 declare class CommandCodeAccountPool {
   private readonly deps;
-  /** 当前作用域内按密钥共享的健康状态；不记录到日志。 */
-  private states;
-  /** 当前网关与密钥的显式探测时间，限制失败探测的频率。 */
-  private explicitProbes;
-  /**
-   * 模型级 `unavailable` 软标记：`key\0model` → 过期时刻（毫秒）。
-   * 只影响选择顺序，从不参与 {@link accountUsable}，所以免费模型仍可用。
-   */
-  private modelUnavailable;
+  private gateway?;
+  private signal?;
+  private checkCredential?;
   private scopedStates;
   constructor(deps: CommandCodeAccountPoolDeps);
+  private get health();
+  private healthForWrite;
   /** 每个调用持有自己的定义和探测，只有同网关的健康事实共享；不临时改写全局依赖。 */
   scope(context: CommandCodeAccountSelection & {
     apiBase: string;
     probeWindow: CommandCodeAccountPoolDeps['probeWindow'];
+    signal?: AbortSignal;
+    checkCredential?: (slot: CommandCodeAccountSlot, digest: string) => void;
   }): CommandCodeAccountPool;
   /**
    * Resolve every slot's key, deduplicated by key (first slot wins). Slots
@@ -975,6 +347,7 @@ declare class CommandCodeAccountPool {
    * are omitted. The serving path uses {@link resolvedAccounts} instead.
    */
   describeAccounts(): Promise<ResolvedAccount[]>;
+  private resolveSlots;
   /**
    * Hand out the key for a request: the model-routed account when usable, else
    * the manually preferred account when usable, else the first usable account
@@ -1033,7 +406,7 @@ declare class CommandCodeAccountPool {
   markRejected(apiKey: string, rejection: AccountRejection, resetAtMs?: number): void;
   /**
    * 用量报告读到的窗口结论（设置页账号卡片、`/commandcode` 拉取的
-   * `/alpha/billing/credits`）：某个窗口已超限，就按探测的同一口径给这个密钥
+   * `/v1/billing/credits`）：某个窗口已超限，就按探测的同一口径给这个密钥
    * 打标记——有可信重置时刻记为到期自动恢复的 `cooldown`，否则为 `unknown`。
    *
    * 为什么需要（issue #105）：轮转原本只认真实请求的拒绝，进程重启或冷却过早
@@ -1045,7 +418,7 @@ declare class CommandCodeAccountPool {
    * 在窗口数据里看不到（issue #54），据此清标记会让每次刷新卡片都换来一次注定
    * 被拒的请求；清除仍只走有节流的探测路径。401 禁用的密钥不改。
    */
-  noteWindowReport(apiKey: string, verdict: AccountWindowProbe | undefined): void;
+  noteWindowReport(apiKey: string, verdict: AccountWindowProbe | undefined, started?: Pick<ResolvedAccount, 'state'>): void;
   /**
    * Record a model-scoped `unavailable` rejection (no credits, or a model
    * outside this account's plan) as a SHORT-LIVED PREFERENCE demotion.
@@ -1101,15 +474,10 @@ declare class CommandCodeAccountPool {
   /** The clock the probe throttle reads; injected so a test can travel in time. */
   private now;
   /**
-   * Probe one explicitly selected account's window and apply the answer. A
-   * window that is no longer exceeded drops the mark, so the user's own
-   * selection serves again on this very request; an exceeded one is stamped as
-   * a cooldown carrying the provider's reset time, after which
-   * {@link accountUsable} lets the account back in with no further probe. A
-   * probe that fails changes nothing: the mark stays `unknown` and the next
-   * attempt waits out the interval.
+   * 对显式账户和全池恢复使用同一套窗口探测与条件写入规则。
+   * 窗口恢复时清除原标记，超额时记录重置时间，探测失败则保留原状态。
    */
-  private probeExplicit;
+  private probeMarked;
   /**
    * Stamp a probe-read window onto one key. A known reset becomes a cooldown
    * that expires by itself; without one the mark stays `unknown`, so a later
@@ -1125,13 +493,9 @@ declare class CommandCodeAccountPool {
    * would currently serve) is not the account the user actually asked for,
    * re-probe that explicit account's mark before accepting the fallback —
    * so a rate-limit mark never demotes the user's own selection for good
-   * (issue #51). Returns the revived account, or `undefined` when there is
-   * nothing to revive (explicit account already serving, not due for a
-   * probe, or the probe found it still exceeded). Shared by {@link resolveKey}
-   * (the request path) and {@link activeAccount} (the display path), so both
-   * agree on what "currently usable" means instead of drifting apart.
+   * (issue #51). 仅在发起探测时返回 Promise，调用者等待后重新读取候选。
    */
-  private reviveExplicit;
+  private probeExplicit;
   /**
    * Probe every marked account's real usage window when nothing currently
    * resolves. Disabled (401) keys are not probed — an invalid key stays
@@ -1163,12 +527,12 @@ type EnrollmentPhase = 'creating' | 'waiting' | 'writing' | 'naming' | 'finished
  * 渲染，不必再匹配自由文本；`SettingsCommandCodeKey` 收录本类型，因此新增键漏写
  * 中文或英文字典都会被类型检查拦下。
  *
- * 其中十五条由宿主产出（`src/enrollment.ts`），`enrollmentCleanupPending` 也在此列——
+ * 其中十六条由宿主产出（`src/enrollment.ts`），`enrollmentCleanupPending` 也在此列——
  * 它在「收尾未完成」时由宿主与页面两侧共用同一个键；另外七条是浏览器侧控制器的专属键
  * （`src/client/enrollment.ts`），只在传输失败或连接断开时由该侧自己产出。宿主抛出的
  * 异常消息不在此列：它们不上屏，客户端在所有失败路径都用自己这一侧的文案覆盖。
  */
-type EnrollmentMessageKey = 'enrollmentCreating' | 'enrollmentWaiting' | 'enrollmentWriting' | 'enrollmentNaming' | 'enrollmentNameFailed' | 'enrollmentFinished' | 'enrollmentCancelling' | 'enrollmentCancelled' | 'enrollmentCancelledCleaned' | 'enrollmentFailed' | 'enrollmentFailedCleaned' | 'enrollmentCleanupPending' | 'enrollmentCleanupFailed' | 'enrollmentRecordNaming' | 'enrollmentRecordCleanup' | 'enrollmentBeginFailed' | 'enrollmentCancelUnconfirmed' | 'enrollmentNameRequestFailed' | 'enrollmentCleanupRequestFailed' | 'enrollmentDisconnected' | 'enrollmentHostUnavailable' | 'enrollmentStatusUnavailable';
+type EnrollmentMessageKey = 'enrollmentCreating' | 'enrollmentWaiting' | 'enrollmentWriting' | 'enrollmentNaming' | 'enrollmentNameFailed' | 'enrollmentFinished' | 'enrollmentCancelling' | 'enrollmentCancelled' | 'enrollmentCancelledCleaned' | 'enrollmentFailed' | 'enrollmentFailedCleaned' | 'enrollmentTargetChanged' | 'enrollmentCleanupPending' | 'enrollmentCleanupFailed' | 'enrollmentRecordNaming' | 'enrollmentRecordCleanup' | 'enrollmentBeginFailed' | 'enrollmentCancelUnconfirmed' | 'enrollmentNameRequestFailed' | 'enrollmentCleanupRequestFailed' | 'enrollmentDisconnected' | 'enrollmentHostUnavailable' | 'enrollmentStatusUnavailable';
 interface EnrollmentState {
   id: string;
   ref: string;
@@ -1192,8 +556,821 @@ interface EnrollmentAction extends EnrollmentPage {
   id: string;
   name?: string;
 }
-declare const PLAN_LABELS: Readonly<Record<string, string>>;
-declare const PLAN_ORDER: Readonly<Record<string, number>>;
+/** Default models cache path (mirrors the pi plugin's on-disk cache). */
+declare const DEFAULT_MODELS_CACHE_PATH: string;
+/**
+ * Plugin config, validated by the same-named schemastery schema and doubling
+ * as the `llm-commandcode` settings-section shape. Every field is optional:
+ * a missing API key resolves through {@link Config.apiKeyEnv} at each request
+ * (the web Models page writes it), with the official Command Code CLI auth
+ * file (`~/.commandcode/auth.json`) as the last fallback.
+ */
+interface Config {
+  /** Credential reference (environment-variable name) resolved per request; defaults to `COMMANDCODE_API_KEY`. */
+  apiKeyEnv?: string;
+  /** Literal API key override (composition config only); takes precedence over `apiKeyEnv`. */
+  apiKey?: string;
+  /** API base; defaults to the public Command Code Provider API. */
+  apiBase?: string;
+  /** Working directory reported to the API; defaults to the process cwd. */
+  workingDir?: string;
+  /** Model catalog cache path; defaults to `~/.commandcode/models-cache.json`. */
+  modelsCachePath?: string;
+  /** Milliseconds to wait for the generate response's first byte; defaults to 300s. */
+  requestTimeoutMs?: number;
+  /** Milliseconds a stream may stall before being treated as a dead connection; defaults to 300s. */
+  streamIdleTimeoutMs?: number;
+  /**
+   * Opt-in cache mitigation for the CLI route: after this model has answered,
+   * durably offload its earlier images before later turns. Old pixels then
+   * require a fresh read/attachment if the model needs to inspect them again.
+   * Defaults to false to preserve full image history.
+   */
+  offloadSeenImagesForCache?: boolean;
+  /**
+   * Transport failures one request absorbs before the failure is surfaced;
+   * defaults to 5. The route's policy allows long waits for confirmed usage
+   * windows, while ordinary transient errors have a separate three-retry
+   * budget. A transport failure is not
+   * one of those, and after ~15.5 s of grace the wait is pure stall, so it is
+   * capped here (issue #39). 0 surfaces every transport failure immediately.
+   */
+  transportMaxRetries?: number;
+  /**
+   * Whether the model picker hides models above the account's subscription
+   * tier; defaults to true. The filter fails open (unknown plan, billing
+   * endpoint failure, or a positive on-demand credit balance all keep the
+   * full catalog visible). Set false to always list every model.
+   */
+  filterModelsByPlan?: boolean;
+  /**
+   * Visible-model allowlist: catalog model ids shown in pickers. Empty or
+   * unset means "show everything"; applied after the subscription-tier filter.
+   */
+  visibleModels?: string[];
+  /**
+   * Per-model visibility overrides from the terminal settings page's checkbox
+   * list, keyed by catalog id (`true` = listed, `false` = hidden). An id here
+   * decides that model on its own; an id absent here follows `visibleModels`.
+   * dsh-TUI keys a staged edit by the field's path, so the checkboxes need one
+   * path per model — a map.
+   */
+  modelVisibility?: Record<string, boolean>;
+  /**
+   * 自定义模型名称（issue #121）：按目录模型 id 覆盖宿主模型选择器里的显示名，
+   * 值是要显示的确切文本。用于让按模型名称判断条件的外部插件（如峰谷提醒、
+   * 缓存计价插件）能匹配上——默认显示名带 ` (CC)` 后缀，上游目录名还可能带
+   * ` (latest)`，两者都会让这类匹配落空。
+   *
+   * 默认空表＝沿用 `${catalogName} (CC)`，行为不变。只改 `LlmModelInfo.name`：
+   * 模型 id、请求体里的 `model`、本插件的计价与峰谷、价格表、选择器排序都不受
+   * 影响（排序仍按目录原名）。设置页目录、模型分析与搜索仍显示目录原名。
+   */
+  modelNames?: Record<string, string>;
+  /**
+   * 自定义上下文长度（全局值，issue #86）：宣告给宿主的上下文窗口不再取
+   * 模型目录的 `context_length`，而用这个值——上下文计量、自动压缩时机与
+   * 选择器上的上下文标注都跟随它。对没有 {@link contextWindowOverrides}
+   * 条目的每个目录模型生效；留空（默认）跟随目录。只对目录中存在的模型
+   * 生效，未知模型保持既有的「无上下文宣告」。范围 1 – 10 000 000 个整数 token。
+   */
+  contextWindow?: number;
+  /**
+   * 按模型的自定义上下文长度，键为目录模型 id；优先于全局
+   * {@link contextWindow}。配置校验拒绝非整数及越界值；绕过校验的程序化
+   * 调用还会丢弃无效条目，按全局值、目录值的顺序回落。
+   */
+  contextWindowOverrides?: Record<string, number>;
+  /**
+   * 单轮输出预算上限（issue #74）。不填（默认）＝沿用既有推导：模型公布或
+   * 运行时学到的输出上限、以及网关总上限（131 072）三者取最小。填正整数＝
+   * 再与推导值取最小，永远不会突破三者；越界值由配置校验拒绝。
+   * 填 `0`＝**不发送** `max_tokens` 字段，把单轮输出规模交回平台自行限制——
+   * 这是报告者要的「不再被硬切」，但仅 CLI（`/v1/generate`）与 OpenAI
+   * （`/provider/v1/chat/completions`）两条传输支持：Anthropic Messages 端点
+   * 必填该字段，缺失会被上游拒绝，因此 Claude 链路仍按推导值发送。
+   * 宿主显式传入的每次调用预算（如会话标题的 64）优先于此设置。
+   */
+  maxOutputTokens?: number;
+  /**
+   * Effort level session-title auxiliary calls ask for. `off` (default) keeps
+   * issue #88's contract: a 64-token title budget cannot survive a thinking
+   * stage, so a model that publishes `off` is asked to skip it. `low` asks for
+   * the cheapest level every transport accepts — the Messages wire has no
+   * `off`, and a body carrying it is refused with HTTP 400 `invalid_request`
+   * (measured 2026-11-25 on `deepseek/deepseek-v4.1-flash`, which the catalog
+   * now serves through `/provider/v1/messages`). `inherit` leaves the decision
+   * to the caller. Whatever the policy asks for is still gated per wire, so an
+   * inexpressible level omits the field instead of producing an invalid body.
+   */
+  titleEffort?: SessionTitleEffort;
+  /**
+   * Extra accounts for multi-account rotation. The top-level
+   * `apiKey`/`apiKeyEnv` (plus the CLI auth file) always form the first
+   * (`default`) account; each entry here adds one more, and an entry with
+   * neither `apiKey` nor `apiKeyEnv` is ignored. A pre-stream 429/401 marks
+   * the key and the next account's key is retried transparently.
+   */
+  accounts?: CommandCodeAccountConfig[];
+  /** 账号开通恢复日志，只保留引用与阶段。 */
+  accountEnrollmentTasks?: EnrollmentRecord[];
+  /**
+   * Manually selected active account: a slot id — `default`, or an extra
+   * account's credential reference (e.g. `COMMANDCODE_API_KEY_2`). It serves
+   * whenever usable; an unknown id or an exhausted one falls back to rotation
+   * order. Unset means "first usable account".
+   */
+  activeAccount?: string;
+  /**
+   * Model → account routing rules, each listing catalog model ids for an
+   * account slot id. A matching rule's account serves before {@link
+   * activeAccount} and the passive rotation order; an unusable routed account
+   * falls back, so the router is a hint, never a hard gate. First match wins.
+   */
+  modelAccountRules?: CommandCodeModelAccountRule[];
+  /**
+   * Whether to use Command Code as the backend for dsh's model-facing
+   * `web_search` tool. Enabled registers a `commandcode` search provider on
+   * `ctx.web` AND selects it over the shipped `deepseek-official` (or a sibling
+   * plugin's pin), reusing the SAME key and apiBase as chat. Selection is the
+   * `web` profile entry's volatile `searchProvider`, written through the host
+   * settings service and read by `WebRuntime.search()` on the next call, so a
+   * toggle change lands without a restart or a remount. Disabling gives the
+   * field back to the deployment's composed value, so a sibling search plugin
+   * (e.g. modsearch) keeps working (issue #26) — EXCEPT when the user layer
+   * already carries someone else's explicit pin (the shipped web-search
+   * settings page writes `deepseek-search-api`): that choice is never
+   * displaced, and the provider stays registered but unselected. Defaults true.
+   */
+  webSearch?: boolean;
+  /**
+   * Whether the Web sidebar shows the plans & quota card
+   * (`sidebar.footer.action`). Defaults to false, so an unset document mounts
+   * no sidebar quota surface and no background usage poll for it; the
+   * dashboard cell behind it stays registered. Read by the browser client; the
+   * adapter ignores it.
+   */
+  showSidebarQuota?: boolean;
+  /**
+   * Whether requests enforce zero data retention: the provider then routes
+   * them only through upstreams that keep no prompts/completions and never
+   * train on them (its own opt-in, `CMD_ZDR=1` in the CLI / `x-cmd-zdr: 1` on
+   * the Provider API). Defaults to FALSE: `zdr` changes WHERE a request is
+   * served. Every chat request carries the header when enabled, and a model
+   * with no ZDR-capable upstream fails with 422 `cmd_zdr_no_providers` rather
+   * than losing the guarantee. ZDR capacity is priced pass-through and usually
+   * costs more; the price readout keeps quoting the ordinary catalog rates
+   * (the real per-request price shows in Command Code's Studio).
+   */
+  zdr?: boolean;
+  /**
+   * 按目录模型 id 覆盖 ZDR（issue #155）：`false` 让该模型在全局 {@link zdr}
+   * 开启时不发 `x-cmd-zdr: 1`（设置页里的「ZDR 例外模型」）；`true` 或缺省沿用
+   * 全局选择。整张表只在全局开启时生效：`zdr: false` 时无效（全部放开），
+   * 且 `true` 不会单独开启 ZDR——开启始终是全局 opt-in。默认空表＝行为与
+   * 之前完全一致。命中例外的模型不受 ZDR 保护；设置页的「ZDR 例外模型」
+   * 选择器会给每个选项标注它是否支持 ZDR。
+   */
+  zdrOverrides?: Record<string, boolean>;
+  /**
+   * Language override for the `/commandcode` Host-side command's user-facing
+   * copy. Host commands cannot read the client's `ctx.locale`, so this is the
+   * 命令语言显式配置优先，缺省依次取 LC_ALL、LANG，无法识别时使用中文。
+   */
+  lang?: string;
+  /**
+   * Wire-protocol override (issue #145). Unset/`auto` keeps the shipped
+   * routing: billing and cache facts pick the transport, with the Provider API
+   * as the fallback. `'openai'` prefers `/provider/v1/chat/completions`,
+   * `'cli'` forces `/v1/generate`, and `'messages'` forces the Anthropic
+   * Messages translation layer at `/provider/v1/messages`.
+   *
+   * The Messages endpoint is the one transport where a non-Claude model can
+   * leak DSML tool-call markup into its thinking block and lose every replayed
+   * thinking signature (issue #145), so this is the escape hatch a user needs
+   * in order to leave it without patching the plugin. It relaxes routing, not
+   * safety: the leak detectors fire on every transport, so switching here
+   * changes the failure mode, never whether a fabricated turn is rejected.
+   */
+  protocol?: 'auto' | 'cli' | 'openai' | 'messages';
+}
+/**
+ * The Config schema: every field volatile except the composition-only `apiKey`
+ * secret. 0.1.7's settings forms are projected from the schema's
+ * `meta.volatile` nodes, so an unmarked field would be invisible to AND
+ * unwritable from the settings page. The loader also hands `apply()` a live
+ * reference per marked field, so writes commit in place without remounting
+ * this fiber — the `loader/volatile-update` listener at the bottom of `apply`
+ * re-derives the two facts that are not re-read per request.
+ */
+declare const Config: z<Config>;
+/** One resolution's complete request facts: connection plus credential reference. */
+interface ResolvedCommandCodeOptions extends CommandCodeConnectionOptions {
+  apiKeyEnv: CredentialRef;
+  /** 本次调用的账号定义，与连接从同一次易变配置读取。 */
+  accountSelection?: CommandCodeAccountSelection;
+}
+/**
+ * The one explicit resolve step from raw config to validated connection
+ * facts. Programmatic construction may bypass Schemastery normalization, so
+ * every default is re-judged here — for the composition entry at load and for
+ * every settings-backed read.
+ */
+declare function resolveAdapterOptions(config: Config): ResolvedCommandCodeOptions;
+/**
+ * One model's per-token rates, in USD per 1,000,000 tokens — the unit the
+ * official pricing page publishes in.
+ */
+interface CommandCodeModelRates {
+  /** Uncached (billed) input tokens. */
+  inputCost: number;
+  /** Completion tokens. */
+  outputCost: number;
+  /** Input tokens served from the provider's cache. */
+  cacheReadCost: number;
+  /**
+   * Input tokens written into the provider's cache. Present for a minority of
+   * models — the page publishes no cache-write rate for the rest, whose
+   * cache-write tokens are therefore UNPRICED. Do not substitute a multiple of
+   * the input rate for a missing value.
+   */
+  cacheWriteCost?: number;
+}
+/** One whole-request context band; maxContext is inclusive, absent on the last band. */
+interface CommandCodeContextTier extends CommandCodeModelRates {
+  maxContext?: number;
+}
+/** One model's rates plus the peak-hour override for time-of-day models. */
+interface CommandCodeModelPrice extends CommandCodeModelRates {
+  /**
+   * Lookup key: the catalog model id when a catalog model maps to this row,
+   * otherwise the pricing page's own slug. A session reports catalog ids, so
+   * this is the primary key the browser looks up by.
+   */
+  id: string;
+  /** The pricing page's slug for this row — the secondary lookup key. */
+  slug: string;
+  /**
+   * Rates charged inside the peak windows. The row's own top-level rates are
+   * the off-peak rates, so a row WITH this block is time-of-day priced and a
+   * row without it is flat-priced.
+   */
+  peak?: CommandCodeModelRates;
+  contextTiers?: CommandCodeContextTier[];
+  /**
+   * Whether the model costs nothing on every plan right now (a free deal or a
+   * `:free` catalog variant). Served explicitly at zero rates so a surface can
+   * say "free" rather than showing nothing.
+   */
+  free?: boolean;
+}
+/** The price-table Remote result: every known model's rates. */
+interface CommandCodePriceTable {
+  /**
+   * Every priced model, keyed by {@link CommandCodeModelPrice.id} (catalog id
+   * first, pricing slug as the fallback) and carrying its slug as a second
+   * lookup key. A model absent from this list has no known price and must
+   * render no cost at all rather than a guess.
+   */
+  models: CommandCodeModelPrice[];
+  /**
+   * Peak-pricing windows as `[startHour, endHour)` in UTC, end-exclusive,
+   * applying Monday–Friday only. Shipped with the table so the browser prices
+   * against the Host snapshot's schedule instead of restating it.
+   */
+  peakHours: Array<[number, number]>;
+}
+/**
+ * A model's per-model monthly allowance, in USD, per plan tier.
+ *
+ * This is the page's `planAllowanceUsd`: how much of the plan's monthly credit
+ * pool this ONE model may draw. It is not extra money — every allowance draws
+ * on the same pool. Go、GOAT、Pro 按官网各自的数字展示；旧来源缺少 Go
+ * 时保留缺失状态，零额度也不等于接口权限。
+ * Max／Provider 不借用相邻套餐的额度。Deals are baked in:
+ * `MiniMaxAI/MiniMax-M3` carries `$47 / $57` precisely because its 2× promotion
+ * is already folded into the allowance.
+ */
+interface ModelAllowance {
+  readonly go?: number;
+  readonly goat: number;
+  readonly pro: number;
+}
+/**
+ * The engine's durable-offload contract, as one object.
+ *
+ * Both members are required together: a half-populated policy would either lose
+ * the surface's marks (re-sending evicted images as pixels) or lose the count
+ * (silently sending an over-budget body), and neither is worth a partial
+ * opt-in. The defaults are the engine's own helpers; the object exists so tests
+ * can substitute a counting stub.
+ */
+interface SurfaceImagePolicy {
+  /** Render the surface's durable offload marks as placeholder text. */
+  projectOffloadedImages: typeof projectOffloadedImages;
+  /** How many more leading retained occurrences must be offloaded. */
+  requiredImageOffload: typeof requiredImageOffload;
+}
+/** Account identity from `/v1/whoami`; reached only through `CommandCodeUsageReport`. */
+interface CommandCodeAccount {
+  id: string;
+  name: string;
+  userName: string;
+}
+/** Usage summary from `/v1/usage/summary`; reached only through `CommandCodeUsageReport`. */
+interface CommandCodeUsage {
+  totalCount: number;
+  totalCost: number;
+  successRate: number;
+  completedCount: number;
+  failedCount: number;
+  totalTokensIn: number;
+  totalTokensOut: number;
+  totalCredits: number;
+  periodBasis: string;
+  /** 官方汇总返回的统计起点；缺失时不把查询参数当作已确认的统计范围。 */
+  periodStart?: number;
+}
+/** Credit/limit state from `/v1/billing/credits`. */
+interface CommandCodeCredits {
+  monthlyCredits: number;
+  purchasedCredits: number;
+  freeCredits: number;
+  /**
+   * Whether the endpoint actually published a monthly balance. The scalar
+   * above defaults to 0 for shape stability, which is a LIE about an omitted
+   * field — and a false "0 left, fully consumed" on the dashboard. Consumers
+   * that render the figure must check this first: an explicit `false` means
+   * "not reported", not "nothing left".
+   *
+   * Optional on purpose. `undefined` means the flag itself was never recorded —
+   * an older Host half, or a frame from before this field existed — and is read
+   * as "assume reported", which is the behavior that shipped. Only an explicit
+   * `false` from a Host that knows the balance was omitted suppresses the
+   * figure, so a cross-version pair does not lose a real balance.
+   */
+  monthlyReported?: boolean;
+  purchasedReported?: boolean;
+  freeReported?: boolean;
+  /**
+   * Five-hour rolling window limits, absent when the endpoint reported no such
+   * window. Absence is NOT "a window with no cap": a reported window with
+   * `cap === 0` is uncapped spend, while an absent one was never reported at
+   * all, and only the un-reported case must keep a figure off the dashboard.
+   */
+  fiveHour?: {
+    used: number;
+    cap: number;
+    exceeded: boolean;
+    resetAt: number;
+  };
+  /** Weekly window limits; absent under the same rule as {@link fiveHour}. */
+  weekly?: {
+    used: number;
+    cap: number;
+    exceeded: boolean;
+    resetAt: number;
+  };
+}
+/** Subscription plan state from `/v1/billing/subscriptions`; reached only through `CommandCodeUsageReport`. */
+interface CommandCodePlan {
+  /** Raw subscription plan id (e.g. `individual-pro`); empty when unreported. */
+  planId: string;
+  /** Display name (e.g. `Pro`); falls back to the raw id for unknown plans. */
+  name: string;
+  /** Raw subscription status (`active`, `trialing`, `past_due`, …); empty when unreported. */
+  status: string;
+  /** The plan's monthly credit total per {@link KNOWN_SUBSCRIPTION_PLANS}; null for unknown plans. */
+  monthlyCredits: number | null;
+  /** Billing period end in millis; 0 when the endpoint did not report one. */
+  currentPeriodEnd: number;
+  /** 官方订阅账期起点，毫秒；旧宿主或未报告该字段时缺省。 */
+  currentPeriodStart?: number;
+}
+/**
+ * Why every account endpoint failed at once (the report then carries no data
+ * at all, so the degraded per-endpoint view would hide the root cause behind
+ * a generic "partial data" note). Undefined for partial failures.
+ */
+type UsageBlockReason = 'invalid-key' | 'service-unavailable' | 'invalid-response' | 'network';
+/** Everything the usage endpoints report, fetched together. */
+interface CommandCodeUsageReport {
+  account?: CommandCodeAccount;
+  usage?: CommandCodeUsage;
+  /** Official today-so-far summary (`[local 00:00, now)`); omitted when unconfirmed. */
+  todayUsage?: CommandCodeUsage;
+  credits?: CommandCodeCredits;
+  plan?: CommandCodePlan;
+  /** Endpoint failures degrade the report instead of failing it. */
+  failures: string[];
+  /**
+   * The single reason every endpoint failed, when they all did: `invalid-key`
+   * (every call rejected with 401 — the stored key is wrong or expired),
+   * `service-unavailable` (every call answered 5xx), `invalid-response`
+   * (every call answered but its body was not usable JSON), or `network`
+   * (no HTTP response at all). Undefined when any endpoint succeeded.
+   */
+  blocked?: UsageBlockReason;
+}
+declare function projectSlugFromPath(pathName: string): string;
+declare const COMMAND_CODE_CLI_VERSION = "1.96.1";
+declare const DEFAULT_API_BASE = "https://api.commandcode.ai";
+/**
+ * Head-of-request timeout: how long to wait for the first response byte.
+ *
+ * 300 s, and that number is the official CLI's, not a round choice. Decompiled
+ * from `command-code@1.66.0`: its `createNodeTransport` fetch passes only the
+ * caller's `signal` and sets no timeout at all, so the model request inherits
+ * Node/undici's own default — measured at 301.0 s against a local server that
+ * accepts the connection and never sends headers. The previous 60 s default was
+ * five times stricter than the CLI it emulates, and being stricter only ever
+ * costs legitimate requests: a slow upstream first token on the Provider API
+ * route can outlast 60 s, and the official CLI simply waits it out. Measured
+ * headers (2026-09-28, 26 250-token prompt, `max_tokens: 16` to separate the
+ * header from the generation): `/alpha/generate` 2.12 / 2.56 / 2.75 s,
+ * `/provider/v1/chat/completions` 5.52 / 2.98 / 3.70 s — a ~1.1 s median gap
+ * with the Provider API route varying over a 2.5 s span against the CLI route's
+ * 0.6 s. A gateway that is genuinely dead now takes longer to name itself,
+ * which is what the consecutive-timeout streak exists to bound (three
+ * attempts, then a diagnosis instead of another re-send).
+ */
+declare const DEFAULT_REQUEST_TIMEOUT_MS = 300000;
+/** Stream idle timeout: a generation that stalls this long is a dead connection. */
+declare const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 300000;
+/**
+ * Why a pre-stream rejection rotates to another account. `rate-limit` (a usage
+ * window the provider NAMED), `throttled` (a 429 that named no window) and
+ * `invalid-credential` are the three the pool records as marks; `unavailable`
+ * is an account-scoped rejection that must NOT become a mark — the account's
+ * key is valid and its windows may be open, the ACCOUNT just cannot serve THIS
+ * request — so the pool moves on without remembering anything.
+ *
+ * The window/throttle split decides what the pool may CLAIM, never whether it
+ * rotates (issue #54); the evidence that separates them is in
+ * {@link classifyAccountRejection}.
+ */
+type AccountRotationReason = 'rate-limit' | 'throttled' | 'invalid-credential' | 'unavailable';
+declare const DEFAULT_MAX_OUTPUT_TOKENS = 131072;
+/**
+ * The output budget this bundle asks for, and the ceiling it will never exceed.
+ * The figure and its probe evidence live in `./output-budget.ts` — the module
+ * the browser settings page also bounds its input by — and are re-exported here
+ * under the historical name so existing importers are unaffected.
+ */
+declare const DEFAULT_GENERATE_MAX_TOKENS = 131072;
+/** How long the picker's plan-filter billing facts stay cached before refetching. */
+declare const BILLING_ACCESS_TTL_MS: number;
+/** Read a usable Command Code credential from the official CLI auth file. */
+declare function resolveAuthFileApiKey(): string | undefined;
+/**
+ * What the rotation hook knows about the request it is rotating within.
+ *
+ * Not exported: the only consumer is the `rotateApiKey` shape below, so the
+ * name never reaches the published `.d.ts` and the package's `exports` map
+ * leaves no deep-import path to it.
+ */
+interface AccountRotationContext {
+  /** Every API key this request has already used, just-rejected key included. */
+  tried: readonly string[];
+  /** The provider's own reset time for a `rate-limit` rejection, in millis. */
+  resetAtMs?: number;
+}
+/** Everything the adapter needs beyond the request itself. */
+interface CommandCodeAdapterDeps<C extends CommandCodeConnectionOptions = CommandCodeConnectionOptions> {
+  /** 可选的数值耗时接收器；不接收提示词、凭据或错误正文。 */
+  onRequestTiming?: RequestTimingSink;
+  /** Resolve the current connection facts (fresh per request, settings-aware). */
+  options: () => C;
+  /**
+   * Resolve a usable API key for the given connection facts and the request's
+   * model id, or throw `MISSING_CREDENTIAL`. The model is optional: hosts
+   * without model-aware routing ignore it.
+   */
+  resolveApiKey: (connection: C, model?: string, signal?: AbortSignal) => Promise<string>;
+  /**
+   * Multi-account rotation hook: the request sent with `rejectedKey` was
+   * refused before any response body streamed, for an account-scoped reason
+   * (see {@link AccountRotationReason}). The host marks that key when the
+   * reason warrants it and returns the next account's key to retry with, or
+   * `undefined` to surface the failure. Only pre-stream rejections rotate — a
+   * mid-stream failure never replays a partially consumed generation against
+   * another account.
+   *
+   * `rotation.tried` lists every key this request has already used (the
+   * just-rejected one included). The host must not offer one of them again:
+   * with several accounts a rejection that does not mark the key (a plan or
+   * balance rejection is model-specific, not account-fatal) would otherwise
+   * re-offer the same account on every attempt and the pool could never reach
+   * the accounts behind it. `rotation.resetAtMs` carries the provider's own
+   * reset time when the rejection body published one, so the host can hold the
+   * key out until then instead of waiting for a billing probe to learn the
+   * same fact.
+   */
+  rotateApiKey?: (rejectedKey: string, rejection: AccountRotationReason, connection: C, model?: string, rotation?: AccountRotationContext, signal?: AbortSignal) => Promise<string | undefined>;
+  /**
+   * Every API key the host can serve from, in rotation order and deduplicated
+   * — the multi-account pool's own list. The picker's plan filter asks all of
+   * them, because the pool (not any single account) is what serves a request;
+   * a host without a pool omits this seam and the filter falls back to the key
+   * that would serve the current request.
+   */
+  resolveAccountKeys?: (connection: C) => Promise<readonly string[]>;
+  /** HTTP transport override (tests); defaults to the global `fetch`. */
+  fetchImpl?: typeof fetch;
+  /** Resolve the optional durable attachment service for image input (tests); defaults to none. */
+  resolveAttachments?: ResolveAttachments;
+  /**
+   * Request-image policy override (tests); defaults to the engine's own
+   * `projectOffloadedImages`/`requiredImageOffload`. Injecting a stub is how a
+   * test observes the budget rungs a 413 walks.
+   */
+  imageOffload?: SurfaceImagePolicy;
+}
+declare class CommandCodeAdapter<C extends CommandCodeConnectionOptions = CommandCodeConnectionOptions> extends LlmAdapter {
+  private readonly deps;
+  /**
+   * Read both catalog views and merge them into one routing list.
+   *
+   * `/provider/v1/models` is the routing view: it is the model list this
+   * adapter's plan filter, context and output budgets are keyed by, but since
+   * command-code@1.82.4 it carries NO capability fields. `reasoningEfforts`,
+   * `inputModalities`, `minimumPlan` and `zdr` live only in
+   * `?view=client` — the view the official CLI itself consumes (its own
+   * `getSupportedEfforts()` resolves through it), so it is the authoritative
+   * source for what the picker may offer.
+   *
+   * Only the fields this adapter reads are copied across, and only for ids the
+   * routing view already lists: the client view also carries retired `hidden`
+   * rows, which must not enter the picker. A failed capability read is not a
+   * failed catalog: the routing rows still serve, and every capability falls
+   * back to its snapshot (`KNOWN_EFFORTS` etc.) exactly as before.
+   */
+  private readonly gatewayFacts;
+  private readonly http;
+  private readonly fetchImpl;
+  private readonly resolveAttachments;
+  /**
+   * The durable-offload contract, resolved once (tests may inject a stub). The
+   * contract cannot change while the process runs.
+   */
+  private readonly surfaceOffload;
+  private readonly billingAccess;
+  private readonly billingAccessInflight;
+  private readonly protocolCache;
+  private readonly messagesImageFallbackCache;
+  /** Namespace account-derived facts by gateway without exposing the key. */
+  private accountCacheKey;
+  private readonly headerTimeouts;
+  constructor(deps: CommandCodeAdapterDeps<C>);
+  /**
+   * Display metadata for the picker's provider group header. The base class
+   * returns the raw route id (`commandcode`, all lowercase) as the name, which
+   * is what the model selector shows as this group's sticky title; return the
+   * proper display name instead, matching the Models settings page card (the
+   * configurable-provider `displayName`). The id must stay equal to the route.
+   */
+  providerInfo(provider: string): LlmProviderInfo;
+  /**
+   * The official executor owns backoff and provider reset waits. Its high
+   * route-wide cap lets a confirmed `RATE_LIMIT` window recover in-session;
+   * our request-error listeners limit `SERVER`/`TIMEOUT`/`EMPTY_RESPONSE`/
+   * `REASONING_LIMIT`/`THROTTLED` to three retries and `TRANSPORT` to its separate budget.
+   * Waits double from 500 ms and cap at 15 minutes (±10% jitter). Permanent failures
+   * (an invalid key's `INVALID_CREDENTIAL`, `UNSUPPORTED_CONTENT`, plan
+   * rejections) are absent from the whitelist and surface immediately instead
+   * of looping. Waits the pool/adapter attach as `providerRetryAfterMs` are
+   * honored verbatim at or below the 15-minute cap and never attached above it
+   * (in normal mode a longer attached wait makes the executor abandon the
+   * retry outright — see RETRY_MAX_DELAY_MS).
+   *
+   * Captured once at route registration (dsh-llm snapshots this value), so a
+   * future config knob for it would apply on profile restart, not per request.
+   */
+  providerRetryPolicy(_provider: string): ResolvedRetryPolicy;
+  /**
+   * Visual-token pricing for one exact model route (see `./image-tokens.ts`).
+   *
+   * Without this the token meter prices EVERY image with its structural
+   * heuristic — a handful of tokens for a full screenshot — so an image-heavy
+   * session reports far less context than it is actually carrying. The price is
+   * computed at the dimensions this route would send (the same request target
+   * `readImageRequest` encodes to), so the estimate tracks the wire rather than
+   * the stored original. One price per occurrence, in order, is a hard
+   * requirement — the meter throws when the counts differ.
+   */
+  imageRequestPricing(_provider: string, model: string): LlmImageRequestPricing | undefined;
+  /**
+   * The dimensions and byte target this route actually puts on the wire.
+   *
+   * The base default answers with the NORMALIZED original (`image.width`,
+   * `image.height`, `image.bytes`), which is right only for an adapter that
+   * does not resize. This route always re-encodes through
+   * `readImageRequest(ref, requestImageTarget(ref))` — long edge 1568, encoded
+   * bytes capped at 1 MiB — so the default would over-report both dimensions
+   * and bytes for every image, most visibly for Retina screenshots.
+   *
+   * `imageRequestPricing` above already prices at this same target; exposing it
+   * here keeps the harness's own readers (the CUA screenshot path calls
+   * `ctx.llm.imageRequestTarget`) consistent with what the gateway receives.
+   * @param _provider - registered provider route; one route per adapter here.
+   * @param _model - exact model id; the target is model-independent on this route.
+   * @param image - normalized attachment whose request projection is resolved.
+   * @returns the same target `readImageRequest` encodes to, before base64 expansion.
+   */
+  imageRequestTarget(_provider: string, _model: string, image: ImageAttachmentRef): {
+    maxBytes: number;
+    maxImageBytes: number;
+    imageTargetBytes: number;
+    width: number;
+    height: number;
+  };
+  /**
+   * List the models the picker (or a settings-page editor) may offer.
+   *
+   * @param opts.unfiltered - serve the whole catalog regardless of plan/visibility
+   *   filters (the settings page's model editors).
+   * @param opts.catalogNames - return the upstream catalog name verbatim, with
+   *   neither the ` (CC)` marker nor a `modelNames` override. The settings-page
+   *   catalog endpoint and the model-analytics reader need the ORIGINAL name for
+   *   their dropdowns/reports, so the custom display name stays confined to the
+   *   model picker (issue #121); a name shared by multiple ids gets its
+   *   disambiguating id suffix (issue #149). Optional so the host's
+   *   `_provider`-only call keeps its shape.
+   */
+  private connectionOptions;
+  listModels(provider: string, opts?: {
+    unfiltered?: boolean;
+    catalogNames?: boolean;
+  }): Promise<readonly LlmModelInfo[]>;
+  /** 编辑器的额度和未筛选目录必须使用同一份网关与账户定义。 */
+  editorCatalog(provider: string): Promise<{
+    models: readonly LlmModelInfo[];
+    bracket: keyof ModelAllowance | undefined;
+  }>;
+  private catalogModels;
+  /** 分析和选择器共享同一次目录读取、同名消歧与可见性判断。 */
+  listAnalysisModels(): Promise<{
+    id: string;
+    name: string;
+    contextWindow: number;
+    images: boolean;
+    efforts: string[];
+  }[]>;
+  private catalogRows;
+  /**
+   * The per-model allowance bracket this account POOL falls into, or undefined
+   * when there is nothing honest to show.
+   *
+   * The pricing page publishes per-model monthly allowances for Go, GOAT and
+   * Pro. A pool whose highest plan is Provider,
+   * Max or Ultra gets undefined rather than a neighbouring tier's figure. Taking
+   * the HIGHEST tier matches the question the picker already answers for a pool
+   * (see `modelVisibleForAnyAccount`): what the user can reach, not what the one
+   * account serving this request happens to be. The fail-open shape is the same
+   * too — an unreachable billing endpoint yields undefined, which hides the
+   * allowance instead of inventing one.
+   */
+  allowanceTier(): Promise<'go' | 'goat' | 'pro' | undefined>;
+  private allowanceForKeys;
+  resolveModel(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo>;
+  /**
+   * Resolve and validate the key one account-endpoint call will use.
+   *
+   * Every account endpoint runs the chat path's own plugin-local API-key check,
+   * or a key carrying a character no HTTP header can hold throws inside `fetch`
+   * BEFORE any I/O — once per endpoint — and the report reads as "the network is
+   * down". The credential reference is read structurally: it belongs to the
+   * host's resolved options, not to this adapter's connection type, and it only
+   * names the key in the rejection message.
+   *
+   * Separate from {@link accountHeadersFor} so a caller that also needs to key a
+   * cache by the same identity does not have to resolve the key twice.
+   */
+  private usableAccountKey;
+  /** Headers for an already-validated key; see {@link usableAccountKey}. */
+  private accountHeadersFor;
+  /**
+   * Every account's billing facts behind the picker's plan filter, in the
+   * pool's rotation order and cached per key for {@link BILLING_ACCESS_TTL_MS}
+   * (so the extra accounts cost their three requests once per TTL, not once
+   * per picker load). `undefined` means the filter cannot be evaluated at all
+   * — no key resolved — which {@link modelVisibleForAnyAccount} reads as
+   * "show everything".
+   */
+  private loadPoolBillingAccess;
+  /**
+   * The API keys the picker's plan filter must consult: every account the host
+   * can serve from, in rotation order, when the host exposes one. A host
+   * without a pool (or without the seam) reports just the key that would serve
+   * this request — exactly the pre-pool behaviour.
+   */
+  private poolAccountKeys;
+  /**
+   * One account's billing facts, cached for {@link BILLING_ACCESS_TTL_MS} and
+   * shared across concurrent callers. `undefined` means "unknown — show
+   * everything" (fail-open).
+   */
+  private loadBillingAccessForKey;
+  private accountJsonGet;
+  /**
+   * 401 二次核实：在把账户永久标为 `invalid-credential` 之前直连查一次 `/v1/whoami`（不走共享缓存）。
+   * 仅当 whoami 明确返回 2xx 时判定密钥仍然有效，避免偶发网关 401 误伤正常账号。
+   */
+  private isAccountKeyAlive;
+  /**
+   * The billing facts behind the picker's plan filter, mirroring the CLI's
+   * `createBilling` flow: whoami yields the org id, then the subscriptions
+   * and credits endpoints answer in parallel. The plan id is honored only
+   * when the subscription reports an active-ish status (the CLI's rule); when
+   * the subscriptions endpoint fails entirely, `credits.planId` is the
+   * fallback (the CLI stamps plan identity from it too). Any failure resolves
+   * to `undefined` (fail-open) rather than breaking the picker.
+   */
+  private fetchBillingAccess;
+  /** Fresh cached billing tier weight for a key, or undefined when not known. */
+  private cachedBillingTierWeight;
+  /** Cached protocol decision for a key, or undefined when expired/unknown. */
+  private cachedProtocol;
+  private rememberProtocol;
+  private modelCacheKey;
+  /** True when a recent image-bearing request on this dual-endpoint model had to fall back from `/messages` to `/chat/completions`. */
+  private shouldBypassMessagesForImages;
+  private rememberMessagesImageFallback;
+  private resolveProtocol;
+  /**
+   * Fetch account, usage, credit, and subscription state from the Command
+   * Code account endpoints (`/v1/whoami`, `/v1/usage/summary`,
+   * `/v1/billing/credits`, `/v1/billing/subscriptions`).
+   * Each endpoint degrades independently: a failed one lands in `failures`
+   * while the rest still report, so a transient outage never blanks the whole
+   * view. Requires a usable API key (throws `MISSING_CREDENTIAL` otherwise).
+   * Pass `apiKey` to report on a specific account of a multi-account pool;
+   * the default resolves the currently active account.
+   *
+   * Two failure modes are NOT "the network is down", and the report must say
+   * so rather than let {@link classifyTotalFailure} blame the connection: a
+   * key that no HTTP header can carry (a stray newline from a paste, a
+   * full-width character) makes `fetch` throw a `TypeError` before any I/O,
+   * for every endpoint at once, so this path runs the same local check too and
+   * answers `blocked: 'invalid-key'`; and the five endpoints get the SAME
+   * per-request budget as a chat call (`connection.requestTimeoutMs`, default
+   * 60 s), not the catalog's 10 s probe budget, because on a slow link a 10 s
+   * cap made every account query time out while chat kept working.
+   */
+  getUsage(apiKey?: string, capturedConnection?: C, usageOptions?: {
+    todaySince?: string | undefined;
+  }): Promise<CommandCodeUsageReport>;
+  /**
+   * Probe one account's real usage windows from `/v1/billing/credits`. The
+   * multi-account pool calls this when every account is marked exhausted: an
+   * account whose windows no longer report `exceeded` is revived, and the
+   * `resetAt` values feed the "earliest reset" error message.
+   *
+   * BOTH windows the endpoint publishes are read, not just `fiveHour`. An
+   * account can have an open five-hour window and an exhausted WEEKLY quota at
+   * the same time (the two are metered separately), and reading only the
+   * shorter one revived such an account as "usable" — the pool then handed it
+   * out, the provider rejected the request again, and the next all-marked pass
+   * revived it once more (issue #51's follow-up: "切到一个不可用账号").
+   * `exceeded` is therefore true when ANY published window is exceeded, and
+   * `resetAt` is the LATEST reset among the exceeded ones — the binding
+   * constraint, because a clear five-hour window buys nothing while the weekly
+   * quota is spent.
+   *
+   * Returns `undefined` when the probe itself failed (transport, non-200, or a
+   * payload with no window limits at all) — a failed probe never changes pool
+   * state. The credit balances are deliberately NOT part of this answer: they
+   * carry no reset time, and the server remains the final gate on them.
+   */
+  probeWindowLimits(apiKey: string, connection?: C, signal?: AbortSignal): Promise<{
+    exceeded: boolean;
+    resetAt: number;
+  } | undefined>;
+  stream(options: GenerateOptions$1): AsyncIterable<StreamChunk>;
+  private streamWithTiming;
+  /**
+   * One turn, with at most one output-ceiling downshift.
+   *
+   * The ceiling a model accepts is not published anywhere the request can be
+   * built from (see `modelOutputTokenLimit`), and the endpoint states it only
+   * by refusing. That refusal is worth one retry rather than a failed turn: the
+   * harness's own recovery for it — compact the context — cannot help, because
+   * nothing about the context is wrong, and resending the identical request
+   * would be refused identically (issue #71). Reading the stated ceiling off
+   * the rejection turns one wasted turn into one, for good: it is recorded
+   * process-wide, so the next request for this model is built correctly
+   * without spending the round trip again.
+   *
+   * Only BEFORE the first chunk reaches the host. Once a delta has been
+   * delivered the answer is already partly on screen, and a second request
+   * would duplicate it — so from that point the error stands and says what is
+   * actually wrong. One downshift per turn, and a second refusal surfaces.
+   */
+  private streamRequest;
+  private streamAttempt;
+}
+/** 宿主静态快照。来源和历次同步记录见 docs/model-snapshot-history.md。
+ * 上游审计工具读取本文件的字面量，避免在此执行运行时推导。 */
 declare const KNOWN_EFFORTS: Readonly<Record<string, readonly string[]>>;
 /**
  * Models whose Capabilities include Vision, per the official Command Code
@@ -1307,12 +1484,6 @@ declare const KNOWN_IMAGE_MODELS: ReadonlySet<string>;
  */
 declare const KNOWN_NON_ZDR_MODELS: ReadonlySet<string>;
 /**
- * Whether the CLI snapshot lists a ZDR-capable upstream for `modelId`. This is
- * informational, never a reason to omit the header when ZDR is enabled: the
- * provider may add coverage or lack capacity after this snapshot was taken.
- */
-declare function supportsZeroDataRetention(modelId: string): boolean;
-/**
  * Models the official CLI's model table marks `reasoning:!0` but defines no
  * selectable `reasoning_effort` levels — they think automatically, with
  * Command Code driving the depth. `KNOWN_EFFORTS` (which mirrors the CLI's
@@ -1374,18 +1545,6 @@ declare const KNOWN_THINKING_MODELS: ReadonlySet<string>;
  */
 declare const KNOWN_PLANS: Readonly<Record<string, string>>;
 /**
- * Comparator for the model picker: free models first (zero credit cost, usable
- * by every account), then by plan tier (lowest first), then by model name,
- * then by id as a tiebreak. Models with no known plan sort last.
- */
-declare function compareByPlan(a: {
-  id: string;
-  name: string;
-}, b: {
-  id: string;
-  name: string;
-}): number;
-/**
  * Subscription plan table, synced from the official CLI bundle's plan maps
  * (located by the `"individual-go"` key in `dist/cli.mjs`, re-verified unchanged
  * through command-code@1.73.0): subscription `planId` prefix → display name and
@@ -1402,41 +1561,6 @@ declare const KNOWN_SUBSCRIPTION_PLANS: Readonly<Record<string, {
   monthlyCredits: number;
   tierWeight: number;
 }>>;
-/**
- * Resolve a subscription `planId` (e.g. `individual-pro-v1`) to its display
- * name and monthly credit total, mirroring the CLI's `getPlanInfo`:
- * normalize (lowercase, `_` → `-`), then longest-prefix match so
- * `individual-pro-v1` wins over `individual-pro`. Unknown ids return
- * `undefined`.
- */
-declare function subscriptionPlanInfo(planId: string): {
-  name: string;
-  monthlyCredits: number;
-  tierWeight: number;
-} | undefined;
-/**
- * The billing facts the picker's plan filter needs, fetched by mirroring the
- * CLI's `createBilling` flow (whoami → orgId, then `/alpha/billing/subscriptions`
- * for the plan id and `/alpha/billing/credits` for the on-demand balances).
- */
-interface CommandCodeBillingAccess {
-  /** Account plan tier weight on the {@link PLAN_ORDER} scale; undefined when the plan is unknown. */
-  tierWeight: number | undefined;
-  /**
-   * Purchased + free on-demand credit balance. The official access model
-   * (`evaluateModelAccess` in the CLI) allows every model when the account
-   * holds any on-demand credits — the plan gate only applies at zero balance.
-   */
-  onDemandCredits: number;
-}
-/**
- * Whether the picker lists `modelId` for an account with the given billing
- * access. Fails open at every uncertainty: no billing data, an unknown plan,
- * a non-finite weight (corrupt billing fact), or a model outside
- * {@link KNOWN_PLANS} all keep the model visible — the server remains the
- * final gate (`403 MODEL_NOT_IN_PLAN`).
- */
-declare function modelVisibleInPlan(modelId: string, access: CommandCodeBillingAccess | undefined): boolean;
 /**
  * Active pricing deals per the official pricing page
  * (`/docs/resources/pricing-limits#deals`). Each entry records the model's
@@ -1495,6 +1619,61 @@ declare const KNOWN_DEALS: Readonly<Record<string, KnownDeal>>;
  * windows, or the weekday rule change (see the dsh-commandcode-upstream skill).
  */
 declare const KNOWN_PEAK_PRICING: ReadonlySet<string>;
+declare const PLAN_LABELS: Readonly<Record<string, string>>;
+declare const PLAN_ORDER: Readonly<Record<string, number>>;
+/**
+ * Whether the CLI snapshot lists a ZDR-capable upstream for `modelId`. This is
+ * informational, never a reason to omit the header when ZDR is enabled: the
+ * provider may add coverage or lack capacity after this snapshot was taken.
+ */
+declare function supportsZeroDataRetention(modelId: string): boolean;
+/**
+ * Comparator for the model picker: free models first (zero credit cost, usable
+ * by every account), then by plan tier (lowest first), then by model name,
+ * then by id as a tiebreak. Models with no known plan sort last.
+ */
+declare function compareByPlan(a: {
+  id: string;
+  name: string;
+}, b: {
+  id: string;
+  name: string;
+}): number;
+/**
+ * Resolve a subscription `planId` (e.g. `individual-pro-v1`) to its display
+ * name and monthly credit total, mirroring the CLI's `getPlanInfo`:
+ * normalize (lowercase, `_` → `-`), then longest-prefix match so
+ * `individual-pro-v1` wins over `individual-pro`. Unknown ids return
+ * `undefined`.
+ */
+declare function subscriptionPlanInfo(planId: string): {
+  name: string;
+  monthlyCredits: number;
+  tierWeight: number;
+} | undefined;
+/**
+ * The billing facts the picker's plan filter needs, fetched by mirroring the
+ * CLI's `createBilling` flow (whoami → orgId, then `/alpha/billing/subscriptions`
+ * for the plan id and `/alpha/billing/credits` for the on-demand balances).
+ */
+interface CommandCodeBillingAccess {
+  /** Account plan tier weight on the {@link PLAN_ORDER} scale; undefined when the plan is unknown. */
+  tierWeight: number | undefined;
+  /**
+   * Purchased + free on-demand credit balance. The official access model
+   * (`evaluateModelAccess` in the CLI) allows every model when the account
+   * holds any on-demand credits — the plan gate only applies at zero balance.
+   */
+  onDemandCredits: number;
+}
+/**
+ * Whether the picker lists `modelId` for an account with the given billing
+ * access. Fails open at every uncertainty: no billing data, an unknown plan,
+ * a non-finite weight (corrupt billing fact), or a model outside
+ * {@link KNOWN_PLANS} all keep the model visible — the server remains the
+ * final gate (`403 MODEL_NOT_IN_PLAN`).
+ */
+declare function modelVisibleInPlan(modelId: string, access: CommandCodeBillingAccess | undefined): boolean;
 /**
  * As {@link isPeakPricingHour}, plus the {@link KNOWN_PEAK_PRICING} membership
  * test; `undefined` for models outside the snapshot.
@@ -1605,69 +1784,6 @@ interface CommandCodeCatalog {
   models: CommandCodeCatalogModel[];
 }
 /**
- * One model's per-token rates, in USD per 1,000,000 tokens — the unit the
- * official pricing page publishes in.
- */
-interface CommandCodeModelRates {
-  /** Uncached (billed) input tokens. */
-  inputCost: number;
-  /** Completion tokens. */
-  outputCost: number;
-  /** Input tokens served from the provider's cache. */
-  cacheReadCost: number;
-  /**
-   * Input tokens written into the provider's cache. Present for a minority of
-   * models — the page publishes no cache-write rate for the rest, whose
-   * cache-write tokens are therefore UNPRICED. Do not substitute a multiple of
-   * the input rate for a missing value.
-   */
-  cacheWriteCost?: number;
-}
-/** One whole-request context band; maxContext is inclusive, absent on the last band. */
-interface CommandCodeContextTier extends CommandCodeModelRates {
-  maxContext?: number;
-}
-/** One model's rates plus the peak-hour override for time-of-day models. */
-interface CommandCodeModelPrice extends CommandCodeModelRates {
-  /**
-   * Lookup key: the catalog model id when a catalog model maps to this row,
-   * otherwise the pricing page's own slug. A session reports catalog ids, so
-   * this is the primary key the browser looks up by.
-   */
-  id: string;
-  /** The pricing page's slug for this row — the secondary lookup key. */
-  slug: string;
-  /**
-   * Rates charged inside the peak windows. The row's own top-level rates are
-   * the off-peak rates, so a row WITH this block is time-of-day priced and a
-   * row without it is flat-priced.
-   */
-  peak?: CommandCodeModelRates;
-  contextTiers?: CommandCodeContextTier[];
-  /**
-   * Whether the model costs nothing on every plan right now (a free deal or a
-   * `:free` catalog variant). Served explicitly at zero rates so a surface can
-   * say "free" rather than showing nothing.
-   */
-  free?: boolean;
-}
-/** The price-table Remote result: every known model's rates. */
-interface CommandCodePriceTable {
-  /**
-   * Every priced model, keyed by {@link CommandCodeModelPrice.id} (catalog id
-   * first, pricing slug as the fallback) and carrying its slug as a second
-   * lookup key. A model absent from this list has no known price and must
-   * render no cost at all rather than a guess.
-   */
-  models: CommandCodeModelPrice[];
-  /**
-   * Peak-pricing windows as `[startHour, endHour)` in UTC, end-exclusive,
-   * applying Monday–Friday only. Shipped with the table so the browser prices
-   * against the Host snapshot's schedule instead of restating it.
-   */
-  peakHours: Array<[number, number]>;
-}
-/**
  * zh/en copy for the Host-side `/commandcode` usage command, as plain
  * constants: the command runs on the Host and has no access to the client's
  * `ctx.locale`, so the active locale is resolved by `pickCommandLocale()` and
@@ -1706,7 +1822,7 @@ type CommandCodeLoginFailureReason =
 'denied' |
 /** No callback arrived within the flow's timeout window. */
 'timeout' |
-/** The delivered key failed `/alpha/whoami` validation (401). */
+/** The delivered key failed `/v1/whoami` validation (401). */
 'invalid-key' |
 /** The validation request could not reach the API. */
 'network' |
@@ -1764,7 +1880,7 @@ interface CommandCodeLoginCredentials {
   userName: string;
   keyName: string;
 }
-/** Outcome of validating a delivered key against `/alpha/whoami`. */
+/** Outcome of validating a delivered key against `/v1/whoami`. */
 type ApiKeyValidation = {
   valid: true;
 } | {
@@ -1772,8 +1888,10 @@ type ApiKeyValidation = {
   error: 'invalid_key' | 'server_error' | 'network_error';
 };
 interface CommandCodeLoginFlowDeps {
+  /** 将默认或显式目标解析为本次存储的固定引用，同时校验其仍然存在。 */
+  resolveTargetRef?(targetRef: string | undefined): string;
   /**
-   * The Provider API base used for `/alpha/whoami` validation; also selects
+   * The Provider API base used for `/v1/whoami` validation; also selects
    * the matching Studio base (staging api → staging studio). A thunk is fine:
    * it is re-read when each attempt starts, so a settings change reaches the
    * next login. Defaults to the public API base.
@@ -1806,7 +1924,7 @@ declare function buildCommandAuthUrl(options: {
 /** Map an API base onto the Studio base the CLI pairs it with. */
 declare function studioBaseForApiBase(apiBase: string): string;
 /**
- * Validate one candidate key against `/alpha/whoami` (pure, exported for
+ * Validate one candidate key against `/v1/whoami` (pure, exported for
  * tests). Mirrors the CLI's verdicts: 401 → invalid_key, other non-OK →
  * server_error, transport failure → network_error.
  */
@@ -1846,6 +1964,7 @@ declare class CommandCodeLoginFlow {
   private starting;
   /** A live attempt's destination; different rows may not rejoin it. */
   private targetRef;
+  private loginTarget?;
   /** A `cancel()` that arrived while a start was still binding (see {@link CommandCodeLoginFlow.cancel}). */
   private cancelPending;
   /** 取消只能阻止尚未发出的写入；补偿者须等这些实际存储任务结束。 */
@@ -1879,6 +1998,8 @@ declare class CommandCodeLoginFlow {
   cancelAndDrain(): Promise<void>;
   /** Stop everything; a waiting attempt ends cancelled. Idempotent. */
   dispose(): void;
+  private resolveTarget;
+  private checkTarget;
   private readApiBase;
   private setStatus;
   /** First free port among the consecutive candidates. */
@@ -1959,7 +2080,9 @@ interface EnrollmentDeps {
   }>;
   set(ref: string, key: string): Promise<void>;
   unset(ref: string): Promise<void>;
-  login(store: (credentials: CommandCodeLoginCredentials) => Promise<void>): EnrollmentLogin;
+  login(store: (credentials: CommandCodeLoginCredentials) => Promise<void>, check: () => void): EnrollmentLogin;
+  apiBase?(): string;
+  resolve?(ref: string): Promise<string | undefined>;
 }
 declare class AccountEnrollmentManager {
   private readonly deps;
@@ -1982,6 +2105,8 @@ declare class AccountEnrollmentManager {
   name(owner: string, id: string, name?: string): Promise<EnrollmentState>;
   retry(owner: string, id: string, name?: string): Promise<EnrollmentState>;
   private run;
+  /** 任务日志、槽位、网关必须仍属于同一次开通，不能仅凭引用名写入。 */
+  private checkTarget;
   private store;
   private cleanup;
   private settings;
@@ -2498,232 +2623,6 @@ declare const name = "llm-commandcode";
 declare const inject: string[];
 /** The single provider route this plugin owns. */
 declare const PROVIDER = "commandcode";
-/** Default models cache path (mirrors the pi plugin's on-disk cache). */
-declare const DEFAULT_MODELS_CACHE_PATH: string;
-/**
- * Plugin config, validated by the same-named schemastery schema and doubling
- * as the `llm-commandcode` settings-section shape. Every field is optional:
- * a missing API key resolves through {@link Config.apiKeyEnv} at each request
- * (the web Models page writes it), with the official Command Code CLI auth
- * file (`~/.commandcode/auth.json`) as the last fallback.
- */
-interface Config {
-  /** Credential reference (environment-variable name) resolved per request; defaults to `COMMANDCODE_API_KEY`. */
-  apiKeyEnv?: string;
-  /** Literal API key override (composition config only); takes precedence over `apiKeyEnv`. */
-  apiKey?: string;
-  /** API base; defaults to the public Command Code Provider API. */
-  apiBase?: string;
-  /** Working directory reported to the API; defaults to the process cwd. */
-  workingDir?: string;
-  /** Model catalog cache path; defaults to `~/.commandcode/models-cache.json`. */
-  modelsCachePath?: string;
-  /** Milliseconds to wait for the generate response's first byte; defaults to 300s. */
-  requestTimeoutMs?: number;
-  /** Milliseconds a stream may stall before being treated as a dead connection; defaults to 300s. */
-  streamIdleTimeoutMs?: number;
-  /**
-   * Opt-in cache mitigation for the CLI route: after this model has answered,
-   * durably offload its earlier images before later turns. Old pixels then
-   * require a fresh read/attachment if the model needs to inspect them again.
-   * Defaults to false to preserve full image history.
-   */
-  offloadSeenImagesForCache?: boolean;
-  /**
-   * Transport failures one request absorbs before the failure is surfaced;
-   * defaults to 5. The route's policy allows long waits for confirmed usage
-   * windows, while ordinary transient errors have a separate three-retry
-   * budget. A transport failure is not
-   * one of those, and after ~15.5 s of grace the wait is pure stall, so it is
-   * capped here (issue #39). 0 surfaces every transport failure immediately.
-   */
-  transportMaxRetries?: number;
-  /**
-   * Whether the model picker hides models above the account's subscription
-   * tier; defaults to true. The filter fails open (unknown plan, billing
-   * endpoint failure, or a positive on-demand credit balance all keep the
-   * full catalog visible). Set false to always list every model.
-   */
-  filterModelsByPlan?: boolean;
-  /**
-   * Visible-model allowlist: catalog model ids shown in pickers. Empty or
-   * unset means "show everything"; applied after the subscription-tier filter.
-   */
-  visibleModels?: string[];
-  /**
-   * Per-model visibility overrides from the terminal settings page's checkbox
-   * list, keyed by catalog id (`true` = listed, `false` = hidden). An id here
-   * decides that model on its own; an id absent here follows `visibleModels`.
-   * dsh-TUI keys a staged edit by the field's path, so the checkboxes need one
-   * path per model — a map.
-   */
-  modelVisibility?: Record<string, boolean>;
-  /**
-   * 自定义模型名称（issue #121）：按目录模型 id 覆盖宿主模型选择器里的显示名，
-   * 值是要显示的确切文本。用于让按模型名称判断条件的外部插件（如峰谷提醒、
-   * 缓存计价插件）能匹配上——默认显示名带 ` (CC)` 后缀，上游目录名还可能带
-   * ` (latest)`，两者都会让这类匹配落空。
-   *
-   * 默认空表＝沿用 `${catalogName} (CC)`，行为不变。只改 `LlmModelInfo.name`：
-   * 模型 id、请求体里的 `model`、本插件的计价与峰谷、价格表、选择器排序都不受
-   * 影响（排序仍按目录原名）。设置页目录、模型分析与搜索仍显示目录原名。
-   */
-  modelNames?: Record<string, string>;
-  /**
-   * 自定义上下文长度（全局值，issue #86）：宣告给宿主的上下文窗口不再取
-   * 模型目录的 `context_length`，而用这个值——上下文计量、自动压缩时机与
-   * 选择器上的上下文标注都跟随它。对没有 {@link contextWindowOverrides}
-   * 条目的每个目录模型生效；留空（默认）跟随目录。只对目录中存在的模型
-   * 生效，未知模型保持既有的「无上下文宣告」。范围 1 – 10 000 000 个整数 token。
-   */
-  contextWindow?: number;
-  /**
-   * 按模型的自定义上下文长度，键为目录模型 id；优先于全局
-   * {@link contextWindow}。配置校验拒绝非整数及越界值；绕过校验的程序化
-   * 调用还会丢弃无效条目，按全局值、目录值的顺序回落。
-   */
-  contextWindowOverrides?: Record<string, number>;
-  /**
-   * 单轮输出预算上限（issue #74）。不填（默认）＝沿用既有推导：模型公布或
-   * 运行时学到的输出上限、以及网关总上限（131 072）三者取最小。填正整数＝
-   * 再与推导值取最小，永远不会突破三者；越界值由配置校验拒绝。
-   * 填 `0`＝**不发送** `max_tokens` 字段，把单轮输出规模交回平台自行限制——
-   * 这是报告者要的「不再被硬切」，但仅 CLI（`/v1/generate`）与 OpenAI
-   * （`/provider/v1/chat/completions`）两条传输支持：Anthropic Messages 端点
-   * 必填该字段，缺失会被上游拒绝，因此 Claude 链路仍按推导值发送。
-   * 宿主显式传入的每次调用预算（如会话标题的 64）优先于此设置。
-   */
-  maxOutputTokens?: number;
-  /**
-   * Effort level session-title auxiliary calls ask for. `off` (default) keeps
-   * issue #88's contract: a 64-token title budget cannot survive a thinking
-   * stage, so a model that publishes `off` is asked to skip it. `low` asks for
-   * the cheapest level every transport accepts — the Messages wire has no
-   * `off`, and a body carrying it is refused with HTTP 400 `invalid_request`
-   * (measured 2026-11-25 on `deepseek/deepseek-v4.1-flash`, which the catalog
-   * now serves through `/provider/v1/messages`). `inherit` leaves the decision
-   * to the caller. Whatever the policy asks for is still gated per wire, so an
-   * inexpressible level omits the field instead of producing an invalid body.
-   */
-  titleEffort?: SessionTitleEffort;
-  /**
-   * Extra accounts for multi-account rotation. The top-level
-   * `apiKey`/`apiKeyEnv` (plus the CLI auth file) always form the first
-   * (`default`) account; each entry here adds one more, and an entry with
-   * neither `apiKey` nor `apiKeyEnv` is ignored. A pre-stream 429/401 marks
-   * the key and the next account's key is retried transparently.
-   */
-  accounts?: CommandCodeAccountConfig[];
-  /** 账号开通恢复日志，只保留引用与阶段。 */
-  accountEnrollmentTasks?: EnrollmentRecord[];
-  /**
-   * Manually selected active account: a slot id — `default`, or an extra
-   * account's credential reference (e.g. `COMMANDCODE_API_KEY_2`). It serves
-   * whenever usable; an unknown id or an exhausted one falls back to rotation
-   * order. Unset means "first usable account".
-   */
-  activeAccount?: string;
-  /**
-   * Model → account routing rules, each listing catalog model ids for an
-   * account slot id. A matching rule's account serves before {@link
-   * activeAccount} and the passive rotation order; an unusable routed account
-   * falls back, so the router is a hint, never a hard gate. First match wins.
-   */
-  modelAccountRules?: CommandCodeModelAccountRule[];
-  /**
-   * Whether to use Command Code as the backend for dsh's model-facing
-   * `web_search` tool. Enabled registers a `commandcode` search provider on
-   * `ctx.web` AND selects it over the shipped `deepseek-official` (or a sibling
-   * plugin's pin), reusing the SAME key and apiBase as chat. Selection is the
-   * `web` profile entry's volatile `searchProvider`, written through the host
-   * settings service and read by `WebRuntime.search()` on the next call, so a
-   * toggle change lands without a restart or a remount. Disabling gives the
-   * field back to the deployment's composed value, so a sibling search plugin
-   * (e.g. modsearch) keeps working (issue #26) — EXCEPT when the user layer
-   * already carries someone else's explicit pin (the shipped web-search
-   * settings page writes `deepseek-search-api`): that choice is never
-   * displaced, and the provider stays registered but unselected. Defaults true.
-   */
-  webSearch?: boolean;
-  /**
-   * Whether the Web sidebar shows the plans & quota card
-   * (`sidebar.footer.action`). Defaults to false, so an unset document mounts
-   * no sidebar quota surface and no background usage poll for it; the
-   * dashboard cell behind it stays registered. Read by the browser client; the
-   * adapter ignores it.
-   */
-  showSidebarQuota?: boolean;
-  /**
-   * Whether requests enforce zero data retention: the provider then routes
-   * them only through upstreams that keep no prompts/completions and never
-   * train on them (its own opt-in, `CMD_ZDR=1` in the CLI / `x-cmd-zdr: 1` on
-   * the Provider API). Defaults to FALSE: `zdr` changes WHERE a request is
-   * served. Every chat request carries the header when enabled, and a model
-   * with no ZDR-capable upstream fails with 422 `cmd_zdr_no_providers` rather
-   * than losing the guarantee. ZDR capacity is priced pass-through and usually
-   * costs more; the price readout keeps quoting the ordinary catalog rates
-   * (the real per-request price shows in Command Code's Studio).
-   */
-  zdr?: boolean;
-  /**
-   * 按目录模型 id 覆盖 ZDR（issue #155）：`false` 让该模型在全局 {@link zdr}
-   * 开启时不发 `x-cmd-zdr: 1`（设置页里的「ZDR 例外模型」）；`true` 或缺省沿用
-   * 全局选择。整张表只在全局开启时生效：`zdr: false` 时无效（全部放开），
-   * 且 `true` 不会单独开启 ZDR——开启始终是全局 opt-in。默认空表＝行为与
-   * 之前完全一致。命中例外的模型不受 ZDR 保护；设置页的「ZDR 例外模型」
-   * 选择器会给每个选项标注它是否支持 ZDR。
-   */
-  zdrOverrides?: Record<string, boolean>;
-  /**
-   * Language override for the `/commandcode` Host-side command's user-facing
-   * copy. Host commands cannot read the client's `ctx.locale`, so this is the
-   * explicit knob: `'zh'` or `'en'`, defaulting to `'zh'`. The web settings
-   * page is unaffected — it follows the browser's language preference on its
-   * own. The declared type is `string` (the schemastery `pattern` cannot
-   * narrow literal types); `pickCommandLocale` treats an unknown value as
-   * "unset" and then reads `LC_ALL`/`LANG`, which is only reachable when
-   * `lang` is absent from a programmatically built config.
-   */
-  lang?: string;
-  /**
-   * Wire-protocol override (issue #145). Unset/`auto` keeps the shipped
-   * routing: billing and cache facts pick the transport, with the Provider API
-   * as the fallback. `'openai'` prefers `/provider/v1/chat/completions`,
-   * `'cli'` forces `/v1/generate`, and `'messages'` forces the Anthropic
-   * Messages translation layer at `/provider/v1/messages`.
-   *
-   * The Messages endpoint is the one transport where a non-Claude model can
-   * leak DSML tool-call markup into its thinking block and lose every replayed
-   * thinking signature (issue #145), so this is the escape hatch a user needs
-   * in order to leave it without patching the plugin. It relaxes routing, not
-   * safety: the leak detectors fire on every transport, so switching here
-   * changes the failure mode, never whether a fabricated turn is rejected.
-   */
-  protocol?: 'auto' | 'cli' | 'openai' | 'messages';
-}
-/**
- * The Config schema: every field volatile except the composition-only `apiKey`
- * secret. 0.1.7's settings forms are projected from the schema's
- * `meta.volatile` nodes, so an unmarked field would be invisible to AND
- * unwritable from the settings page. The loader also hands `apply()` a live
- * reference per marked field, so writes commit in place without remounting
- * this fiber — the `loader/volatile-update` listener at the bottom of `apply`
- * re-derives the two facts that are not re-read per request.
- */
-declare const Config: z<Config>;
-/** One resolution's complete request facts: connection plus credential reference. */
-interface ResolvedCommandCodeOptions extends CommandCodeConnectionOptions {
-  apiKeyEnv: CredentialRef;
-  /** 本次调用的账号定义，与连接从同一次易变配置读取。 */
-  accountSelection?: CommandCodeAccountSelection;
-}
-/**
- * The one explicit resolve step from raw config to validated connection
- * facts. Programmatic construction may bypass Schemastery normalization, so
- * every default is re-judged here — for the composition entry at load and for
- * every settings-backed read.
- */
-declare function resolveAdapterOptions(config: Config): ResolvedCommandCodeOptions;
 declare function apply(ctx: Context, config: Config): void;
-export { ACTIVE_ACCOUNT_AUTO, type ApiKeyValidation, BILLING_ACCESS_TTL_MS, COMMANDCODE_SEARCH_PROVIDER_ID, COMMAND_CODE_CLI_VERSION, type CommandCodeAccountConfig, CommandCodeAccountPool, type CommandCodeAccountSlot, type CommandCodeAccountState, type CommandCodeAccountUsage, type CommandCodeAccountsReport, CommandCodeAdapter, type CommandCodeAdapterDeps, type CommandCodeBillingAccess, type CommandCodeCommandDeps, type CommandCodeConnectionOptions, type CommandCodeLoginCredentials, type CommandCodeLoginFailureReason, CommandCodeLoginFlow, type CommandCodeLoginFlowDeps, type CommandCodeLoginStatus, type CommandCodeModelAccountRule, CommandCodeSearchProvider, type CommandCodeSearchProviderDeps, type CommandCodeSearchSelection, type CommandCodeTuiSettingsDeps, type CommandCodeUsageDeps, type CommandCodeUsageReport, CommandCodeUsageService, Config, DEFAULT_API_BASE, DEFAULT_GENERATE_MAX_TOKENS, DEFAULT_MAX_OUTPUT_TOKENS, DEFAULT_MODELS_CACHE_PATH, DEFAULT_REQUEST_TIMEOUT_MS, DEFAULT_STREAM_IDLE_TIMEOUT_MS, DEFAULT_WEB_SEARCH_PROVIDER_ID, KNOWN_DEALS, KNOWN_EFFORTS, KNOWN_IMAGE_MODELS, KNOWN_NON_ZDR_MODELS, KNOWN_PEAK_PRICING, KNOWN_PLANS, KNOWN_SUBSCRIPTION_PLANS, KNOWN_THINKING_MODELS, LANG_AUTO, LOGIN_ALLOWED_ORIGINS, LOGIN_BEGIN_ENDPOINT, LOGIN_BODY_LIMIT_BYTES, LOGIN_CANCEL_ENDPOINT, LOGIN_MAX_PORT_ATTEMPTS, LOGIN_START_PORT, LOGIN_STATUS_ENDPOINT, LOGIN_TIMEOUT_MS, type LoginFlowFacade, PLAN_LABELS, PLAN_ORDER, PROVIDER, type ResolveAttachments, ResolvedCommandCodeOptions, type TuiSettingsField, type TuiSettingsFieldOption, type TuiSettingsFieldWrite, type TuiSettingsGroup, type TuiSettingsSection, type TuiSettingsSectionsService, USAGE_REPORT_ENDPOINT, WEB_SELECTION_NAMESPACE, type WebSearchSelectionHandle, type WebSelectionLogger, type WebSelectionSettings, accountUsable, apply, applyCommandCodeTuiSettings, applyCommands, applyUsageRemote, buildCommandAuthUrl, buildCommandCodeTuiSection, capabilityDescription, commandCodeSearchSelection, commandDefinition, compareByPlan, createCommandCodeSearchSelection, dealLabel, formatContext, inject, loginStatusSchema, matchModelRule, modelVisibleInPlan, name, parseLoginStatus, peakPricingLabel, peakPricingState, planLabel, projectSlugFromPath, resolveAdapterOptions, resolveAuthFileApiKey, selectAccountForModel, selectActiveAccount, studioBaseForApiBase, subscriptionPlanInfo, supportsZeroDataRetention, usageReportSchema, validateCommandApiKey };
+export { ACTIVE_ACCOUNT_AUTO, type ApiKeyValidation, BILLING_ACCESS_TTL_MS, COMMANDCODE_SEARCH_PROVIDER_ID, COMMAND_CODE_CLI_VERSION, type CommandCodeAccountConfig, CommandCodeAccountPool, type CommandCodeAccountSlot, type CommandCodeAccountState, type CommandCodeAccountUsage, type CommandCodeAccountsReport, CommandCodeAdapter, type CommandCodeAdapterDeps, type CommandCodeBillingAccess, type CommandCodeCommandDeps, type CommandCodeConnectionOptions, type CommandCodeLoginCredentials, type CommandCodeLoginFailureReason, CommandCodeLoginFlow, type CommandCodeLoginFlowDeps, type CommandCodeLoginStatus, type CommandCodeModelAccountRule, CommandCodeSearchProvider, type CommandCodeSearchProviderDeps, type CommandCodeSearchSelection, type CommandCodeTuiSettingsDeps, type CommandCodeUsageDeps, type CommandCodeUsageReport, CommandCodeUsageService, Config, DEFAULT_API_BASE, DEFAULT_GENERATE_MAX_TOKENS, DEFAULT_MAX_OUTPUT_TOKENS, DEFAULT_MODELS_CACHE_PATH, DEFAULT_REQUEST_TIMEOUT_MS, DEFAULT_STREAM_IDLE_TIMEOUT_MS, DEFAULT_WEB_SEARCH_PROVIDER_ID, KNOWN_DEALS, KNOWN_EFFORTS, KNOWN_IMAGE_MODELS, KNOWN_NON_ZDR_MODELS, KNOWN_PEAK_PRICING, KNOWN_PLANS, KNOWN_SUBSCRIPTION_PLANS, KNOWN_THINKING_MODELS, LANG_AUTO, LOGIN_ALLOWED_ORIGINS, LOGIN_BEGIN_ENDPOINT, LOGIN_BODY_LIMIT_BYTES, LOGIN_CANCEL_ENDPOINT, LOGIN_MAX_PORT_ATTEMPTS, LOGIN_START_PORT, LOGIN_STATUS_ENDPOINT, LOGIN_TIMEOUT_MS, type LoginFlowFacade, PLAN_LABELS, PLAN_ORDER, PROVIDER, type ResolveAttachments, type ResolvedCommandCodeOptions, type TuiSettingsField, type TuiSettingsFieldOption, type TuiSettingsFieldWrite, type TuiSettingsGroup, type TuiSettingsSection, type TuiSettingsSectionsService, USAGE_REPORT_ENDPOINT, WEB_SELECTION_NAMESPACE, type WebSearchSelectionHandle, type WebSelectionLogger, type WebSelectionSettings, accountUsable, apply, applyCommandCodeTuiSettings, applyCommands, applyUsageRemote, buildCommandAuthUrl, buildCommandCodeTuiSection, capabilityDescription, commandCodeSearchSelection, commandDefinition, compareByPlan, createCommandCodeSearchSelection, dealLabel, formatContext, inject, loginStatusSchema, matchModelRule, modelVisibleInPlan, name, parseLoginStatus, peakPricingLabel, peakPricingState, planLabel, projectSlugFromPath, resolveAdapterOptions, resolveAuthFileApiKey, selectAccountForModel, selectActiveAccount, studioBaseForApiBase, subscriptionPlanInfo, supportsZeroDataRetention, usageReportSchema, validateCommandApiKey };
 //# sourceMappingURL=index.d.ts.map

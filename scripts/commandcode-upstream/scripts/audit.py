@@ -293,7 +293,7 @@ def main():
             data[key] = body.decode('utf-8')
         if 'npm' in data:
             report['latestVersion'] = json.loads(data['npm'])['version']
-        local = re.search(r"COMMAND_CODE_CLI_VERSION\s*=\s*['\"]([^'\"]+)", (args.repo / 'src/adapter.ts').read_text())
+        local = re.search(r"COMMAND_CODE_CLI_VERSION\s*=\s*['\"]([^'\"]+)", (args.repo / 'src/connection-defaults.ts').read_text(encoding='utf-8'))
         report['localVersion'] = local[1] if local else None
         aliases = json.loads(args.aliases.read_text()) if args.aliases else {}
         if not isinstance(aliases, dict) or any(not isinstance(k, str) or not isinstance(v, str) for k, v in aliases.items()):
@@ -522,7 +522,7 @@ def main():
                 report['review'].append({'id': model_id, 'deprecatedButInCatalog': True})
             mapped.append(row)
         report['models'] = mapped
-        local = json.loads(subprocess.check_output(['node', str(extractor), str((args.repo / 'src/capabilities.ts').resolve()), str(args.repo.resolve()), '--local'], text=True))
+        local = json.loads(subprocess.check_output(['node', str(extractor), str((args.repo / 'src/model-snapshot.ts').resolve()), str(args.repo.resolve()), '--local'], text=True))
         report['localSnapshots'] = local
         candidates = {
             'KNOWN_EFFORTS': {m['id']: m['efforts'] for m in mapped if m.get('efforts')},

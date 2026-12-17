@@ -2,8 +2,8 @@
  * 生产使用现有远端设置／凭据，测试替换这些依赖；不提供跨服务事务。 */
 import { readVisibility } from '../model-visibility.ts'
 import { readableErrorText } from '../readable-error.ts'
-import type { SettingsPageApi, SettingsScope, SettingsScopeSnapshot } from './settings.ts'
-import type { SettingsMutationReport, SettingsPathOp } from './settings-scope.ts'
+import type { SettingsPageApi, SettingsScope, SettingsScopeSnapshot } from './settings-contract.ts'
+import type { SettingsMutationReport, SettingsPathOp } from './settings-contract.ts'
 
 export const DEFAULT_API_KEY_REF = 'COMMANDCODE_API_KEY'
 export interface StoredRule { models: string[]; account: string }
@@ -36,7 +36,7 @@ export interface SettingsWriteResult {
 }
 
 export type SettingsWriteIntent =
-  | { kind: 'save'; ops: readonly SettingsPathOp[]; visibleModels?: readonly string[]; visibleModelsHidden?: readonly string[]; contextWindowOverrides?: Record<string, number>; modelNames?: Record<string, string>; zdrOverrides?: Record<string, boolean>; key?: string }
+  | { kind: 'save'; ops: readonly SettingsPathOp[]; visibleModels?: readonly string[]; visibleModelsHidden?: readonly string[]; contextWindowOverrides?: Record<string, number>; modelNames?: Record<string, string>; zdrOverrides?: Record<string, boolean>; key?: string; keyRef?: string }
   | { kind: 'rename'; ref: string; label: string }
   | { kind: 'remove' | 'cleanup'; ref: string }
   | { kind: 'key'; target: string; value?: string }
@@ -132,8 +132,9 @@ export class SettingsWriter {
       ops.push({ op: 'set', path: ['zdrOverrides'], value: owned.zdrOverrides })
     }
     const baseline = new Map(ops.map(op => [op.path[0]!, structuredClone(fieldBaseline(snapshot, op.path[0]!))]))
-    const defaultRef = (owned.kind === 'save' && owned.key !== undefined) || (owned.kind === 'key' && owned.target === 'default')
-      ? this.defaultRef() : undefined
+    const defaultRef = owned.kind === 'save' && owned.key !== undefined
+      ? owned.keyRef ?? this.defaultRef()
+      : owned.kind === 'key' && owned.target === 'default' ? this.defaultRef() : undefined
     return new Promise(resolve => {
       this.pending.push({ command: { intent: owned, ops, baseline, defaultRef }, resolve })
       if (!this.running) void this.drain()

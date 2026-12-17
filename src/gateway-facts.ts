@@ -1,5 +1,6 @@
 /** 网关事实的唯一所有者：目录先校验再发布，调用快照与跨调用学习分别持有。 */
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { waitForResult } from './abortable.ts'
 import { dirname } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { LlmError } from '@deepseek-ai/dsh-llm'
@@ -123,6 +124,7 @@ function parseCatalog(value: unknown, apiBase: string): CommandCodeModel[] {
   return rows
 }
 async function readCache(source: GatewaySource): Promise<CommandCodeModel[]> {
+  if (!source.modelsCachePath) return []
   const value: unknown = JSON.parse(await readFile(source.modelsCachePath, 'utf8'))
   if (!isRecord(value) || value.version !== MODEL_CACHE_VERSION || value.apiBase !== source.apiBase || !Array.isArray(value.models)) throw new Error('Invalid model cache source')
   const rows = value.models.map(raw => normalizeModel(raw, source.apiBase, true)).filter((row): row is CommandCodeModel => row !== undefined)
@@ -133,6 +135,7 @@ function publish(apiBase: string, rows: readonly CommandCodeModel[]): void {
   published.set(apiBase, new Map(rows.flatMap(row => row.publishedMaxTokens === undefined ? [] : [[row.id, row.publishedMaxTokens] as const])))
 }
 async function writeCache(source: GatewaySource, rows: readonly CommandCodeModel[], mayCommit: () => boolean): Promise<void> {
+  if (!source.modelsCachePath) return
   await mkdir(dirname(source.modelsCachePath), { recursive: true })
   const temp = `${source.modelsCachePath}.${process.pid}.${randomUUID()}.tmp`
   try {
@@ -192,19 +195,29 @@ export class GatewayFacts {
     if (state.origin !== 'network' || state.rows.length === 0) return undefined
     return copyRows(state.rows)
   }
-  /** 生成只读取本地目录；捕获状态后不再转向实例的新来源。 */
   async snapshot(source: GatewaySource): Promise<CommandCodeModel[]> {
+    return copyRows(await this.snapshotRows(source))
+  }
+
+  /** 生成只需要目标行。大目录不必为每次发言复制其余模型及其嵌套数组。 */
+  async snapshotModel(source: GatewaySource, model: string): Promise<CommandCodeModel | undefined> {
+    const row = (await this.snapshotRows(source)).find(item => item.id === model)
+    return row && copyRows([row])[0]
+  }
+
+  /** 生成只读取本地目录；捕获状态后不再转向实例的新来源。 */
+  private async snapshotRows(source: GatewaySource): Promise<CommandCodeModel[]> {
     const state = this.forSource(source)
-    if (state.rows.length > 0 || state.expiresAt > 0) return copyRows(state.rows)
+    if (state.rows.length > 0 || state.expiresAt > 0) return state.rows
     state.disk ??= readCache(source).catch(() => [])
     const rows = await state.disk
-    if (state.rows.length > 0 || state.expiresAt > 0) return copyRows(state.rows)
+    if (state.rows.length > 0 || state.expiresAt > 0) return state.rows
     if (state.inflight === undefined) {
       state.rows = rows
       // 只标记来源，不改变 snapshot 的返回值：生成路径照旧立刻拿到磁盘行。
       if (rows.length > 0 && state.origin === 'none') state.origin = 'disk'
     }
-    return copyRows(rows)
+    return rows
   }
   async refresh(source: GatewaySource, signal?: AbortSignal): Promise<CommandCodeModel[]> {
     signal?.throwIfAborted()
@@ -239,14 +252,6 @@ export class GatewayFacts {
         return rows
       })().finally(() => { delete state.inflight })
     }
-    const inflight = state.inflight
-    if (!signal) return copyRows(await inflight)
-    const rows = await new Promise<CommandCodeModel[]>((resolve, reject) => {
-      const abort = () => reject(signal.reason)
-      signal.addEventListener('abort', abort, { once: true })
-      inflight.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort))
-      if (signal.aborted) abort()
-    })
-    return copyRows(rows)
+    return copyRows(await waitForResult(state.inflight, signal))
   }
 }

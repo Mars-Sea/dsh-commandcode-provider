@@ -234,6 +234,8 @@ export type SettingsCommandCodeKey =
   | 'loginNetwork'
   | 'loginStoreFailed'
   | 'loginCancelled'
+  | 'loginTargetChanged'
+  | 'loginTargetChangedAfterWrite'
   | 'loginFailedGeneric'
   | 'cardTitle'
   | 'cardRouteActive'
@@ -511,6 +513,8 @@ export const zh: Record<SettingsCommandCodeKey, string> = {
   loginNetwork: '无法连接 Command Code 服务校验密钥，请检查网络后重试。',
   loginStoreFailed: '登录成功，但无法将密钥写入本机凭据库，请手动复制并粘贴密钥。',
   loginCancelled: '登录已取消。',
+  loginTargetChangedAfterWrite: '凭据已写入原引用，但登录目标已变更。请核对原账号并重新登录。',
+  loginTargetChanged: '网关或凭据引用已变更，请重新登录。',
   loginFailedGeneric: '登录失败，请重试或手动粘贴密钥。',
   cardTitle: 'Command Code',
   cardRouteActive: '已启用',
@@ -572,6 +576,7 @@ export const zh: Record<SettingsCommandCodeKey, string> = {
   enrollmentCancelled: '已取消',
   enrollmentCancelledCleaned: '已取消并清理',
   enrollmentFailed: '账号开通失败，未创建账号',
+  enrollmentTargetChanged: '网关、临时账号或凭据已变更，请核对账号后重新登录。',
   enrollmentFailedCleaned: '开通失败，已清理临时账号',
   enrollmentCleanupPending: '临时账号清理未完成，请点击重试',
   enrollmentCleanupFailed: '临时账号清理失败，请点击重试',
@@ -806,6 +811,8 @@ export const en: Record<SettingsCommandCodeKey, string> = {
   loginNetwork: 'Could not reach the Command Code service to validate the key; check your network and retry.',
   loginStoreFailed: 'Signed in, but the key could not be stored in the local credential store; please paste it manually.',
   loginCancelled: 'Sign-in cancelled.',
+  loginTargetChangedAfterWrite: 'The key was stored for the original account, but the login target changed. Check that account and sign in again.',
+  loginTargetChanged: 'The gateway or credential reference changed. Please sign in again.',
   loginFailedGeneric: 'Sign-in failed; try again or paste the key manually.',
   cardTitle: 'Command Code',
   cardRouteActive: 'Active',
@@ -867,6 +874,7 @@ export const en: Record<SettingsCommandCodeKey, string> = {
   enrollmentCancelled: 'Cancelled',
   enrollmentCancelledCleaned: 'Cancelled and cleaned up',
   enrollmentFailed: 'Account setup failed. No account was created.',
+  enrollmentTargetChanged: 'The gateway, temporary account, or credential changed. Check the account and sign in again.',
   enrollmentFailedCleaned: 'Setup failed; the temporary account was cleaned up.',
   enrollmentCleanupPending: 'Temporary account cleanup is not finished. Please retry.',
   enrollmentCleanupFailed: 'Temporary account cleanup failed. Please retry.',

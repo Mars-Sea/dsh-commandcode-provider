@@ -16,7 +16,7 @@
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import { readableErrorText } from '../readable-error.ts'
 import { openLoginPage } from './login-page.ts'
-import type { CommandCodeLoginFailureReason, CommandCodeLoginStatus } from '../login-wire.ts'
+import { LOGIN_TARGET_CHANGED, LOGIN_TARGET_CHANGED_AFTER_WRITE, type CommandCodeLoginFailureReason, type CommandCodeLoginStatus } from '../login-wire.ts'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SettingsCommandCodeKey } from './locales.ts'
 
@@ -161,6 +161,7 @@ export class CommandCodeLoginController {
     try {
       result = await remote.loginCancel()
     } catch {
+      if (this.superseded(generation)) return
       // The Host may be gone; reflect the local cancel regardless.
       this.set({ phase: 'failed', authUrl: undefined, userName: undefined, keyName: undefined, reason: 'cancelled', message: undefined })
       return
@@ -168,6 +169,14 @@ export class CommandCodeLoginController {
     if (this.superseded(generation)) return
     if (result.ok) this.apply(result.value)
     else this.set({ phase: 'failed', authUrl: undefined, userName: undefined, keyName: undefined, reason: 'cancelled', message: undefined })
+  }
+
+  /** 旧登录与远端一起失效，不能把轮询或取消转交给后来的命名空间。 */
+  disconnect(): void {
+    if (this.disposed) return
+    this.generation++
+    this.targetRef = undefined
+    this.set({ phase: 'idle', authUrl: undefined, userName: undefined, keyName: undefined, reason: undefined, message: undefined })
   }
 
   /** Stop polling and release listeners. Idempotent. */
@@ -308,7 +317,8 @@ export function loginHint(
   }
   if (state.phase === 'failed') {
     return {
-      text: loginFailureCopy(state.reason, t),
+      text: state.message === LOGIN_TARGET_CHANGED_AFTER_WRITE ? t('loginTargetChangedAfterWrite')
+        : state.message === LOGIN_TARGET_CHANGED ? t('loginTargetChanged') : loginFailureCopy(state.reason, t),
       className: 'cc-loginError',
       title: state.message,
     }

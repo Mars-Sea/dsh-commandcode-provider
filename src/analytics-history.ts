@@ -45,7 +45,7 @@ export async function readAnalyticsHistory(history: HistoryQuery | undefined, in
   return { ...report, scannedSessions, unreadableSessions, skippedSessions, truncated, catalogUnavailable, monthlyEstimate: truncated || unreadableSessions > 0 || skippedSessions > 0 ? null : report.monthlyEstimate }
 }
 /** 用反射和可选 fiber 对接，保持未挂载历史服务的无界面/TUI 配置可用。 */
-export function createAnalyticsReader(ctx: Context, adapter: Pick<CommandCodeAdapter, 'listModels' | 'resolveModel'>) {
+export function createAnalyticsReader(ctx: Context, adapter: Pick<CommandCodeAdapter, 'listModels' | 'resolveModel'> & Partial<Pick<CommandCodeAdapter, 'listAnalysisModels'>>) {
   let history: HistoryQuery | undefined, busy = false
   ctx.inject(['sessionQuery'], c => {
     const service = c.get('sessionQuery') as HistoryQuery | undefined
@@ -58,6 +58,8 @@ export function createAnalyticsReader(ctx: Context, adapter: Pick<CommandCodeAda
     busy = true
     try {
       return await readAnalyticsHistory(history, query, async () => {
+        if (adapter.listAnalysisModels) return adapter.listAnalysisModels()
+        // 兼容仅提供旧选择器接口的适配器。
         // `catalogNames` gives the upstream catalog name verbatim, so neither
         // the ` (CC)` marker nor a `modelNames` override leaks into the report
         // (issue #121) — the analytics names stay stable while the picker label

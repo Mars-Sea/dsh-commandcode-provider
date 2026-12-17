@@ -7,7 +7,7 @@ import SessionStore from '@deepseek-ai/dsh-session-store'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { createCostProjection, createTurnCostProjection, installCostProjection } from '../src/cost-projection.ts'
 import { modelPriceTable } from '../src/model-prices.ts'
-import { COST_TOKEN_KEYS, costGroupKey, zeroCostTokens } from '../src/cost-facts.ts'
+import { COST_TOKEN_KEYS, costGroupKey, pricingKey, zeroCostTokens } from '../src/cost-facts.ts'
 import { buildSessionCostView } from '../src/client/session-cost.ts'
 import type { CommandCodePriceTable } from '../src/usage-wire.ts'
 
@@ -53,6 +53,24 @@ function harness(prices = table) {
   return { unit, send, start, usage, summary, view, state: () => state }
 }
 
+test('会话计费和模型分析都回看本次请求内最后一条有效用量', async () => {
+  const { foldRequests } = await import('../src/analytics.ts')
+  for (const inputs of [[18, 42, -1], [-1]]) {
+    const h = harness()
+    const events = [
+      { type: 'step/start', data: { turn: 1, step: 1 } },
+      { type: 'request/header', data: { header: { config: { provider: 'commandcode', model: 'cheap' } } } },
+      { type: 'assistant/message', data: { turn: 1, step: 1, stream: inputs.map(inputTokens => ({
+        type: 'chunk', chunk: { type: 'usage', usage: { inputTokens, outputTokens: 0 } },
+      })) } },
+    ].map((event, seq) => ({ ...event, time: off, seq }))
+    for (const e of events) h.send(e.type, e.data)
+    const expected = inputs.length === 1 ? undefined : 42
+    assert.equal(foldRequests('test', { events, inheritedEventCount: 0 })[0]?.tokens?.uncachedInputTokens, expected)
+    assert.equal(h.unit.wire.view(h.state()).groups[0]?.tokens.uncachedInputTokens, expected)
+  }
+})
+
 test('a compaction summary is priced and kept out of the harness usage reconciliation', () => {
   const h = harness()
   h.start('expensive'); h.usage(1_000_000)
@@ -83,7 +101,7 @@ test('state persisted before summaryTokens existed still parses', () => {
   const legacy = {
     selection: null, at: null, last: null,
     facts: {
-      pricingKey: unit.stateVersion,
+      pricingKey: pricingKey(table),
       groups: [{ provider: 'commandcode', model: 'expensive', at: off, contextTokens: 1, tokens: { ...zeroCostTokens(), uncachedInputTokens: 1 } }],
     },
   }
@@ -313,4 +331,12 @@ test('free usage does not turn unpriced groups into a confident zero subtotal', 
     h.start('cheap', 3); h.usage(1000, 3)
     assert.ok(h.view()!.total > 0, 'a paid subtotal remains visible')
   }
+})
+
+test('历史用量算法变更让旧检查点失效，但会话仍携带实际价格版本', () => {
+  const cost = createCostProjection(table)
+  const turn = createTurnCostProjection(table)
+  assert.notEqual(cost.stateVersion, pricingKey(table, 'commandCodeCost-v1'))
+  assert.notEqual(turn.stateVersion, pricingKey(table, 'commandCodeTurnCost-v1'))
+  assert.equal(cost.wire.view(cost.init()).pricingKey, pricingKey(table))
 })
