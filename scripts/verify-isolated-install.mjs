@@ -5,6 +5,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parseReleaseChannel, admitsRelease } from './release-channel.ts'
 import { packedEntry } from './npm-pack-json.mjs'
 
 const PNPM_VERSION = '10.34.5'
@@ -32,7 +33,7 @@ const requiredHarnessPeers = Object.keys(manifest.peerDependencies ?? {})
  *
  * 准入范围（`engines.dsh`）是「同通道区间」，会自动放行未来的同通道版本；但隔离安装矩阵
  * 必须逐版本真实装一遍，所以这里的矩阵来源是记录。两个并列分支是 `0.2.2` 的 RC
- * 与 `0.2.3` 的 alpha.2 起，解析见下方 `CHANNEL_BRANCH`。
+ * 与后续通道，解析见 `parseReleaseChannel`。
  * 断言锚点选 `@deepseek-ai/dsh-llm`：它是适配器的宿主底座，任何 fresh generation 都必须
  * 解析到它。`dsh-invariants` 曾承担这个角色，但上游在 0.2.1-alpha.1 删除了整个包
  * （npm 上从未发布该版本），因此插件不再声明它。
@@ -55,55 +56,13 @@ if (declaredPeerRange !== expectedPeerRange) {
   )
 }
 
-/** 一个通道分支：">=<下界预发布> <<同一 major.minor 的下一个 patch>-0"。 */
-const CHANNEL_BRANCH = /^>=(\d+\.\d+\.\d+)-([0-9A-Za-z.-]+) <(\d+\.\d+\.\d+)-0$/
-/** 预发布类型的 semver 优先级：alpha < beta < rc。 */
-const PRERELEASE_ORDER = { alpha: 0, beta: 1, rc: 2 }
-
-/** 一条记录在某个通道内的等级；不属于该通道时返回 undefined。正式版高于任何预发布。 */
-function releaseRank(version, channel) {
-  const dash = version.indexOf('-')
-  const bare = dash === -1 ? version : version.slice(0, dash)
-  if (bare !== channel) return undefined
-  if (dash === -1) return Number.MAX_SAFE_INTEGER
-  const [kind, serial] = version.slice(dash + 1).split('.')
-  const order = PRERELEASE_ORDER[kind]
-  if (order === undefined) throw new Error(`${version} uses an unsupported prerelease kind ${String(kind)}`)
-  return order * 1000 + Number(serial)
-}
-
-// 每条记录须落在某个分支的版本线内，且不早于该分支已验证的下界。
-const branches = declaredEngineRange.split(' || ').map((branch) => {
-  const admitted = CHANNEL_BRANCH.exec(branch)
-  if (admitted === null) {
-    throw new Error(
-      'each engines.dsh range branch must be a same-channel range '
-      + `">=<newest verified prerelease> <next patch>-0", got ${JSON.stringify(branch)} `
-      + `in ${JSON.stringify(declaredEngineRange)}`,
-    )
-  }
-  const [, channel, prerelease] = admitted
-  const lowerRank = releaseRank(`${channel}-${prerelease}`, channel)
-  if (lowerRank === undefined) throw new Error(`branch ${JSON.stringify(branch)} lower bound must be a prerelease`)
-  return { channel, lowerRank }
-})
+const branches = declaredEngineRange.split(' || ').map(parseReleaseChannel)
 if (branches.length < 1 || branches.length > 2) {
   throw new Error(`expected one or two channel branches, got ${branches.length}`)
 }
 for (const version of declaredVersions) {
-  const owners = branches
-    .map((branch) => ({ branch, rank: releaseRank(version, branch.channel) }))
-    .filter((entry) => entry.rank !== undefined)
-  if (owners.length === 0) {
-    throw new Error(
-      `dsh.compatibility.dshReleases lists ${version}, which ${JSON.stringify(declaredEngineRange)} does not admit`,
-    )
-  }
-  if (!owners.some(({ branch, rank }) => rank >= branch.lowerRank)) {
-    throw new Error(
-      `dsh.compatibility.dshReleases lists ${version}, which is older than the verified lower bound `
-      + `of its channel in ${JSON.stringify(declaredEngineRange)}`,
-    )
+  if (!branches.some(branch => admitsRelease(branch, version))) {
+    throw new Error(`dsh.compatibility.dshReleases lists ${version}, which ${declaredEngineRange} does not admit`)
   }
 }
 

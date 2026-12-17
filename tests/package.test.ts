@@ -4,6 +4,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
+import { parseReleaseChannel, admitsRelease } from '../scripts/release-channel.ts'
+
 interface PackageManifest {
   name?: string
   version?: string
@@ -26,36 +28,14 @@ const pkg = JSON.parse(
 /** 一个「裸」语义化版本号：不带任何范围操作符（`dshReleases` 的键必须是它）。 */
 const BARE_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 
-/**
- * 支持范围按版本线声明。每个分支以下界版本起步，上界写成同一 major.minor 的下一个
- * patch 的 `-0` 预发布号。目前并列准入 `0.2.2` 的 RC 与 `0.2.3` 的 alpha.2 及后续版本。
- *
- * 为什么上界必须是 `<X.Y.(Z+1)-0`：按 semver 优先级 `0.2.2-rc.1 < 0.2.2`，所以写成
- * `<0.2.2` 会把下一条线的 RC 放进来；`~0.2.1-rc.2` 更糟（等价于 `>=0.2.1-rc.2 <0.3.0`，
- * 连 0.2.2 与 0.2.3 整段都放行）。`-0` 是唯一能精确排除「下一条线的任何预发布」的写法
- * （node semver 实测）。
- */
-const CHANNEL_BRANCH = /^>=(\d+)\.(\d+)\.(\d+)-([0-9A-Za-z.-]+) <(\d+)\.(\d+)\.(\d+)-0$/
-
-/** 预发布类型的 semver 优先级：alpha < beta < rc。 */
-const PRERELEASE_ORDER: Record<string, number> = { alpha: 0, beta: 1, rc: 2 }
-
-/**
- * 一条记录在某个通道内的「等级」，用于和该通道下界比较；不属于该通道时返回 undefined。
- * 同通道指 major.minor.patch 完全相同（`0.2.1` 与 `0.2.1-rc.2` 同通道）。
- * 无预发布的正式版高于任何预发布，用 MAX_SAFE_INTEGER 表示。
- */
-function releaseRank(version: string, channel: string): number | undefined {
-  const dash = version.indexOf('-')
-  const bare = dash === -1 ? version : version.slice(0, dash)
-  const prerelease = dash === -1 ? undefined : version.slice(dash + 1)
-  if (bare !== channel) return undefined
-  if (prerelease === undefined) return Number.MAX_SAFE_INTEGER
-  const [kind, serial] = prerelease.split('.')
-  const order = PRERELEASE_ORDER[kind ?? '']
-  assert.ok(order !== undefined, `${version} uses an unsupported prerelease kind ${String(kind)}`)
-  return order * 1000 + Number(serial)
-}
+test('版本通道区分预发布次序并拒绝错误的补丁上界', () => {
+  const branch = parseReleaseChannel('>=0.3.0-beta.1 <0.3.1-0')
+  assert.equal(branch.channel, '0.3.0')
+  for (const version of ['0.3.0-beta.1', '0.3.0-rc.2', '0.3.0']) assert.equal(admitsRelease(branch, version), true)
+  for (const version of ['0.3.0-alpha.1001', '0.3.0-beta.0', '0.3.1-alpha.1']) assert.equal(admitsRelease(branch, version), false)
+  assert.throws(() => parseReleaseChannel('>=0.3.0-rc.1 <0.3.2-0'))
+  assert.throws(() => parseReleaseChannel('>=0.3.0-rc.1 <0.4.1-0'))
+})
 
 test('every Harness peer uses the exact verified-release disjunction and dev matches engines.dsh', () => {
   const peers = pkg.peerDependencies ?? {}
@@ -81,26 +61,7 @@ test('every Harness peer uses the exact verified-release disjunction and dev mat
   }
 
   // 每个分支都必须是「>=<该线已验证的预发布> <<同一 major.minor 的下一个 patch>-0」。
-  const branches = engineRange.split(' || ').map((branch) => {
-    const admitted = CHANNEL_BRANCH.exec(branch)
-    assert.ok(
-      admitted,
-      `engine range branch ${JSON.stringify(branch)} must be ">=<verified prerelease> <next patch>-0"`,
-    )
-    const [, major, minor, patch, prerelease, upperMajor, upperMinor, upperPatch] = admitted
-    // 上界是同一个 major.minor 的下一个 patch 的 `-0`。
-    assert.equal(upperMajor, major, `branch ${JSON.stringify(branch)} upper bound must keep the lower bound's major`)
-    assert.equal(upperMinor, minor, `branch ${JSON.stringify(branch)} upper bound must keep the lower bound's minor`)
-    assert.equal(
-      Number(upperPatch),
-      Number(patch) + 1,
-      `branch ${JSON.stringify(branch)} upper bound must be the next patch line's "-0"`,
-    )
-    const channel = `${major}.${minor}.${patch}`
-    const lowerRank = releaseRank(`${channel}-${prerelease}`, channel)
-    assert.ok(lowerRank !== undefined, `branch ${JSON.stringify(branch)} lower bound must be a prerelease`)
-    return { channel, lowerRank }
-  })
+  const branches = engineRange.split(' || ').map(parseReleaseChannel)
   assert.ok(
     branches.length >= 1 && branches.length <= 2,
     'declare at most the current minor and the one whose prereleases are verified',
@@ -110,14 +71,7 @@ test('every Harness peer uses the exact verified-release disjunction and dev mat
   // 每条记录都要落在某个分支的通道内，且不得早于该分支已验证的下界。
   for (const version of declared) {
     assert.match(version, BARE_VERSION, `${version} must be a bare version`)
-    const owners = branches
-      .map((branch) => ({ branch, rank: releaseRank(version, branch.channel) }))
-      .filter((entry): entry is { branch: { channel: string; lowerRank: number }; rank: number } => entry.rank !== undefined)
-    assert.ok(owners.length > 0, `${version} is not in any declared channel of ${JSON.stringify(engineRange)}`)
-    assert.ok(
-      owners.some(({ branch, rank }) => rank >= branch.lowerRank),
-      `${version} is older than the verified lower bound of its channel, so the range cannot admit it`,
-    )
+    assert.ok(branches.some(branch => admitsRelease(branch, version)), `${version} 不属于 ${engineRange}`)
   }
 })
 
