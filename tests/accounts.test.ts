@@ -1218,3 +1218,18 @@ test('在途报告不得缩短更新的周限额冷却，已知期限不能被�
   pool.noteWindowReport(before.key, { exceeded: true, resetAt: reset + 1000 }, before)
   assert.equal((await pool.describeAccounts())[0]?.state?.until, reset)
 })
+
+test('已过期的冷却标记不能挡住后续无 resetAt 的超限报告与探测', async () => {
+  let now = Date.now()
+  const { pool } = makePool({
+    slots: [defaultSlot(), extraSlot(2)],
+    keys: { COMMANDCODE_API_KEY: 'key-1', COMMANDCODE_API_KEY_2: 'key-2' },
+    now: () => now,
+  })
+  pool.noteWindowReport('key-1', { exceeded: true, resetAt: now - 10_000 })
+  assert.equal((await pool.resolveKey())?.key, 'key-1', '已过期的冷却应恢复可用')
+  pool.noteWindowReport('key-1', { exceeded: true, resetAt: 0 })
+  const marked = (await pool.describeAccounts()).find(account => account.key === 'key-1')
+  assert.equal(marked?.state?.kind, 'unknown')
+  assert.equal((await pool.resolveKey())?.key, 'key-2', '无 resetAt 的超限报告应把账号移出可用池')
+})

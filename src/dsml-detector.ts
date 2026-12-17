@@ -13,24 +13,32 @@ export class DsmlDetector {
   private indent = 0
   private atLineStart = false
   private fenced = false
+  /** 仍处于反引号围栏的开行（info string）；CommonMark 规定此行再遇反引号只能是行内代码而非围栏。 */
+  private fencedInfoLine = false
   private closing = false
 
   private clearQuote(): void {
     this.quote = ''
     this.quoteLength = 0
-    this.quotedTag = this.fenced = this.closing = false
+    this.quotedTag = this.fenced = this.fencedInfoLine = this.closing = false
   }
 
   private settleDelimiter(): void {
     if (!this.run) return
     if (this.quote) {
       if (this.delimiter === this.quote) {
+        // 反引号围栏开行内再次出现反引号：不是围栏，而是行首多反引号行内代码（如 ```foo```）。
+        if (this.fenced && this.fencedInfoLine && this.quote === '`') {
+          this.fenced = false
+          this.fencedInfoLine = false
+        }
         // 围栏只能在行首关闭，后面还需确认到行尾都只有空白。
         if (this.fenced) this.closing = this.atLineStart && this.run >= this.quoteLength
         else if (this.run === this.quoteLength) this.clearQuote()
       }
     } else if (this.delimiter === '`' || (this.run >= 3 && this.atLineStart)) {
       this.fenced = this.run >= 3 && this.atLineStart
+      this.fencedInfoLine = this.fenced && this.delimiter === '`'
       this.quote = this.delimiter
       this.quoteLength = this.run
     }
@@ -41,6 +49,7 @@ export class DsmlDetector {
     for (const char of text) {
       if (char !== this.delimiter) this.settleDelimiter()
       const newline = char === '\n' || char === '\r'
+      if (newline && this.fencedInfoLine) this.fencedInfoLine = false
       if (this.closing) {
         if (newline) this.clearQuote()
         else if (char !== ' ' && char !== '\t') this.closing = false

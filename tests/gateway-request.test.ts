@@ -481,3 +481,31 @@ test('编辑器在目录加载期间更换网关，目录和月额度仍取自�
   assert.deepEqual([prior.models[0]?.name, prior.bracket], ['A', 'go'])
   assert.deepEqual([fresh.models[0]?.name, fresh.bracket], ['B', 'pro'])
 })
+
+test('错误响应体读取被取消时正常释放读锁且不产生未处理拒绝', async t => {
+  const unhandled: unknown[] = []
+  const onUnhandled = (reason: unknown) => { unhandled.push(reason) }
+  process.on('unhandledRejection', onUnhandled)
+  t.after(() => process.off('unhandledRejection', onUnhandled))
+  const abort = new AbortController()
+  const started = gate()
+  const body = new ReadableStream<Uint8Array>({
+    pull() {
+      started.enter()
+      return new Promise(() => {})
+    },
+  })
+  const adapter = new CommandCodeAdapter({
+    options: () => connection('https://error-body-abort.invalid'),
+    resolveApiKey: async () => 'synthetic-key',
+    fetchImpl: async () => new Response(body, { status: 500 }),
+  })
+  const running = (async () => {
+    for await (const _ of adapter.stream({ ...request, signal: abort.signal })) { /* 预期因取消中止 */ }
+  })()
+  await started.entered
+  abort.abort(new Error('caller cancelled'))
+  await assert.rejects(running, /caller cancelled/)
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.deepEqual(unhandled, [])
+})

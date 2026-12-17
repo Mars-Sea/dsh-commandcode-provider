@@ -184,9 +184,13 @@ async function readGenerateErrorBody(response: Response, abort: AbortController,
   })
   // 独立约束错误正文；正常长时间生成仍只受流空闲期限控制。
   const timer = setTimeout(() => abort.abort(), Math.min(timeoutMs, 30_000))
+  timer.unref?.()
   try {
     while (bytes < limit) {
-      const read = await Promise.race([reader.read(), stopped])
+      // 超时或取消跳出后，releaseLock 会拒绝挂起的 reader.read()；提前挂接空回调防止未处理拒绝。
+      const pending = reader.read()
+      void pending.catch(() => undefined)
+      const read = await Promise.race([pending, stopped])
       if (read === undefined || read.done) break
       const remaining = limit - bytes
       text += decoder.decode(read.value.subarray(0, remaining), { stream: true })
@@ -201,7 +205,7 @@ async function readGenerateErrorBody(response: Response, abort: AbortController,
     removeAbort()
     // cancel 的底层实现也可能挂起，不能把资源清理变成另一处无限等待。
     void reader.cancel().catch(() => undefined)
-    reader.releaseLock()
+    try { reader.releaseLock() } catch { /* 读锁已释放或流已失效时忽略 */ }
   }
 }
 

@@ -212,6 +212,18 @@ class SettingsDescribeMirror {
     this.store.set({ status: 'idle', view: null, error: null })
   }
 
+  /** 传输重连后作废旧连接在途读取并立即重读，但保留当前视图避免瞬断白屏。 */
+  reconnect(): void {
+    if (this.disposed) return
+    this.binding++
+    this.generation++
+    this.rerun = false
+    this.inFlight = undefined
+    this.retries = 0
+    this.clearRetry()
+    void this.load()
+  }
+
   /** The cheap idempotent entry: kick a first read. */
   ensure(): void {
     void this.load()
@@ -357,6 +369,9 @@ class RemoteSettingsScope<T> implements SettingsScope<T> {
   private unsubscribe: (() => void) | undefined
   /** Revision answered by a superseded write still ahead of the mirror. */
   private pendingRevision: number | undefined
+  /** 重连后允许下一次新视图放行更低版本号，同时在重读失败时维持原视图不白屏。 */
+  private awaitingReconnectView = false
+  private reconnectOriginView: SettingsView | null = null
 
   constructor(
     resolveRemote: SettingsRemoteResolver,
@@ -390,8 +405,19 @@ class RemoteSettingsScope<T> implements SettingsScope<T> {
   reset(): void {
     this.binding++
     this.pendingRevision = undefined
+    this.awaitingReconnectView = false
+    this.reconnectOriginView = null
     this.mirror.reset()
     this.store.set({ status: 'loading', writable: false, mode: 'host', value: undefined, user: undefined, base: undefined, revision: undefined })
+  }
+
+  /** 重连时保留现有页面视图，但解除旧版本号下界并立即从新宿主重读。 */
+  reconnect(): void {
+    this.binding++
+    this.pendingRevision = undefined
+    this.awaitingReconnectView = true
+    this.reconnectOriginView = this.mirror.getSnapshot().view
+    this.mirror.reconnect()
   }
 
   /** Queue one field write (the single-path `set` op form). */
@@ -478,9 +504,14 @@ class RemoteSettingsScope<T> implements SettingsScope<T> {
       this.publish({ status: 'unavailable', writable })
       return
     }
-    if (typeof row.revision === 'number' && row.revision < (this.getSnapshot().revision ?? 0)) return
+    const freshAfterReconnect = this.awaitingReconnectView && mirrored.view !== this.reconnectOriginView
+    if (!freshAfterReconnect && typeof row.revision === 'number' && row.revision < (this.getSnapshot().revision ?? 0)) return
     const decoded = decodeRow(row.value)
     if (decoded === undefined) return
+    if (freshAfterReconnect) {
+      this.awaitingReconnectView = false
+      this.reconnectOriginView = null
+    }
     this.publish({
       status: 'ready',
       writable,
@@ -575,7 +606,7 @@ export function createSettingsScope<T>(
     if (typeof off === 'function') disposers.push(off)
   }
   if (typeof context.on === 'function') {
-    const off = context.on('connection/reset', () => { void mirror.load() })
+    const off = context.on('connection/reset', () => { scope.reconnect() })
     if (typeof off === 'function') disposers.push(off as () => void)
   }
   mirror.ensure()

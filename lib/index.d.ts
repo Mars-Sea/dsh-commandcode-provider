@@ -973,7 +973,7 @@ interface CommandCodeUsageReport {
   blocked?: UsageBlockReason;
 }
 declare function projectSlugFromPath(pathName: string): string;
-declare const COMMAND_CODE_CLI_VERSION = "1.96.1";
+declare const COMMAND_CODE_CLI_VERSION = "1.99.0";
 declare const DEFAULT_API_BASE = "https://api.commandcode.ai";
 /**
  * Head-of-request timeout: how long to wait for the first response byte.

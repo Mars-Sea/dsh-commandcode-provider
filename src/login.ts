@@ -278,6 +278,8 @@ export class CommandCodeLoginFlow {
    */
   private async startAttempt(apiBase: string): Promise<CommandCodeLoginStatus> {
     this.teardown()
+    // 新尝试开始前撤掉上一轮已关闭端口的旧 waiting 状态，避免绑定失败或取消时残留失效 authUrl。
+    if (this.statusValue.state === 'waiting') this.statusValue = { state: 'idle' }
     const attempt = ++this.attemptSeq
     this.attemptAbort = new AbortController()
 
@@ -337,12 +339,12 @@ export class CommandCodeLoginFlow {
    */
   cancel(): void {
     if (this.disposed) return
+    // 正在绑定新端口时必须同步置位 cancelPending，不能因仍处于旧 waiting 状态提前返回而漏标。
+    if (this.starting !== undefined) this.cancelPending = true
     if (this.statusValue.state === 'waiting') {
       this.teardown()
       this.setStatus({ state: 'failed', reason: 'cancelled' })
-      return
     }
-    if (this.starting !== undefined) this.cancelPending = true
   }
 
   /** 结束验证/监听并等待已开始的写入，供账号开通过程安全补偿。 */

@@ -212,5 +212,35 @@ than a sync miss: `subquadratic/subq-savant-1.4` stays in
 still names it while `?view=client` now serves `zdr:true` for the paid row
 and its `:free` twin.
 
+The 2026-12-17 check moves the pinned constant 1.96.1 -> 1.99.0 — six CLI
+releases (1.96.2, 1.96.3, 1.97.0, 1.98.0, 1.98.1, 1.99.0) whose features are
+CLI-side only: queued prompt sending, `/wrapped`, `/design`, self-update,
+Windows ACP and retry fixes. Provider-route literals, the header names this
+adapter sends, and the chat-body field counts are unchanged; the new
+`x-cli-surface-version` header belongs to the CLI's own surfaces. The audit
+fetched all 16 sources (HTTP 200) and, after the reviewed pricing aliases
+`subquadratic/subq-savant-1.4` -> `subq-savant-1.4` and its `:free` twin,
+reported zero errors and zero candidate differences. The live
+`?view=client` catalog is 136 rows (23 hidden; 113 served), and the default
+view is 113 rows.
+
+`gpt-6.3-astra` enters with five efforts, text + image input, `zdr:true`, and
+Provider-and-above availability: 1,050,000 context, $8/$40/$0.4/$10 through
+272K then $16/$60/$0.8/$20, with `MODEL_OUTPUT_TOKEN_LIMITS` adding 128000
+from its vendor row. Four rows go `hidden` and leave every picker-facing
+table — `meta/muse-spark-1.2-contributor`, `meta/muse-spark-1.3-contributor`,
+`meta/muse-ember-1.1:free` and `stealth/tinsel-alpha:free`. The
+`KNOWN_NON_ZDR_MODELS` union loses `subquadratic/subq-savant-1.4` (26 -> 25)
+now that the catalog serves `zdr:true` and the 1.99.0 artifact no longer
+names it. Deals: Crux Alpha gains a `2026-12-22T00:00:00Z` expiry with a 500
+request/day cap; `subquadratic/subq-savant-1.4:free` is extended to
+`2026-12-17T08:00:00Z` with 1,000 requests/day; the Muse Ember and Tinsel
+free entries leave with their rows. The generated output-limit table drops
+the three hidden rows and adds the GPT-6.3 row (97 -> 94); it also drops
+`thinkingmachines/inkling`, which models.dev now lists with seven conflicting
+provider values and no vendor row. The price generator adds
+`deepseek-v4.1-flash-1214`, refreshes several monthly allowances and lowers
+the `deepseek-v4.1-flash-ultrafast` rates to $1.20/$4.80/$0.024.
+
 Ported from pi-commandcode-provider (MIT); originally part of src/adapter.ts
 and split out so upstream syncs stay reviewable.

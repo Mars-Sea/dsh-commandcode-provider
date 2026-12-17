@@ -77,7 +77,15 @@
 // text + image, `["off", "high"]`, `zdr: false`) with no route, header or
 // chat-body change. Live catalog rows for `meta/muse-ember-1.1{,:free}` and
 // the `subquadratic/subq-savant-1.4{,:free}` split land in `./capabilities.ts`.
-export const COMMAND_CODE_CLI_VERSION = '1.96.1'
+//
+// The 2026-12-17 move to 1.99.0 covers six CLI releases (1.96.2 through
+// 1.99.0). They are CLI-only features (queued prompts, `/wrapped`, `/design`,
+// self-update, Windows ACP and retry fixes): every provider-route literal,
+// request-header name used by this adapter and chat-body field count is
+// unchanged. The one new conditional `x-cli-surface-version` header belongs to
+// the CLI's own surfaces and is not sent here. Live catalog rows carry the
+// actual changes; see `./capabilities.ts` and `./model-prices.ts`.
+export const COMMAND_CODE_CLI_VERSION = '1.99.0'
 export const DEFAULT_API_BASE = 'https://api.commandcode.ai'
 
 export const MODELS_TIMEOUT_MS = 10_000

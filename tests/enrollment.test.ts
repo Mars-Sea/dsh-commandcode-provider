@@ -564,3 +564,19 @@ test('取消开通后清理前凭据被替换，保留新值和待核对的记�
   assert.deepEqual(h.calls, ['set'])
   assert.equal(h.value().accountEnrollmentTasks?.[0]?.phase, 'cleanup')
 })
+
+test('凭据写入落盘后返回前抛错：清理流程仍凭摘要回收孤儿凭据', async () => {
+  const h = harness()
+  const origSet = h.deps.set
+  h.deps.set = async (ref, key) => {
+    await origSet(ref, key)
+    throw new Error('simulated write timeout after persist')
+  }
+  h.manager.begin(owner, input())
+  const end = await settled(h)
+  assert.equal(end.phase, 'failed')
+  assert.equal(h.keys.size, 0, '已落盘的孤儿凭据应被自动清理')
+  assert.deepEqual(h.calls, ['set', 'unset'])
+  assert.deepEqual(h.value().accountEnrollmentTasks, [])
+  assert.deepEqual(h.value().accounts, [])
+})

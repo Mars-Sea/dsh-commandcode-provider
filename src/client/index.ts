@@ -180,6 +180,8 @@ function applyClientSurfaces(
     const mounted = (settingsCtx.remote as unknown as {
       settings: SettingsRemoteNamespace
     }).settings
+    // 新命名空间先于旧清理到达时主动重置，避免旧宿主高版本号锁死新文档。
+    if (settingsNamespace !== undefined && settingsNamespace !== mounted) scope.reset()
     settingsNamespace = mounted
     // The first read raced this inject and answered "not mounted"; re-read now
     // that the namespace is here (and again whenever it re-mounts).

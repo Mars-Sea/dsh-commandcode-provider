@@ -4,6 +4,25 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.21.2] - 2026-12-17
+
+### Added
+
+- **DeepSeek Harness `0.3.0-rc.3` support.** `0.3.0-rc.3` is recorded in `dsh.compatibility.dshReleases` and in every `@deepseek-ai/dsh-*` peer's exact-version disjunction. Development dependencies and the lockfile move to the rc.3 host packages, with the vendored `@deepseek-ai/cordis` at 4.2.1 and `@deepseek-ai/schemastery` at 3.20.1 (the existing `~4.2.0` / `~3.20.0` peer ranges already admit them). The rc.2 -> rc.3 delta changed 713 paths / 469 package manifests: the 17 host packages the plugin imports changed only their version fields, while source changes sit in CUA, user questions, working-directory context and related chat defaults. The 9-version engine-load and isolated-install matrices pass on every declared release.
+- **Command Code `1.99.0` and the 2026-12-17 catalog sync.** Six CLI releases join the pinned constant (1.96.2 through 1.99.0); their new features are CLI-side only and provider-route literals, the request-header names this adapter sends and the chat-body field counts are unchanged (the new conditional `x-cli-surface-version` is not sent here). The catalog's default view is 113 rows, `?view=client` 136 rows (23 hidden). Add `gpt-6.3-astra` (Provider and above, 1,050,000 context, text + image, five effort levels, `zdr:true`, $8/$40/$0.4/$10 through 272K then $16/$60/$0.8/$20, 128K output ceiling). Retire four hidden rows from every picker-facing table: `meta/muse-spark-1.2-contributor`, `meta/muse-spark-1.3-contributor`, `meta/muse-ember-1.1:free` and `stealth/tinsel-alpha:free`. `KNOWN_NON_ZDR_MODELS` loses `subquadratic/subq-savant-1.4` where both sources now agree on coverage (26 -> 25). Crux Alpha's FREE deal gains a `2026-12-22T00:00:00Z` expiry (500 requests/day), the SubQ Savant `:free` promo is extended to `2026-12-17T08:00:00Z` (1,000 requests/day), and the Muse Ember / Tinsel deals leave with their rows. `MODEL_OUTPUT_TOKEN_LIMITS` is 94 rows: the three hidden rows leave, `gpt-6.3-astra` adds 128000, and `thinkingmachines/inkling` leaves because models.dev now reports seven conflicting provider values. The pricing generator adds `deepseek-v4.1-flash-1214`, refreshes several monthly allowance brackets, and lowers `deepseek-v4.1-flash-ultrafast`'s rates to $1.20/$4.80/$0.024.
+- **Maintenance checks in CI.** `test:maintenance` now runs the upstream extraction tests, the model snapshot check and the version-collection test suite before the build.
+
+### Changed
+
+- **Adapter decomposition and stricter lifecycle isolation.** `adapter.ts` is split into focused modules for request encoding, gateway fallback, stream events, account reads, history cost and model analysis. Account reports, login callbacks and settings receipts are validated against the full gateway (reverse-proxy path included) and the credential ref, so a stale response cannot overwrite newer state. Gateway URLs drop a trailing slash, keep proxy paths and reject embedded credentials; the `/alpha` fallback is isolated per full `apiBase`.
+- **Settings page reorganized into four groups:** Accounts, Model display, Context, and Advanced. Web settings no longer show gateway URL, connection/stream timeouts or transport retry counts; those values remain in `$DSH_HOME/settings.yaml` and apply to new requests after saving. History reasoning replay follows each protocol (CLI `reasoning` blocks, OpenAI `reasoning_content`, Messages signed or raw encrypted thinking blocks only).
+
+### Fixed
+
+- **Account and settings races.** An expired cooldown no longer blocks a later 429 report or probe. Concurrent credential writes and fact refreshes keep the newest facts without a false failure or an interrupted cleanup. Reconnecting the settings transport preserves the current view while it re-reads the new host, and a lower host revision is accepted without leaving the page stuck or blank.
+- **Login and enrollment lifecycle.** A login pins its gateway and credential ref; switching either or removing the target aborts that attempt. Cancelling while a new port is being bound now takes effect immediately. If a credential write succeeds before the call throws, enrollment cleanup still has the digest needed to remove the orphaned credential.
+- **Streaming and DSML detection.** Reasoning-only text is no longer rejected for DSML markers when the request declares no tools, and independent thinking blocks reset the detector. A corrupt stream fails the response instead of assembling an incomplete tool call; cancelling an error-body read releases its lock without an unhandled rejection.
+
 ## [0.21.1] - 2026-12-15
 
 ### Fixed

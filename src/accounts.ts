@@ -551,7 +551,8 @@ export class CommandCodeAccountPool {
     const state = this.health?.states.get(credentialId(apiKey))
     // 并发拒绝或其他探测替换了状态时，在途报告只用于展示，不能改写新事实。
     if (state?.kind === 'disabled' || (started && started.state !== state)) return
-    if (state?.kind === 'cooldown' && state.until >= verdict.resetAt) return
+    // 已过期的 cooldown 视为可重新标记，不能挡住后续无 resetAt 的超限报告。
+    if (state?.kind === 'cooldown' && state.until > this.now() && state.until >= verdict.resetAt) return
     this.stampWindowMark({ key: apiKey, state }, verdict)
   }
 
@@ -731,7 +732,7 @@ export class CommandCodeAccountPool {
         reason: account.state?.reason ?? 'usage window exhausted (429)',
         until: probe.resetAt,
       })
-    } else if (account.state?.kind !== 'cooldown') {
+    } else if (!(account.state?.kind === 'cooldown' && account.state.until > this.now())) {
       this.healthForWrite().states.set(credentialId(account.key), {
         kind: 'unknown',
         cause: 'window',

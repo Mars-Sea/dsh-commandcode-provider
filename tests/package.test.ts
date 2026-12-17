@@ -93,10 +93,11 @@ test('per-release DSH compatibility lists only verified releases', () => {
 
 test('DSH compatibility records every verified release of the admitted channel range', () => {
   // 两份引擎矩阵使用这些已验证版本。2026-12-11 用 0.3.0-alpha.1 换掉了 0.2.3 的 alpha 线：0.2.3 仍属 alpha，0.2.2-rc.5 才是 latest。
+  // 2026-12-17 补入 0.3.0-rc.3：引擎加载矩阵实跑通过后，才登记为 compatible。
   const declared = Object.keys(pkg.dsh?.compatibility?.dshReleases ?? {})
   assert.deepEqual(
     [...declared].sort(),
-    ['0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0-rc.2'],
+    ['0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3'],
   )
 })
 

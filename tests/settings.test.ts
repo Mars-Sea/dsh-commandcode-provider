@@ -2230,3 +2230,76 @@ test('密钥草稿从开始编辑就绑定原凭据引用，换目标后必须�
   assert.ok(api.store.has('NEW'))
   controller.dispose()
 })
+
+test('写凭据与移除账号清理期间收到并发凭据推送刷新，不误报刷新失败也不中断清理', async () => {
+  const scope = makeScope({
+    value: { accounts: [{ apiKeyEnv: 'EXTRA_REF', label: '副账号' }] },
+    user: { accounts: [{ apiKeyEnv: 'EXTRA_REF', label: '副账号' }] },
+  })
+  const api = makeApi({ store: new Map([['EXTRA_REF', 'secret-extra']]) })
+  const { controller } = makeController({ scope, api })
+  await flush()
+
+  // 模拟 set / unset 后 Host 推送 credentials/record-updated 触发并发 refreshCredentials()。
+  const origSet = api.credentials.set
+  const origUnset = api.credentials.unset
+  const origDescribe = api.credentials.describe
+  const secondRefreshGate = writeGate()
+  let injectConcurrentPush = false
+  let describeSeq = 0
+
+  api.credentials.set = async (ref, value) => {
+    const res = await origSet(ref, value)
+    if (injectConcurrentPush) void controller.refreshCredentials()
+    return res
+  }
+  api.credentials.unset = async ref => {
+    const res = await origUnset(ref)
+    if (injectConcurrentPush) void controller.refreshCredentials()
+    return res
+  }
+  api.credentials.describe = async refs => {
+    const seq = ++describeSeq
+    const res = await origDescribe(refs)
+    if (injectConcurrentPush && seq === 2) {
+      // 让写后刷新（seq=2）稍晚于推送刷新（seq=3）返回，验证两路交错都不误报失败。
+      secondRefreshGate.markStarted()
+      await secondRefreshGate.gate
+    }
+    return res
+  }
+
+  // 1) 写默认密钥时与推送刷新交错
+  injectConcurrentPush = true
+  describeSeq = 0
+  const setPromise = controller.setAccountKey('default', 'synthetic-default')
+  await secondRefreshGate.started
+  secondRefreshGate.release()
+  assert.equal(await setPromise, true)
+  assert.equal(controller.state().accountResult?.refreshFailed, false)
+  assert.equal(controller.state().credentialRefreshFailed, false)
+  assert.equal(controller.state().apiKeyConfigured, true)
+
+  // 2) 移除副账号清理旧凭据时与推送刷新交错
+  describeSeq = 0
+  const removeGate = writeGate()
+  api.credentials.describe = async refs => {
+    const seq = ++describeSeq
+    const res = await origDescribe(refs)
+    if (seq === 1) {
+      // 在 cleanRemoved 的首次 refreshCredentials 期间插入一次推送刷新
+      void controller.refreshCredentials()
+      removeGate.markStarted()
+      await removeGate.gate
+    }
+    return res
+  }
+  const removePromise = controller.removeAccount('EXTRA_REF')
+  await removeGate.started
+  removeGate.release()
+  assert.equal(await removePromise, true)
+  assert.equal(api.store.has('EXTRA_REF'), false, '并发推送刷新不得中断旧凭据清理')
+  assert.equal(controller.state().accountResult?.refreshFailed, false)
+  assert.equal(controller.state().accountResult?.issue, undefined)
+  controller.dispose()
+})

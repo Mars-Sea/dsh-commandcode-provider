@@ -749,3 +749,38 @@ test('存储确认时网关已改变，明确提示原写入和重新登录', as
   assert.equal(result.state, 'failed')
   assert.match(result.message ?? '', /已写入.*重新登录/)
 })
+
+test('验证期间重入 begin() 正在绑定端口时调用 cancel() 必须立即取消且不泄露新端口', async () => {
+  let releaseWhoami!: () => void
+  const gate = new Promise<void>(resolve => { releaseWhoami = resolve })
+  const flow = new CommandCodeLoginFlow({
+    storeKey: async () => {},
+    fetchImpl: (async (input: RequestInfo | URL) => {
+      if (String(input).includes('/v1/whoami')) {
+        await gate
+        return { status: 200, ok: true, json: async () => ({ user: { id: 'u1' } }) } as Response
+      }
+      return { status: 200, ok: true, json: async () => ({}) } as Response
+    }) as typeof fetch,
+  })
+  try {
+    const first = await flow.begin()
+    const { callbackUrl, state } = parseAuthUrl(first.authUrl ?? '')
+    await fetch(callbackUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(credentials(state)),
+    })
+    assert.equal(flow.status().state, 'waiting')
+    // 上一轮正在校验（server 已关闭，state 仍为 waiting），重入 begin() 启动新一轮绑定。
+    const second = flow.begin()
+    flow.cancel()
+    const outcome = await second
+    assert.equal(outcome.state, 'failed')
+    assert.equal(outcome.reason, 'cancelled')
+    assert.equal(flow.status().state, 'failed')
+    releaseWhoami()
+  } finally {
+    flow.dispose()
+  }
+})

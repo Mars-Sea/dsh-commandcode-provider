@@ -68,16 +68,17 @@ test('推理中的代码引用和真实泄漏不受分片位置影响', async ()
     for await (const _ of settleStreamResponse(response, {
       protocol: 'openai', signal: undefined, maxTokens: 2048, apiBase: 'https://test.invalid',
       streamIdleTimeoutMs: 1000, responseMetadata: { protocol: 'openai', headers: {} },
-      trace: makeTrace().trace, timing: makeTiming(), cleanup() {},
+      hasTools: true, trace: makeTrace().trace, timing: makeTiming(), cleanup() {},
     })) { /* 必须完成结算。 */ }
   }
   const raw = TAG_OPEN('invoke')
   for (const quoted of ['`' + raw + '`', '```xml\n' + raw + '\n```', '~~~\n' + raw + '\n~~~',
-    '```js\nconst ticks = "```";\nconst doc = "' + raw + '";\n  ```  \n', TAG_OPEN('invoked')]) {
+    '```js\nconst ticks = "```";\nconst doc = "' + raw + '";\n  ```  \n', '```' + raw + '```', TAG_OPEN('invoked')]) {
     for (let i = 1; i < quoted.length; i++) await run([quoted.slice(0, i), quoted.slice(i)])
     await run([...quoted])
   }
-  for (const bare of [raw, '</｜DSML｜parameter>', '```\n' + raw, '~~~\n' + raw + '\n~~~ nope', '```\n' + raw + '\n    ```']) {
+  for (const bare of [raw, '</｜DSML｜parameter>', '```\n' + raw, '~~~\n' + raw + '\n~~~ nope', '```\n' + raw + '\n    ```',
+    '```foo``` ' + raw + '\n```\n']) {
     for (let i = 1; i < bare.length; i++) await assert.rejects(run([bare.slice(0, i), bare.slice(i)]), /DSML/i)
   }
 })
@@ -111,6 +112,7 @@ test('openai: a DSML leak in reasoning rejects the turn even though the answer t
       maxTokens: 131_072,
       apiBase: 'https://api.commandcode.ai',
       streamIdleTimeoutMs: 30_000,
+      hasTools: true,
       responseMetadata: { protocol: 'openai', headers: {} },
       trace,
       timing: makeTiming(),
@@ -152,6 +154,7 @@ test('openai: reasoning DSML aborts early instead of burning the whole output bu
       maxTokens: 131_072,
       apiBase: 'https://api.commandcode.ai',
       streamIdleTimeoutMs: 30_000,
+      hasTools: true,
       responseMetadata: { protocol: 'openai', headers: {} },
       trace,
       timing: makeTiming(),
@@ -166,5 +169,61 @@ test('openai: reasoning DSML aborts early instead of burning the whole output bu
   })
   assert.equal(streamCancelled, true, 'must cancel the upstream reader to stop billing')
   assert.ok(chunksProduced < 20, `should abort early, produced ${chunksProduced} chunks`)
+})
+
+test('未声明工具的纯对话在思考块中讨论 DSML 标记时不会误触发拒绝', async () => {
+  const response = streamOf([
+    openaiReasoning('分析模型行为：' + fakeInvoke()),
+    openaiText('这是纯文本解释。'),
+    openaiFinish(),
+  ])
+  const types: string[] = []
+  for await (const chunk of settleStreamResponse(response, {
+    protocol: 'openai',
+    signal: undefined,
+    maxTokens: 4096,
+    apiBase: 'https://api.commandcode.ai',
+    streamIdleTimeoutMs: 30_000,
+    hasTools: false,
+    responseMetadata: { protocol: 'openai', headers: {} },
+    trace: makeTrace().trace,
+    timing: makeTiming(),
+    cleanup() {},
+  })) {
+    types.push(chunk.type)
+  }
+  assert.equal(types.includes('finish'), true)
+})
+
+test('messages: 跨独立思考块各自重置 DSML 检测状态，前块未闭合反引号不能掩盖后块泄漏', async () => {
+  const sse = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`
+  const response = streamOf([
+    sse('message_start', { type: 'message_start', message: { id: 'm1', usage: { input_tokens: 10, output_tokens: 1 } } }),
+    sse('content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } }),
+    sse('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: '```\n普通备注未闭合' } }),
+    sse('content_block_stop', { type: 'content_block_stop', index: 0 }),
+    sse('content_block_start', { type: 'content_block_start', index: 1, content_block: { type: 'thinking', thinking: '' } }),
+    sse('content_block_delta', { type: 'content_block_delta', index: 1, delta: { type: 'thinking_delta', thinking: fakeInvoke() + '\n```\n' } }),
+    sse('content_block_stop', { type: 'content_block_stop', index: 1 }),
+    sse('content_block_start', { type: 'content_block_start', index: 2, content_block: { type: 'text', text: '' } }),
+    sse('content_block_delta', { type: 'content_block_delta', index: 2, delta: { type: 'text_delta', text: 'done' } }),
+    sse('content_block_stop', { type: 'content_block_stop', index: 2 }),
+    sse('message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 10 } }),
+    sse('message_stop', { type: 'message_stop' }),
+  ])
+  await assert.rejects(async () => {
+    for await (const _ of settleStreamResponse(response, {
+      protocol: 'messages',
+      signal: undefined,
+      maxTokens: 4096,
+      apiBase: 'https://api.commandcode.ai',
+      streamIdleTimeoutMs: 30_000,
+      hasTools: true,
+      responseMetadata: { protocol: 'messages', headers: {} },
+      trace: makeTrace().trace,
+      timing: makeTiming(),
+      cleanup() {},
+    })) { /* 预期在第二块思考块内即抛出 */ }
+  }, /DSML/i)
 })
 

@@ -92,7 +92,7 @@ async function* readResponse(response: Response, context: StreamResponseContext)
   let usageEmitted = false
   let sawToolCall = false
   let assistantText = ''
-  const reasoningDsml = new DsmlDetector()
+  let reasoningDsml = new DsmlDetector()
   let reasoningChars = 0
   let endRecorded = false
   let protocolStopped = false
@@ -130,7 +130,7 @@ async function* readResponse(response: Response, context: StreamResponseContext)
       // the hallucination this check exists to stop.
       if (chunk.type === 'reasoning-delta') {
         reasoningChars += chunk.text.length
-        if (reasoningDsml.push(chunk.text)) {
+        if (hasTools && reasoningDsml.push(chunk.text)) {
           trace.record('dsml-in-reasoning', {
             reasoningChars,
             chunks: input.chunkCount,
@@ -139,6 +139,18 @@ async function* readResponse(response: Response, context: StreamResponseContext)
           })
           throw dsmlToolLeakError('reasoning')
         }
+      } else if (chunk.type === 'block-end' && chunk.block.type === 'reasoning') {
+        // 独立的思考块各自结算并重置检测器，避免前一块未闭合反引号影响后续思考块。
+        if (hasTools && reasoningDsml.finish()) {
+          trace.record('dsml-in-reasoning', {
+            reasoningChars,
+            chunks: input.chunkCount,
+            bytes: input.totalBytes,
+            totalMs: Date.now() - input.streamStartedAt,
+          })
+          throw dsmlToolLeakError('reasoning')
+        }
+        reasoningDsml = new DsmlDetector()
       }
       if (chunk.type === 'reasoning-delta' && !asm.sawContent) {
         const stall = reasoningStall.push(chunk.text)
@@ -209,7 +221,7 @@ async function* readResponse(response: Response, context: StreamResponseContext)
       // The reasoning branch is mostly a backstop: a leaked invocation there
       // usually trips the streaming check above long before finish.
       const leakedInText = hasTools && !sawToolCall && containsLeakedDsmlToolCall(assistantText)
-      const leakedInReasoning = reasoningDsml.finish()
+      const leakedInReasoning = hasTools && reasoningDsml.finish()
       const leakedDsml = asm.sawContent && (leakedInText || leakedInReasoning)
       const failure = asm.sawContent
         ? leakedDsml

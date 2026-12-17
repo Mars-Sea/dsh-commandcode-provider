@@ -271,9 +271,10 @@ export class AccountEnrollmentManager {
       throw new Error(LOGIN_TARGET_CHANGED)
     }
     task.state = { ...task.state, phase: 'writing', messageKey: 'enrollmentWriting' }
-    await this.deps.set(task.state.ref, key)
+    // 先登记写入意图与摘要：即使 deps.set 落盘后因超时/异常抛错，cleanup 也能凭 writtenDigest 安全补偿删除。
     task.writeStarted = true
     task.writtenDigest = createHash('sha256').update(key).digest('hex')
+    await this.deps.set(task.state.ref, key)
     if (!(await this.deps.describe(task.state.ref)).configured) throw new Error('凭据写入未确认')
   }
   private async cleanup(task: Task): Promise<void> {

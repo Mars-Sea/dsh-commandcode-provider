@@ -574,3 +574,45 @@ test('先看到新版本后返回的旧保存回执不能倒退凭据引用', as
   assert.equal(scope.getSnapshot().value?.apiKeyEnv, 'NEW')
   await scope.dispose()
 })
+
+test('reset() 清除旧高版本号基线后，新挂载宿主可从低版本号正常加载', async () => {
+  const fake = fakeContext()
+  fake.answerDescribe({ writable: true, namespaces: [row({ revision: 10, value: { apiBase: 'https://old.example' } })] })
+  const scope = createSettingsScope<Record<string, unknown>>(fake.context, 'llm-commandcode', fake.resolveRemote)
+  await flush()
+  assert.equal(scope.getSnapshot().revision, 10)
+  scope.reset()
+  assert.equal(scope.getSnapshot().status, 'loading')
+  assert.equal(scope.getSnapshot().revision, undefined)
+  fake.answerDescribe({ writable: true, namespaces: [row({ revision: 1, value: { apiBase: 'https://new.example' } })] })
+  scope.refresh()
+  await flush()
+  assert.equal(scope.getSnapshot().status, 'ready')
+  assert.equal(scope.getSnapshot().revision, 1)
+  assert.equal(scope.getSnapshot().value?.apiBase, 'https://new.example')
+  await scope.dispose()
+})
+
+test('connection/reset 重连到低版本号新宿主时可正常更新，且中途失败不白屏不误消费重置标记', async () => {
+  const fake = fakeContext()
+  fake.answerDescribe({ writable: true, namespaces: [row({ revision: 10, value: { apiBase: 'https://old.example' } })] })
+  const scope = createSettingsScope<Record<string, unknown>>(fake.context, 'llm-commandcode', fake.resolveRemote)
+  await flush()
+  assert.equal(scope.getSnapshot().revision, 10)
+
+  // 重连后首次 describe 瞬断失败：保持原视图不白屏。
+  fake.answerDescribe({ error: 'temporary blip' })
+  fake.fireConnectionReset()
+  await flush()
+  assert.equal(scope.getSnapshot().status, 'ready')
+  assert.equal(scope.getSnapshot().value?.apiBase, 'https://old.example')
+
+  // 随后新宿主恢复并从更低版本号 revision=1 返回：不能被旧 revision=10 锁死。
+  fake.answerDescribe({ writable: true, namespaces: [row({ revision: 1, value: { apiBase: 'https://restarted.example' } })] })
+  fake.fireDocumentUpdated()
+  await flush()
+  assert.equal(scope.getSnapshot().status, 'ready')
+  assert.equal(scope.getSnapshot().revision, 1)
+  assert.equal(scope.getSnapshot().value?.apiBase, 'https://restarted.example')
+  await scope.dispose()
+})
