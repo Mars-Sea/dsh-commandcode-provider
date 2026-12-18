@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { CommandCodeProtocol } from './stream-response.ts'
 import { MAX_TIMEOUT_SECONDS } from './timeout-limits.ts'
 import { LlmError, errorChain, attributionHeaders } from '@deepseek-ai/dsh-llm'
@@ -11,6 +11,38 @@ import type { RequestTiming } from './request-timing.ts'
 import { zdrModeFor } from './zdr.ts'
 import { IDENTITY_ENCODING_HEADER } from './response-encoding.ts'
 import { COMMAND_CODE_CLI_VERSION } from './connection-defaults.ts'
+
+/**
+ * Command Code Provider API 要求的会话头名称。
+ *
+ * 职责：把同一对话的多轮请求稳定绑定到同一个会话标识，供服务端路由、缓存与
+ * 配额统计使用；2026-12-23 00:00 UTC 起，GOAT / Pro / Max 套餐发往
+ * `/provider/v1/chat/completions`、`/provider/v1/responses`、`/provider/v1/messages`
+ * 的请求若缺少会话标识，将直接返回 HTTP 400 `session_id_required`。
+ */
+export const PROVIDER_SESSION_HEADER = 'CommandCode-Session-Id'
+
+// 规范要求：最多 256 个可打印 ASCII 字符（0x20–0x7E）。首尾收紧为可见字符
+// （0x21–0x7E），防止 HTTP 传输层对首尾空白做 OWS 裁剪后造成不同输入碰撞。
+const PRINTABLE_ASCII_SESSION_ID = /^[\x21-\x7e](?:[\x20-\x7e]{0,254}[\x21-\x7e])?$/
+
+/**
+ * 将宿主的 `GenerateOptions.sessionId` 规范化为 Provider API 可接受的会话头值。
+ *
+ * 数据来源：DSH 主会话、子代理、标题生成、上下文压缩与自动风控均传入稳定的
+ * `options.sessionId`；少数一次性辅助调用（如 Timeline 报告或独立探针脚本）
+ * 可能省略该字段。
+ *
+ * - 合法的 1..256 字符可打印 ASCII（首尾无空白）原样透传；
+ * - 超长或含控制字符 / 非 ASCII / 首尾空白的值退化为确定性 SHA-256 摘要，既保证
+ *   同会话多轮一致，又避免 Fetch 构造非法 Header 抛错或被网关拒收；
+ * - 缺失或全空白时生成一次临时 UUID，由调用层在同一次 `stream()` 的重试与换号间复用。
+ */
+export function providerSessionId(sessionId: string | undefined): string {
+  if (sessionId === undefined || sessionId.trim() === '') return randomUUID()
+  if (PRINTABLE_ASCII_SESSION_ID.test(sessionId)) return sessionId
+  return `sha256-${createHash('sha256').update(sessionId).digest('hex')}`
+}
 
 /**
  * The advice floor for a Provider-API timeout: doubling a 60 s budget is still
@@ -160,6 +192,8 @@ function protocolEndpoint(protocol: CommandCodeProtocol, apiBase: string): strin
 export interface GenerateConnectDeps {
   options: GenerateOptions
   connection: CommandCodeConnectionOptions
+  /** 本次调用解析好的 Provider API 会话标识；单次 `stream()` 内的重试与换号复用同一值。 */
+  sessionId: string
   fetchImpl: typeof fetch
   timing: RequestTiming
   headerTimeouts: HeaderTimeoutHistory
@@ -290,9 +324,12 @@ export async function connectGenerate(
     : {
         ...sharedHeaders,
         Accept: 'text/event-stream',
+        [PROVIDER_SESSION_HEADER]: deps.sessionId,
         // Deliberately no x-command-code-version / x-cli-environment on either
         // documented Provider API surface: those identify the CLI transport,
-        // not a public API client. ZDR is the one business header both share.
+        // not a public API client. ZDR is shared by both surfaces, while
+        // CommandCode-Session-Id is the Provider API's conversation header
+        // (the CLI route carries threadId in its JSON body instead).
       }
   // 请求体由调用层缓存，同协议换账号只替换请求头，不重复序列化历史。
   const finishHeaders = deps.timing.attempt(protocol, Buffer.byteLength(serializedBody))

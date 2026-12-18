@@ -27,7 +27,7 @@ import { hasImageContent, blockText, messagesCarryImages } from './message-codec
 import { titleEffortIntent, buildCliBody, buildMessagesBody, buildOpenAIBody, assignMaxTokens } from './request-body.ts'
 import type { CommandCodeUsageReport } from './usage-types.ts'
 import { windowVerdict, parseWindowLimit } from './usage-parser.ts'
-import { type GenerateConnectDeps, connectGenerate, HeaderTimeoutHistory } from './generate-connection.ts'
+import { type GenerateConnectDeps, connectGenerate, HeaderTimeoutHistory, providerSessionId } from './generate-connection.ts'
 export { headersTimeoutAdvice, projectSlugFromPath } from './generate-connection.ts'
 export type { SurfaceImagePolicy } from './request-images.ts'
 export type { CommandCodeConnectionOptions, ResolveAttachments, SessionTitleEffort } from './request-options.ts'
@@ -1362,8 +1362,9 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
     const tried = new Set<string>()
     let attemptNumber = 0
     let responseMetadata: ResponseMetadata = { protocol, headers: {} }
+    const resolvedProviderSessionId = providerSessionId(options.sessionId)
     const connectDeps: GenerateConnectDeps = {
-      options, connection, fetchImpl: this.fetchImpl, timing, headerTimeouts: this.headerTimeouts,
+      options, connection, sessionId: resolvedProviderSessionId, fetchImpl: this.fetchImpl, timing, headerTimeouts: this.headerTimeouts,
       onResponse: (response, endpoint) => {
         responseMetadata = { protocol, headers: responseIdentifiers(response.headers) }
         const traceEffort = protocol === 'messages' ? recordOrEmpty(body.output_config).effort

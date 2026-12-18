@@ -1,10 +1,11 @@
 import { test } from 'node:test'
-import { makeAdapter, collect, userMessage, messageId, OPENAI_OPTIONS, toolMessage, settlementFrames, okStream } from './adapter-fixtures.ts'
+import { makeAdapter, collect, userMessage, messageId, OPENAI_OPTIONS, toolMessage, settlementFrames, okStream, messagesStream } from './adapter-fixtures.ts'
 import assert from 'node:assert/strict'
 import { type GenerateOptions, type Message, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { resetApiRoutePrefix, usingLegacyApiRoutes } from '../src/api-routes.ts'
 import { DEFAULT_API_BASE, DEFAULT_REQUEST_TIMEOUT_MS, DEFAULT_STREAM_IDLE_TIMEOUT_MS, COMMAND_CODE_CLI_VERSION } from '../src/adapter.ts'
 import { supportsZeroDataRetention } from '../src/capabilities.ts'
+import { PROVIDER_SESSION_HEADER, providerSessionId } from '../src/generate-connection.ts'
 
 test('stream() sends the harness conversation in Command Code wire format', async () => {
   let capturedBody: Record<string, unknown> | undefined
@@ -805,4 +806,95 @@ test('the ZDR 422 message distinguishes an exception model from a ZDR refusal (i
   const off = await refusalMessage(false)
   assert.match(off, /zero data retention was not enabled/i)
   assert.doesNotMatch(off, /zero data retention is enforced/i)
+})
+
+test('Provider API transports send CommandCode-Session-Id per conversation while CLI omits the header', async () => {
+  const cases = [
+    { protocol: 'openai' as const, model: ZDR_COVERED_MODEL, path: '/provider/v1/chat/completions', reply: () => okStream('openai') },
+    { protocol: 'messages' as const, model: 'claude-opus-4-6', path: '/provider/v1/messages', reply: () => messagesStream('ok') },
+  ]
+  for (const item of cases) {
+    const sent: Array<{ path: string; sessionId: string | null }> = []
+    const adapter = makeAdapter({
+      options: () => ({ ...OPENAI_OPTIONS(), protocol: item.protocol }),
+      fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input))
+        if (init?.method === 'POST') {
+          sent.push({ path: url.pathname, sessionId: new Headers(init.headers).get(PROVIDER_SESSION_HEADER) })
+        }
+        return item.reply()
+      }) as unknown as typeof fetch,
+    })
+    const firstSession = 'session-123e4567-e89b-42d3-a456-426614174000' as NonNullable<GenerateOptions['sessionId']>
+    const secondSession = 'session-123e4567-e89b-42d3-a456-426614174001' as NonNullable<GenerateOptions['sessionId']>
+
+    await collect(adapter.stream({ provider: 'commandcode', model: item.model, sessionId: firstSession, messages: [userMessage('turn 1')] }))
+    await collect(adapter.stream({ provider: 'commandcode', model: item.model, sessionId: firstSession, messages: [userMessage('turn 2')] }))
+    await collect(adapter.stream({ provider: 'commandcode', model: item.model, sessionId: secondSession, messages: [userMessage('new chat')] }))
+
+    assert.equal(sent.length, 3)
+    assert.equal(sent[0]!.path, item.path)
+    assert.equal(sent[0]!.sessionId, firstSession)
+    assert.equal(sent[1]!.sessionId, firstSession)
+    assert.equal(sent[2]!.sessionId, secondSession)
+  }
+
+  // CLI 通道通过请求体 threadId 标识会话，不混入 Provider API 会话头。
+  const cliHeaders = await postedHeaders('cli', {})
+  assert.equal(new Headers(cliHeaders).get(PROVIDER_SESSION_HEADER), null)
+})
+
+test('Provider API synthesizes a UUID CommandCode-Session-Id when omitted and reuses it across retries within one call', async () => {
+  const seen: string[] = []
+  let calls = 0
+  const adapter = makeAdapter({
+    options: OPENAI_OPTIONS,
+    resolveApiKey: async () => 'key-1',
+    rotateApiKey: async () => 'key-2',
+    fetchImpl: (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method !== 'POST') return okStream('openai')
+      const header = new Headers(init.headers).get(PROVIDER_SESSION_HEADER)
+      assert.ok(header !== null)
+      seen.push(header)
+      calls++
+      if (calls === 1) return new Response(JSON.stringify({ error: { code: 'rate_limited', message: 'busy' } }), { status: 429 })
+      return okStream('openai')
+    }) as unknown as typeof fetch,
+  })
+
+  // 第一次调用缺省 sessionId 且触发 429 换号重试：两次尝试必须复用同一个兜底 UUID。
+  await collect(adapter.stream({ provider: 'commandcode', model: ZDR_COVERED_MODEL, messages: [userMessage('one-shot 1')] }))
+  // 第二次独立一次性调用必须生成新的 UUID，不能与上一次串会话。
+  await collect(adapter.stream({ provider: 'commandcode', model: ZDR_COVERED_MODEL, messages: [userMessage('one-shot 2')] }))
+
+  const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+  assert.equal(seen.length, 3)
+  assert.match(seen[0]!, uuidPattern)
+  assert.equal(seen[0], seen[1], 'account rotation inside one stream() call reuses the fallback session ID')
+  assert.match(seen[2]!, uuidPattern)
+  assert.notEqual(seen[0], seen[2], 'distinct sessionless calls must not share one fallback session ID')
+})
+
+test('providerSessionId() enforces printable ASCII <= 256 chars and hashes invalid values deterministically', () => {
+  const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+  assert.match(providerSessionId(undefined), uuidPattern)
+  assert.match(providerSessionId(''), uuidPattern)
+  assert.match(providerSessionId('   \t\n '), uuidPattern)
+
+  // 合法边界：单字符、含内部空格、满 256 字符均原样透传。
+  assert.equal(providerSessionId('a'), 'a')
+  assert.equal(providerSessionId('session with space'), 'session with space')
+  const maxLen = 'x'.repeat(256)
+  assert.equal(providerSessionId(maxLen), maxLen)
+
+  // 超长、含控制字符、首尾空白或非 ASCII 值均稳定哈希为 sha256-<64 hex>，且可直接放入 Fetch Headers。
+  for (const raw of ['x'.repeat(257), 'bad\nheader', ' leading', 'trailing ', '会话-中文-1']) {
+    const first = providerSessionId(raw)
+    const second = providerSessionId(raw)
+    assert.equal(first, second)
+    assert.match(first, /^sha256-[0-9a-f]{64}$/)
+    assert.equal(new Headers({ [PROVIDER_SESSION_HEADER]: first }).get(PROVIDER_SESSION_HEADER), first)
+  }
+  assert.notEqual(providerSessionId('会话-中文-1'), providerSessionId('会话-中文-2'))
+  assert.notEqual(providerSessionId('abc'), providerSessionId(' abc'))
 })

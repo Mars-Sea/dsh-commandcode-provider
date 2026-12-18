@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.21.4] - 2026-12-18
+
+### Fixed
+
+- **Send `CommandCode-Session-Id` on every Provider API request.** Both Provider API transports (`/provider/v1/chat/completions` and `/provider/v1/messages`) now send a stable per-conversation `CommandCode-Session-Id` header ahead of Command Code's December 23, 2026 `400 session_id_required` enforcement for GOAT, Pro and Max accounts. Valid printable-ASCII `GenerateOptions.sessionId` values up to 256 characters (such as DSH's `session-<UUID>` identifiers) pass through verbatim; overlong, edge-whitespace, control-character or non-ASCII values are hashed deterministically to `sha256-<hex>` so turns stay correlated and Fetch headers stay legal; sessionless auxiliary calls synthesize one fallback UUID per `stream()` invocation and reuse it across account rotations and protocol fallbacks within that call. The CLI transport (`/v1/generate`) keeps its official CLI header set and continues sending `threadId` in the JSON body. **Verification**: `npm run typecheck` exit 0; `npm test` 1462/1462; `npm run build` both builds complete; `npm run test:pack` pass; live probe against `api.commandcode.ai` HTTP 200 on `/provider/v1/chat/completions` (explicit and omitted `sessionId`), `/provider/v1/messages` and `/v1/generate`.
+
 ## [0.21.3] - 2026-12-18
 
 ### Added
