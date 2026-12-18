@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.21.3] - 2026-12-18
+
+### Added
+
+- **DeepSeek Harness `0.3.0-rc.4` support.** `0.3.0-rc.4` is recorded in `dsh.compatibility.dshReleases` and in every `@deepseek-ai/dsh-*` peer's exact-version disjunction; development dependencies and the lockfile move to the rc.4 host packages. The rc.3 -> rc.4 delta changed 300 paths in 4 commits: 295 are package manifests, and the remaining five are the `ui-tool` terminal-card model, its test and three docs files. The user-facing change is that Bash tool calls may omit `description`; plugin-facing host interfaces are unchanged. The ten-version engine-load and isolated-install matrices pass on every declared release.
+- **Command Code catalog sync (2026-12-18, CLI stays `1.99.0`).** The default catalog view is 114 rows and `?view=client` is 138 rows (24 hidden, 114 served). Add `mistral/mistral-5-flash` and `mistral/mistral-5-nano` (Go, 1,048,576 context, text + image, three effort levels `low/high/max`, `zdr:true`, $0.21/$0.60/$0.025 and $0.105/$0.30/$0.0125, 262,144 output ceilings). Retire the hidden `subquadratic/subq-savant-1.4:free` from every picker-facing table (plans, efforts, vision, deals) after its `2026-12-17T08:00:00Z` promo expiry. Both new rows are absent from the 1.99.0 CLI registry — the audit's only two errors. `KNOWN_EFFORTS` 89 -> 90, `KNOWN_IMAGE_MODELS` 90 -> 91, `KNOWN_PLANS` 113 -> 114, `KNOWN_DEALS` 6 -> 5, `MODEL_OUTPUT_TOKEN_LIMITS` 94 -> 96; the price generator adds the two Mistral slugs and their monthly allowances (Go 6 / GOAT 15 / Pro 25). **Verification**: `npm run typecheck` exit 0; `npm test` 1459/1459; `npm run build` both builds complete; `npm run test:maintenance` pass; `npm run test:engine` 10/10 and `npm run test:install` 10/10.
+
 ## [0.21.2] - 2026-12-17
 
 ### Added

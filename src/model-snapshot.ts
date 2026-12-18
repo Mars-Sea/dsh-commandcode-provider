@@ -16,20 +16,21 @@ export const KNOWN_EFFORTS: Readonly<Record<string, readonly string[]>> = {
   // NOT add entries from the OAuth provider tables (anthropic/openai) - only
   // the Provider-API table is authoritative for this plugin's route.
   //
-  // Hidden rows stay out. The 2026-12-17 `?view=client` catalog marks 23 rows
-  // `hidden`, and 11 of those still carry a `reasoningEfforts` list. Three of
-  // them were listed here until this check: `meta/muse-spark-1.2-contributor`,
-  // `meta/muse-spark-1.3-contributor` and `meta/muse-ember-1.1:free` went
-  // `hidden` and left the default catalog view. They stay out: a hidden row is
-  // retired, so it is absent from the default catalog view the adapter actually
-  // fetches (`/provider/v1/models`, 113 rows, zero of these 11) and from the
-  // pricing page, the models docs page and the plan pages, and the picker never
-  // lists it. An entry would only hand `resolveModel()` an effort list for a
-  // model no user can select. That is the same retirement rule that removed
-  // Beam 1.0, Crouton Alpha, Inkling 2 Small `:free`, Ling 1019 `:free`, MiniMax
-  // M3.1 Flash `:free`, Step-5 Preview and the other eight hidden rows from
-  // this map in earlier checks. The result is exact: all 89 default-view rows
-  // that carry `reasoningEfforts` are in this map, and their levels match
+  // Hidden rows stay out. The 2026-12-18 `?view=client` catalog marks 24 rows
+  // `hidden`, and 12 of those still carry a `reasoningEfforts` list. They stay
+  // out: a hidden row is retired, so it is absent from the default catalog view
+  // the adapter actually fetches (`/provider/v1/models`, 114 rows, zero of
+  // these 12) and from the pricing page, the models docs page and the plan
+  // pages, and the picker never lists it. An entry would only hand
+  // `resolveModel()` an effort list for a model no user can select. That is the
+  // same retirement rule that removed Beam 1.0, Crouton Alpha, Inkling 2 Small
+  // `:free`, Ling 1019 `:free`, MiniMax M3.1 Flash `:free`, Step-5 Preview and
+  // the other hidden rows from this map in earlier checks. On 2026-12-17
+  // `meta/muse-spark-1.2-contributor`, `meta/muse-spark-1.3-contributor` and
+  // `meta/muse-ember-1.1:free` left; on 2026-12-18
+  // `subquadratic/subq-savant-1.4:free` went `hidden` and left with them.
+  // The result is exact: all 90 default-view rows that carry
+  // `reasoningEfforts` are in this map, and their levels match
   // `?view=client` exactly, order included.
   //
   // `off` is NOT a strength: it is the DeepSeek family's "do not think" level
@@ -245,9 +246,9 @@ export const KNOWN_EFFORTS: Readonly<Record<string, readonly string[]>> = {
   // 2026-12-04 (catalog-only sync): SubQ Savant 1.4 is a Go-tier multimodal
   // 4M-context reasoning model with three selectable levels (`low`/`high`/`max`)
   // and `zdr:false` in `?view=client`. Absent from CLI 1.94.0.
+  // Its dated `:free` twin went `hidden` on 2026-12-18 and left every
+  // picker-facing table (the promo's `2026-12-17T08:00:00Z` end).
   'subquadratic/subq-savant-1.4': ['low', 'high', 'max'],
-  // 2026-12-09 (catalog sync): dated :free twin of SubQ Savant 1.4.
-  'subquadratic/subq-savant-1.4:free': ['low', 'high', 'max'],
   // `stealth/space-bunny-alpha` (command-code@1.65.0, `max` added by 1.73.4)
   // was RETIRED by command-code@1.74.3: the artifact drops its own four-level
   // effort list and ships the row as `hidden` instead, the official Desktop
@@ -325,6 +326,11 @@ export const KNOWN_EFFORTS: Readonly<Record<string, readonly string[]>> = {
   // the CLI's inputModalities:["text","image"] (see `KNOWN_IMAGE_MODELS`), and
   // Go-tier availability (see `KNOWN_PLANS`).
   'mistral/mistral-large-4': ['low', 'medium', 'high'],
+  // 2026-12-18 (catalog-first sync, CLI stays 1.99.0): Mistral 5 Flash and
+  // 5 Nano enter with three selectable levels, 1M context and `zdr:true`.
+  // Absent from the 1.99.0 artifact registry — the audit's two errors.
+  'mistral/mistral-5-flash': ['low', 'high', 'max'],
+  'mistral/mistral-5-nano': ['low', 'high', 'max'],
   // command-code@1.78.0 ("Add Claude Haiku 5.5 (Pro and above)") and 1.79.0
   // ("Add Glyph Cluster as a free model, 100 requests a day") are the only
   // registry additions in the 1.77.0 -> 1.79.1 train. Both carry selectable
@@ -484,6 +490,11 @@ export const KNOWN_IMAGE_MODELS: ReadonlySet<string> = new Set([
   // command-code@1.75.0; Vision per the official registry and the CLI's
   // inputModalities:["text","image"].
   'mistral/mistral-large-4',
+  // 2026-12-18 (catalog-first sync): both Mistral 5 rows carry
+  // inputModalities:["text","image"] in `?view=client` and caps.vision:true
+  // on the pricing page.
+  'mistral/mistral-5-flash',
+  'mistral/mistral-5-nano',
   // 2026-10-20 (catalog-only sync): inputModalities:["text","image"] in the
   // live `?view=client` catalog, and the models docs page labels the row
   // Vision. The `:free` twin left this map with the other snapshots on
@@ -529,7 +540,6 @@ export const KNOWN_IMAGE_MODELS: ReadonlySet<string> = new Set([
   // 2026-12-04 (catalog-only sync): inputModalities:["text","image"] in
   // `?view=client` and `caps.vision: true` on the pricing page.
   'subquadratic/subq-savant-1.4',
-  'subquadratic/subq-savant-1.4:free',
   'thinkingmachines/inkling',
   'thinkingmachines/inkling-small',
   'xai/grok-4.5',
@@ -939,8 +949,8 @@ export const PINNED_TEMPERATURE_MODELS: ReadonlySet<string> = new Set([
  * **Generated — do not hand-edit.** `scripts/sync-output-limits.mjs` rewrites
  * this literal from models.dev; run it after a catalog sync, and use its
  * `--check` in CI. Command Code resells these models through their VENDOR's own
- * API, so the vendor's published ceiling is the value recorded: 94 of the 113
- * ids in `KNOWN_PLANS` as of 2026-12-17 (91 of 104 on 2026-11-18). Each row carries a comment naming the
+ * API, so the vendor's published ceiling is the value recorded: 96 of the 114
+ * ids in `KNOWN_PLANS` as of 2026-12-18 (91 of 104 on 2026-11-18). Each row carries a comment naming the
  * entry it came from. The table follows that map, so a row retired from it —
  * `poolside/laguna-s-2.1-free` (32768) on 2026-11-06 — leaves this literal
  * too; a stale session asking for it falls back to the learned ceiling (one
@@ -964,7 +974,10 @@ export const PINNED_TEMPERATURE_MODELS: ReadonlySet<string> = new Set([
  * moves the table 97 -> 94: `gpt-6.3-astra` resolves from OpenAI's vendor row
  * at 128000; the three retired Muse rows leave with `KNOWN_PLANS`; and
  * `thinkingmachines/inkling` leaves because models.dev now supplies seven
- * conflicting provider values and no vendor row. The unlisted count is 19.
+ * conflicting provider values and no vendor row.
+ * The 2026-12-18 run moves the table 94 -> 96: both Mistral 5 rows resolve at
+ * 262144 from one unanimous provider vote, and the retired SubQ Savant `:free`
+ * row leaves the map with `KNOWN_PLANS`. The unlisted count is 18.
  *
  * No row needs a hand-recorded pin as of 2026-10-16: the one that did
  * (`inclusionai/ling-3.0-flash-sante:free`, pinned at 32768 because it had lost
@@ -976,7 +989,7 @@ export const PINNED_TEMPERATURE_MODELS: ReadonlySet<string> = new Set([
  * correctable — a stricter gateway costs one refused request, and
  * `streamRequest()` remembers what the endpoint said.
  *
- * The 19 unlisted models are ones no vendor publishes and the aggregators
+ * The 18 unlisted models are ones no vendor publishes and the aggregators
  * disagree about. They are NOT a gap: a refusal states the ceiling in full, and
  * `streamRequest()` reads it off, retries once and remembers it for the model
  * (issue #71). A vendor figure the gateway turns out to be stricter than costs
@@ -1095,6 +1108,10 @@ export const MODEL_OUTPUT_TOKEN_LIMITS: ReadonlyMap<string, number> = new Map([
   ['MiniMaxAI/MiniMax-M2.7', 131072],
   // minimax
   ['MiniMaxAI/MiniMax-M3', 524288],
+  // 1 provider(s), unanimous
+  ['mistral/mistral-5-flash', 262144],
+  // 1 provider(s), unanimous
+  ['mistral/mistral-5-nano', 262144],
   // moonshotai
   ['moonshotai/Kimi-K2.6', 262144],
   // moonshotai
@@ -1328,6 +1345,10 @@ export const KNOWN_PLANS: Readonly<Record<string, string>> = {
   // tier (individual-go through teams-pro) — the "all":true shape shared by the
   // Qwen 3.8 family above.
   'mistral/mistral-large-4': 'go',
+  // 2026-12-18 (catalog-first sync): `minimumPlan: "individual-go"` in
+  // `?view=client` and Go on the pricing page. Absent from CLI 1.99.0.
+  'mistral/mistral-5-flash': 'go',
+  'mistral/mistral-5-nano': 'go',
   // 2026-10-20 (catalog-only sync): MiniMax M3.1 Flash is Go-tier —
   // `minimumPlan: "individual-go"` in the live `?view=client` catalog and every
   // tier true in the pricing page's embedded availability. The `:free` twin left
@@ -1416,7 +1437,6 @@ export const KNOWN_PLANS: Readonly<Record<string, string>> = {
   // 2026-12-04 (catalog-only sync): SubQ Savant 1.4 is Go on `?view=client`
   // (`minimumPlan: "individual-go"`) and the pricing page (`minPlanName: "Go"`).
   'subquadratic/subq-savant-1.4': 'go',
-  'subquadratic/subq-savant-1.4:free': 'go',
   'thinkingmachines/inkling': 'go',
   'thinkingmachines/inkling-small': 'go',
   'xai/grok-4.5': 'go',
@@ -1737,7 +1757,9 @@ export const KNOWN_DEALS: Readonly<Record<string, KnownDeal>> = {
   // (`subq-savant-1-4-free`, 100% off). The 2026-12-17 check finds the promo
   // extended to `2026-12-17T08:00:00Z` (00:00 PST on December 17), with the
   // cap lowered to 1,000 requests/day.
-  'subquadratic/subq-savant-1.4:free': { label: 'FREE', expiresAt: '2026-12-17T08:00:00Z', free: true },
+  // The 2026-12-18 check finds that expiry has passed and the row is now
+  // `hidden` in `?view=client`; the default view and pricing page dropped it,
+  // so the deal leaves with the rest of its picker-facing tables.
 }
 
 /**

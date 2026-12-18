@@ -836,9 +836,9 @@ test('resolveModel() advertises the SubQ Savant 1.4 effort picker on both ids', 
         streamIdleTimeoutMs: DEFAULT_STREAM_IDLE_TIMEOUT_MS,
       }),
     })
-    // The paid row and its dated `:free` twin serve the same three levels in
-    // `?view=client`; both must reach the host, in catalog order.
-    for (const id of ['subquadratic/subq-savant-1.4', 'subquadratic/subq-savant-1.4:free']) {
+    // The paid SubQ row and the new Mistral 5 pair serve the same three levels
+    // in `?view=client`; all must reach the host, in catalog order.
+    for (const id of ['subquadratic/subq-savant-1.4', 'mistral/mistral-5-flash', 'mistral/mistral-5-nano']) {
       const resolved = await adapter.resolveModel('commandcode', id)
       assert.deepEqual(
         resolved.reasoning?.efforts.map((effort) => effort.id),

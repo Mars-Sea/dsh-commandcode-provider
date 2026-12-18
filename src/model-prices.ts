@@ -225,6 +225,8 @@ const MODEL_PRICE_ROWS: readonly ModelPriceRow[] = [
   { id: 'minimax-m3', rates: [0.3, 1.2, 0.06], listRates: [0.6, 2.4, 0.12], allowance: { go: 8, goat: 47, pro: 57 } },
   { id: 'minimax-m3.1-flash', rates: [0.15, 0.6, 0.015], allowance: { go: 6, goat: 20, pro: 30 } },
   { id: 'minimax-m4', rates: [0.8, 3.1, 0.05], allowance: { go: 6, goat: 20, pro: 30 } },
+  { id: 'mistral-5-flash', rates: [0.21, 0.6, 0.025], allowance: { go: 6, goat: 15, pro: 25 } },
+  { id: 'mistral-5-nano', rates: [0.105, 0.3, 0.0125], allowance: { go: 6, goat: 15, pro: 25 } },
   { id: 'mistral-large-4', rates: [1.36, 4.18, 0.14], allowance: { go: 6, goat: 20, pro: 30 } },
   { id: 'muse-ember', rates: [0.1, 0.5, 0.004], allowance: { go: 6, goat: 20, pro: 30 } },
   { id: 'muse-ember-1.1', rates: [0.07, 0.35, 0.002], allowance: { go: 6, goat: 20, pro: 30 } },

@@ -1600,7 +1600,7 @@ test('能力视图读取失败时 effort 回落到快照，目录本身照常可
       fetchImpl: (async (input: RequestInfo | URL) => {
         const url = String(input)
         if (url.endsWith('?view=client')) return new Response('boom', { status: 500 })
-        return Response.json({ object: 'list', data: [{ id: 'subquadratic/subq-savant-1.4:free', name: 'SubQ Savant 1.4', context_length: 4_194_304 }] })
+        return Response.json({ object: 'list', data: [{ id: 'subquadratic/subq-savant-1.4', name: 'SubQ Savant 1.4', context_length: 4_194_304 }] })
       }) as typeof fetch,
       options: () => ({
         apiBase: 'https://api.commandcode.ai',
@@ -1612,7 +1612,7 @@ test('能力视图读取失败时 effort 回落到快照，目录本身照常可
     })
     const models = await adapter.listModels('commandcode', { unfiltered: true })
     assert.equal(models.length, 1)
-    assert.deepEqual((await adapter.resolveModel('commandcode', 'subquadratic/subq-savant-1.4:free')).reasoning?.efforts.map((effort) => effort.id), ['low', 'high', 'max'])
+    assert.deepEqual((await adapter.resolveModel('commandcode', 'subquadratic/subq-savant-1.4')).reasoning?.efforts.map((effort) => effort.id), ['low', 'high', 'max'])
   } finally {
     rmSync(cachePath, { force: true })
   }

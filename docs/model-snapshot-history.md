@@ -242,5 +242,21 @@ provider values and no vendor row. The price generator adds
 `deepseek-v4.1-flash-1214`, refreshes several monthly allowances and lowers
 the `deepseek-v4.1-flash-ultrafast` rates to $1.20/$4.80/$0.024.
 
+The 2026-12-18 check finds the pinned CLI still at 1.99.0 and the live
+catalog moved on: the default view is 114 rows, `?view=client` 138 rows
+(24 hidden; 114 served), `catalogVersion` `d50e18f3…`. Two rows enter —
+`mistral/mistral-5-flash` and `mistral/mistral-5-nano` (Go, 1,048,576
+context, text + image, `low/high/max`, `zdr:true`; $0.21/$0.60/$0.025 and
+$0.105/$0.30/$0.0125 per million input/output/cache-read; 262,144 output
+ceiling from a single unanimous models.dev provider vote). Both are absent
+from the 1.99.0 artifact registry, which is the audit's two errors. The dated
+`subquadratic/subq-savant-1.4:free` promo lapsed at its `2026-12-17T08:00:00Z`
+end: the row is `hidden` in `?view=client`, left the default view and the
+pricing page, and left `KNOWN_EFFORTS`, `KNOWN_IMAGE_MODELS`, `KNOWN_PLANS`
+and `KNOWN_DEALS`. Snapshots: efforts 89 -> 90, image 90 -> 91, plans
+113 -> 114, deals 6 -> 5, output-limit rows 94 -> 96; thinking 16, non-ZDR
+25, subscriptions and peak pricing stay put. The price generator adds the two
+Mistral slugs with their allowances (Go 6 / GOAT 15 / Pro 25).
+
 Ported from pi-commandcode-provider (MIT); originally part of src/adapter.ts
 and split out so upstream syncs stay reviewable.

@@ -121,7 +121,11 @@ test('known efforts snapshot covers the models the catalog advertises', () => {
   assert.deepEqual(KNOWN_EFFORTS['reflection/beam-contributor:free'], ['low', 'medium', 'high', 'xhigh', 'max'])
   assert.deepEqual(KNOWN_EFFORTS['thinkingmachines/inkling-2-small'], ['low', 'medium', 'high', 'max'])
   assert.deepEqual(KNOWN_EFFORTS['subquadratic/subq-savant-1.4'], ['low', 'high', 'max'])
-  assert.deepEqual(KNOWN_EFFORTS['subquadratic/subq-savant-1.4:free'], ['low', 'high', 'max'])
+  // 2026-12-18 (catalog-first sync, CLI stays 1.99.0): the SubQ Savant :free
+  // twin went hidden, and the new Mistral 5 pair takes the same three levels.
+  assert.equal(KNOWN_EFFORTS['subquadratic/subq-savant-1.4:free'], undefined)
+  assert.deepEqual(KNOWN_EFFORTS['mistral/mistral-5-flash'], ['low', 'high', 'max'])
+  assert.deepEqual(KNOWN_EFFORTS['mistral/mistral-5-nano'], ['low', 'high', 'max'])
   assert.equal(KNOWN_EFFORTS['recursive/flint-v1.1:free'], undefined)
   assert.deepEqual(KNOWN_EFFORTS['xai/grok-4.7'], ['low', 'medium', 'high', 'xhigh'])
   // 2026-12-09 (command-code@1.96.1 sync): MiMo V2.6 Flash/Pro/Pro UltraSpeed
@@ -396,7 +400,9 @@ test('known image models snapshot has stable anchor entries', () => {
   assert.ok(KNOWN_IMAGE_MODELS.has('meta/muse-ember-1.1'))
   assert.ok(!KNOWN_IMAGE_MODELS.has('meta/muse-ember-1.1:free'))
   assert.ok(!KNOWN_IMAGE_MODELS.has('stealth/tinsel-alpha:free'))
-  assert.ok(KNOWN_IMAGE_MODELS.has('subquadratic/subq-savant-1.4:free'))
+  assert.ok(!KNOWN_IMAGE_MODELS.has('subquadratic/subq-savant-1.4:free'))
+  assert.ok(KNOWN_IMAGE_MODELS.has('mistral/mistral-5-flash'))
+  assert.ok(KNOWN_IMAGE_MODELS.has('mistral/mistral-5-nano'))
   // 2026-10-24: inputModalities ["text","image"] in the live catalog, and both
   // the pricing page and the models docs page label the row Vision.
   assert.ok(KNOWN_IMAGE_MODELS.has('moonshotai/Kimi-K3.1-Pro'))
@@ -568,7 +574,9 @@ test('known plan snapshot tiers models by the official plan pages', () => {
   assert.equal(KNOWN_PLANS['meta/muse-ember-1.1'], 'go')
   assert.equal(KNOWN_PLANS['meta/muse-ember-1.1:free'], undefined)
   assert.equal(KNOWN_PLANS['stealth/tinsel-alpha:free'], undefined)
-  assert.equal(KNOWN_PLANS['subquadratic/subq-savant-1.4:free'], 'go')
+  assert.equal(KNOWN_PLANS['subquadratic/subq-savant-1.4:free'], undefined)
+  assert.equal(KNOWN_PLANS['mistral/mistral-5-flash'], 'go')
+  assert.equal(KNOWN_PLANS['mistral/mistral-5-nano'], 'go')
   // 2026-11-18 (1.89.3 sync): Hy4 is Go on catalog, artifact registry row and
   // pricing availability alike; the OpenAI 6.2 pair splits the tiers its
   // predecessors held — Sol at Pro, Astra at Provider.
@@ -680,10 +688,8 @@ test('known deals snapshot has anchors and expiry-aware labels', () => {
   assert.equal(isFreeModel('stealth/tinsel-alpha:free'), false)
   assert.equal(KNOWN_DEALS['subquadratic/subq-savant-1.4'], undefined)
   assert.equal(isFreeModel('subquadratic/subq-savant-1.4'), false)
-  assert.equal(KNOWN_DEALS['subquadratic/subq-savant-1.4:free']?.label, 'FREE')
-  assert.equal(KNOWN_DEALS['subquadratic/subq-savant-1.4:free']?.free, true)
-  assert.equal(KNOWN_DEALS['subquadratic/subq-savant-1.4:free']?.expiresAt, '2026-12-17T08:00:00Z')
-  assert.equal(isFreeModel('subquadratic/subq-savant-1.4:free'), true)
+  assert.equal(KNOWN_DEALS['subquadratic/subq-savant-1.4:free'], undefined)
+  assert.equal(isFreeModel('subquadratic/subq-savant-1.4:free'), false)
   // GPT-6.1 Sol (command-code@1.71.0) ships at full price with no promotion.
   assert.equal(KNOWN_DEALS['gpt-6.1-sol'], undefined)
   // The pricing page still embeds an already-expired (2026-06-22)
@@ -728,8 +734,9 @@ test('dealLabel() hides a deal after its expiry date', () => {
   // Gemini 3.7 Flash's deal was retired: no label at any time.
   assert.equal(dealLabel('google/gemini-3.7-flash', Date.parse('2026-12-31T12:00:00Z')), undefined)
   // Dated free promos hide on their exact UTC expiry boundary.
-  assert.equal(dealLabel('subquadratic/subq-savant-1.4:free', Date.parse('2026-12-17T07:59:59Z')), 'FREE')
-  assert.equal(dealLabel('subquadratic/subq-savant-1.4:free', Date.parse('2026-12-17T08:00:00Z')), undefined)
+  // SubQ Savant's dated free promo was retired on 2026-12-18 (row hidden and
+  // removed from KNOWN_DEALS), so it reports no label at any time.
+  assert.equal(dealLabel('subquadratic/subq-savant-1.4:free', Date.parse('2026-12-17T07:59:59Z')), undefined)
   assert.equal(dealLabel('stealth/crux-alpha:free', Date.parse('2026-12-21T23:59:59Z')), 'FREE')
   assert.equal(dealLabel('stealth/crux-alpha:free', Date.parse('2026-12-22T00:00:00Z')), undefined)
   assert.equal(dealLabel('meta/muse-ember-1.1:free', Date.parse('2026-12-14T23:59:59Z')), undefined)

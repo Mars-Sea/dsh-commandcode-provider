@@ -18,7 +18,7 @@
 
 | | |
 |---|---|
-| 已验证引擎 | dsh `0.2.2-rc.1` 至 `0.2.2-rc.5`，以及 `0.3.0-alpha.1`、`0.3.0-rc.1`、`0.3.0-rc.2`、`0.3.0-rc.3` |
+| 已验证引擎 | dsh `0.2.2-rc.1` 至 `0.2.2-rc.5`，以及 `0.3.0-alpha.1`、`0.3.0-rc.1`、`0.3.0-rc.2`、`0.3.0-rc.3`、`0.3.0-rc.4` |
 | Node.js | **`>=24.9`** —— 0.16.0 起从 22 提高，见[需要 Node.js 24.9 或更高版本](#需要-nodejs-249-或更高版本) |
 | 安装 —— 网页端 | `dsh plugin --profile web add @mars-sea/dsh-commandcode-provider@latest` |
 | 安装 —— 终端端 | `dsh plugin --profile dsh-tui add @mars-sea/dsh-commandcode-provider@latest` |
@@ -63,7 +63,7 @@
 dsh plugin --profile web add @mars-sea/dsh-commandcode-provider@latest
 ```
 
-当前源码准入 DSH **`>=0.2.2-rc.1 <0.2.3-0`** 和 **`>=0.3.0-alpha.1 <0.3.1-0`**。使用早期受支持的 `0.2.1` RC 或 `0.2.2` Alpha 时可使用 `0.18.4` 维护版。`0.2.3-alpha.*` 预发布版不受支持。九个实测版本（`0.2.2-rc.1` 至 `0.2.2-rc.5`，以及 `0.3.0-alpha.1`、`0.3.0-rc.1`、`0.3.0-rc.2`、`0.3.0-rc.3`）记录在 `dsh.compatibility.dshReleases`。
+当前源码准入 DSH **`>=0.2.2-rc.1 <0.2.3-0`** 和 **`>=0.3.0-alpha.1 <0.3.1-0`**。使用早期受支持的 `0.2.1` RC 或 `0.2.2` Alpha 时可使用 `0.18.4` 维护版。`0.2.3-alpha.*` 预发布版不受支持。十个实测版本（`0.2.2-rc.1` 至 `0.2.2-rc.5`，以及 `0.3.0-alpha.1`、`0.3.0-rc.1`、`0.3.0-rc.2`、`0.3.0-rc.3`、`0.3.0-rc.4`）记录在 `dsh.compatibility.dshReleases`。
 
 ### 需要 Node.js 24.9 或更高版本
 
