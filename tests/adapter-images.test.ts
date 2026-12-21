@@ -1203,9 +1203,9 @@ test('stream() asks the surface to offload when a 0.1.6 engine reports an over-b
   assert.equal(calls.required, 1)
   assert.deepEqual(calls.budgets[0], {
     representation: 'base64',
-    maxBytes: 32 * 1024 * 1024,
+    maxBytes: 24 * 1024 * 1024,
     maxImages: 60,
-    byteQuantum: 16 * 1024 * 1024,
+    byteQuantum: 12 * 1024 * 1024,
     countQuantum: 30,
   })
   assert.deepEqual([...new Set(calls.versionBytes)], [pngBytes.length])
@@ -1270,6 +1270,7 @@ test('stream() reports the 413 itself when a 0.1.6 surface has nothing left to o
   assert.equal(e.code, 'PROVIDER_HTTP_ERROR')
   assert.equal(e.failure?.status, 413)
   assert.match(e.message ?? '', /请求体超过服务端的体积上限/)
+  assert.match(e.message ?? '', /32 MiB/)
 })
 
 // ---------------------------------------------------------------------------
@@ -1943,6 +1944,100 @@ test('#158: 回退 /chat/completions 仍失败时不记入缓存且在错误文�
       return true
     })
     assert.deepEqual(paths, ['/provider/v1/messages'])
+  } finally {
+    rmSync(cachePath, { force: true })
+  }
+})
+
+test('双端点模型在 /messages 返回 503 overloaded_error 时临时回退 /chat/completions 且不写图片旁路缓存', async () => {
+  const cachePath = join(tmpdir(), `cc-msg-overloaded-${process.pid}-${Date.now()}.json`)
+  const model = 'deepseek/deepseek-v4.1-flash'
+  const overloadedBody = JSON.stringify({
+    type: 'error',
+    error: { type: 'overloaded_error', message: 'No Messages lane can serve this model right now.' },
+  })
+  const openAiOk = () => new Response(
+    'data: {"choices":[{"delta":{"content":"recovered"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+    { status: 200, headers: { 'content-type': 'text/event-stream' } },
+  )
+  const messagesOk = () => new Response(
+    'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\nevent: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"primary"}}\n\nevent: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}\n\nevent: message_stop\ndata: {"type":"message_stop"}\n\n',
+    { status: 200, headers: { 'content-type': 'text/event-stream' } },
+  )
+  const calls: Array<{ path: string; sessionId: string | null }> = []
+  let mode: 'overloaded-once' | 'both-503' = 'overloaded-once'
+  let messagesAttempts = 0
+  try {
+    const adapter = makeAdapter({
+      options: () => ({ ...OPENAI_OPTIONS(), protocol: 'auto', apiBase: 'https://msg-overloaded.invalid', modelsCachePath: cachePath }),
+      fetchImpl: (async (input, init) => {
+        const url = new URL(String(input))
+        if (url.pathname === '/provider/v1/models') {
+          return Response.json({ object: 'list', data: [{ id: model, name: 'DeepSeek', context_length: 1_000_000, supported_endpoints: ['/chat/completions', '/messages'] }] })
+        }
+        calls.push({ path: url.pathname, sessionId: new Headers(init?.headers).get('CommandCode-Session-Id') })
+        if (url.pathname === '/provider/v1/messages') {
+          messagesAttempts++
+          if (mode === 'both-503' || messagesAttempts === 1) return new Response(overloadedBody, { status: 503 })
+          return messagesOk()
+        }
+        if (mode === 'both-503') return Response.json({ error: { type: 'server_error', message: 'busy' } }, { status: 503 })
+        return openAiOk()
+      }) as typeof fetch,
+    })
+    await adapter.resolveModel('commandcode', model)
+
+    // 1. /messages 过载回退 /chat/completions 成功，且在同次调用内复用同一个 CommandCode-Session-Id。
+    const firstChunks = await collect(adapter.stream({ provider: 'commandcode', model, messages: [userMessage('hi')] }))
+    assert.equal(firstChunks.filter((c) => c.type === 'text-delta').map((c) => c.text).join(''), 'recovered')
+    assert.deepEqual(calls.map((c) => c.path), ['/provider/v1/messages', '/provider/v1/chat/completions'])
+    assert.ok(calls[0]!.sessionId !== null)
+    assert.equal(calls[0]!.sessionId, calls[1]!.sessionId)
+
+    // 2. 过载是瞬时拥塞，不写入旁路缓存：下一轮仍先走 /messages。
+    calls.length = 0
+    const secondChunks = await collect(adapter.stream({ provider: 'commandcode', model, messages: [userMessage('next')] }))
+    assert.equal(secondChunks.filter((c) => c.type === 'text-delta').map((c) => c.text).join(''), 'primary')
+    assert.deepEqual(calls.map((c) => c.path), ['/provider/v1/messages'])
+
+    // 3. 回退后 Chat Completions 也 503：保留 SERVER 可重试失败码并在诊断文案中注明过载回退。
+    calls.length = 0
+    mode = 'both-503'
+    await assert.rejects(
+      collect(adapter.stream({ provider: 'commandcode', model, messages: [userMessage('still busy')] })),
+      (error: unknown) => {
+        const actual = error as LlmError
+        assert.equal(actual.code, 'SERVER')
+        assert.match(actual.message, /此前 Messages 接口因 overloaded_error 通道过载，已回退 Chat Completions，仍未成功/u)
+        return true
+      },
+    )
+    assert.deepEqual(calls.map((c) => c.path), ['/provider/v1/messages', '/provider/v1/chat/completions'])
+
+    // 4. 仅 /messages 模型（Claude）与显式 protocol: messages 永不回退。
+    for (const guard of [
+      { modelId: 'claude-sonnet-4-6', protocol: 'auto' as const, endpoints: ['/messages'] },
+      { modelId: model, protocol: 'messages' as const, endpoints: ['/chat/completions', '/messages'] },
+    ]) {
+      const seenPaths: string[] = []
+      const guardAdapter = makeAdapter({
+        options: () => ({ ...OPENAI_OPTIONS(), protocol: guard.protocol, apiBase: `https://guard-${guard.protocol}.invalid`, modelsCachePath: cachePath }),
+        fetchImpl: (async (input) => {
+          const url = new URL(String(input))
+          if (url.pathname === '/provider/v1/models') {
+            return Response.json({ object: 'list', data: [{ id: guard.modelId, name: guard.modelId, context_length: 200_000, supported_endpoints: guard.endpoints }] })
+          }
+          seenPaths.push(url.pathname)
+          return new Response(overloadedBody, { status: 503 })
+        }) as typeof fetch,
+      })
+      await guardAdapter.resolveModel('commandcode', guard.modelId)
+      await assert.rejects(
+        collect(guardAdapter.stream({ provider: 'commandcode', model: guard.modelId, messages: [userMessage('hi')] })),
+        (error: unknown) => (error as LlmError).code === 'SERVER',
+      )
+      assert.deepEqual(seenPaths, ['/provider/v1/messages'])
+    }
   } finally {
     rmSync(cachePath, { force: true })
   }

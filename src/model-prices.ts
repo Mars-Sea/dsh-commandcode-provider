@@ -178,6 +178,7 @@ const MODEL_PRICE_ROWS: readonly ModelPriceRow[] = [
   { id: 'gemini-4-argon', rates: [2, 10, 0.1], allowance: { go: 6, goat: 20, pro: 20 } },
   { id: 'gemini-4-carbon', rates: [2, 10, 0.1], allowance: { go: 6, goat: 20, pro: 30 } },
   { id: 'gemini-4-neon', rates: [3, 15, 0.15], allowance: { go: 6, goat: 20, pro: 20 } },
+  { id: 'gemini-helium', rates: [1.5, 7.5, 0.075], allowance: { go: 6, goat: 15, pro: 25 } },
   { id: 'glm-5', rates: [1, 3.2, 0.2], allowance: { go: 6, goat: 20, pro: 30 } },
   { id: 'glm-5.1', rates: [1.4, 4.4, 0.26], allowance: { go: 6, goat: 20, pro: 30 } },
   { id: 'glm-5.2', rates: [1.4, 4.4, 0.26], allowance: { go: 10, goat: 70, pro: 80 } },

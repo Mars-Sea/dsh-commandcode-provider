@@ -8,7 +8,7 @@
  * re-encoded to a route target and cached under it. On this route that matters
  * three times over, because both transports inline every historical image as
  * base64: bytes become context, latency, and progress against the gateway's
- * undocumented ~50 MB body cap (see the request image budget in `./adapter.ts`).
+ * documented 32 MiB whole-body cap (see the request image budget in `./request-images.ts`).
  *
  * @module dsh-commandcode-provider/image-request
  */

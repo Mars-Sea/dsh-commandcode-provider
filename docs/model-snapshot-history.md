@@ -258,5 +258,29 @@ and `KNOWN_DEALS`. Snapshots: efforts 89 -> 90, image 90 -> 91, plans
 25, subscriptions and peak pricing stay put. The price generator adds the two
 Mistral slugs with their allowances (Go 6 / GOAT 15 / Pro 25).
 
+The 2026-12-21 check moves the pinned constant 1.99.0 -> 1.100.1 — three CLI
+releases (1.99.1, 1.100.0, 1.100.1) whose features are CLI-side only: MOAT
+credits at login or `/connect` and Esc cancelling the stopped turn (1.99.1),
+VS Code keybindings without `/terminal-setup` (1.100.0), MOAT membership in
+`/status` and `/terminal-setup` installing all unbound keys (1.100.1). Every
+provider-route literal and chat-body field count is unchanged, and the only
+new `x-*` literal is the CLI's `x-cmd-moat-credits`, which this adapter never
+sends. The artifact now names `google/gemini-helium` and the two Mistral 5
+rows, clearing the audit's two remaining errors (0 errors, 120 review items).
+The live catalog is 115 default-view / 139 `?view=client` rows (24 hidden;
+115 served), `catalogVersion` `96ad9efb…`.
+
+`google/gemini-helium` enters: GOAT (`minimumPlan: "individual-goat"`),
+1,000,000 context, text + image, `low/medium/high/xhigh`, `zdr:false`,
+$1.5/$7.5/$0.075 per million input/output/cache-read, monthly allowances
+Go 6 / GOAT 15 / Pro 25, and a 65,536 output ceiling from Google's own
+models.dev row. Snapshots: efforts 90 -> 91, image 91 -> 92, plans
+114 -> 115, non-ZDR 25 -> 26, output-limit rows 96 -> 95. The price generator
+adds only `gemini-helium`. The output-limit table also drops the two new
+Mistral 5 ceilings (not a Command Code catalog change): models.dev now reports
+two conflicting output values for each with no vendor row, so both return to
+runtime learning under the generator's existing rule. Deals, thinking,
+subscriptions and peak pricing stay put.
+
 Ported from pi-commandcode-provider (MIT); originally part of src/adapter.ts
 and split out so upstream syncs stay reviewable.

@@ -22,8 +22,8 @@ import { commandCodeImageTokens } from './image-tokens.ts'
 //
 // Both transports inline EVERY historical image as base64, so a long session
 // — a vision self-check loop reading back dozens of screenshots — keeps
-// growing the body until it crosses the gateway's request cap (measured at
-// ~50.17 MB, undocumented). From that point on every request on this route
+// growing the body until it crosses the gateway's 32 MiB (33,554,432 bytes)
+// whole-request body cap. From that point on every request on this route
 // fails with HTTP 413 for the rest of the session, because history is never
 // reclaimed, even though the same conversation works on another provider.
 //
@@ -39,16 +39,18 @@ import { commandCodeImageTokens } from './image-tokens.ts'
 // ---------------------------------------------------------------------------
 
 /**
- * Primary image budget for one request body. 32 MiB of base64 images leaves a
- * wide margin under the measured ~50 MB cap for text, tool schemas, and JSON
- * overhead, and the 16 MiB byte quantum means one eviction frees a real block
- * of the budget instead of one image per request.
+ * Primary image budget for one request body. Command Code caps the ENTIRE
+ * request body at 32 MiB (33,554,432 bytes, matching Anthropic's API), so
+ * capping base64 images at 24 MiB leaves 8 MiB of headroom for conversation
+ * text, system prompts, tool schemas, and JSON overhead without tripping 413
+ * first. The 12 MiB byte quantum frees half the budget per eviction so the
+ * prompt prefix stays stable between turns.
  */
-const REQUEST_IMAGE_MAX_BASE64_BYTES = 32 * 1024 * 1024
+const REQUEST_IMAGE_MAX_BASE64_BYTES = 24 * 1024 * 1024
 /** Primary image-count budget; a long screenshot loop stays well under it. */
 const REQUEST_IMAGE_MAX_COUNT = 60
 /** Byte step one eviction removes; keeps the removed prefix stable per request. */
-const REQUEST_IMAGE_BYTE_QUANTUM = 16 * 1024 * 1024
+const REQUEST_IMAGE_BYTE_QUANTUM = 12 * 1024 * 1024
 /** Count step one eviction removes, so the prefix does not creep per request. */
 const REQUEST_IMAGE_COUNT_QUANTUM = 30
 

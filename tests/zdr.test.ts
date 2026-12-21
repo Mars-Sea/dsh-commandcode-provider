@@ -42,7 +42,7 @@ test('zdrOverrides cleaning keeps only real booleans and lists only the false id
   assert.deepEqual(zdrExemptModels(undefined), [])
 })
 
-test('the ZDR exception list is the live catalog zdr verdict (command-code@1.99.0)', () => {
+test('the ZDR exception list is the live catalog zdr verdict (command-code@1.100.1)', () => {
   // command-code@1.82.4 moved the authority for this verdict out of the CLI
   // artifact: `knownModelSupportsZdr` no longer negates a bundled Set, it reads
   // `resolveKnownCatalogModel({model,catalog})?.zdr ?? false`. So this list is
@@ -147,6 +147,11 @@ test('the ZDR exception list is the live catalog zdr verdict (command-code@1.99.
     'claude-fable-5-1',
     'claude-fable-5-2',
     'deepseek/deepseek-v4.1-flash-fast',
+    // 2026-12-21 (command-code@1.100.1 + catalog sync) takes the set 25 -> 26:
+    // `?view=client` and the 1.100.1 artifact's exclusion set both serve
+    // `zdr:false` for Gemini Helium, and the pricing page says it is not routed
+    // under ZDR.
+    'google/gemini-helium',
     'meituan/LongCat-2.0',
     'meta/muse-spark-1.2-contributor',
     'meta/muse-spark-1.3-contributor',

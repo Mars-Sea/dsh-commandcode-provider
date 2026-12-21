@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.21.5] - 2026-12-21
+
+### Added
+
+- **Command Code `1.100.1` and the 2026-12-21 catalog sync.** The pinned CLI constant moves 1.99.0 -> 1.100.1, covering 1.99.1, 1.100.0 and 1.100.1 (MOAT credits at login or `/connect`, Esc cancelling the stopped turn, VS Code keybindings without `/terminal-setup`, MOAT membership in `/status`, and `/terminal-setup` installing all unbound keys). Provider-route literals, the headers this adapter sends and chat-body field counts are unchanged; the only new `x-*` literal is the CLI-only `x-cmd-moat-credits`. Add `google/gemini-helium` (GOAT, 1,000,000 context, text + image, `low/medium/high/xhigh`, `zdr:false`, $1.5/$7.5/$0.075 per million input/output/cache-read, monthly allowance Go 6 / GOAT 15 / Pro 25, 65,536 output ceiling). `KNOWN_EFFORTS` 90 -> 91, `KNOWN_IMAGE_MODELS` 91 -> 92, `KNOWN_PLANS` 114 -> 115, `KNOWN_NON_ZDR_MODELS` 25 -> 26. The price generator adds only `gemini-helium`. The output-limit generator also drops the two Mistral 5 ceilings because models.dev now reports conflicting output values for each (third-party drift, not a Command Code catalog change); both fall back to runtime learning (96 -> 95 rows). Both Mistral rows and Gemini Helium are now in the 1.100.1 artifact registry, clearing the audit's two remaining errors. **Verification**: `npm run typecheck` exit 0; `npm test` 1466/1466; `npm run build` both builds complete; `npm run test:maintenance` pass; `npm run test:pack` pass.
+
+### Fixed
+
+- **Streaming session titles no longer stall on `off`-effort dual-endpoint models.** With `protocol: auto`, a `purpose: session-title` call asking for `reasoningEffort: off` now uses `/provider/v1/chat/completions` for models that also support Messages: Messages has no `off` effort and DeepSeek still reasons there, so the 64-token title budget ended at `max_tokens` with only reasoning and the title stayed on the first-prompt fallback. Ordinary turns keep Messages for prompt caching; explicit protocol overrides and Messages-only models still win.
+- **Messages 503 `overloaded_error` gets one Chat Completions attempt.** For a dual-endpoint model under `protocol: auto`, a saturated `/messages` lane now fails over for that request to `/provider/v1/chat/completions` (reusing the same `CommandCode-Session-Id`), without writing the 10-minute image-bypass cache; the next turn still tries Messages first. If both fail the diagnostic names the overload fallback and keeps the retryable `SERVER` code. Explicit `protocol: messages` and Messages-only (Claude) models are guarded.
+- **Actionable 403 diagnostics for refusal codes.** `model_region_unavailable`, `content_policy_refused` and `upstream_refused` now produce dedicated Chinese/English messages that say the refused request is not charged instead of the generic permission error.
+- **413 guidance matches the documented 32 MiB body cap.** The 413 message now names 32 MiB (33,554,432 bytes) instead of an undocumented ~50 MB. To stay clear of the whole-body cap the image budget and its eviction quantum drop from 32 -> 24 MiB and 16 -> 12 MiB, leaving 8 MiB for text, system prompts, tool schemas and JSON overhead.
+
 ## [0.21.4] - 2026-12-18
 
 ### Fixed

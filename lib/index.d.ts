@@ -973,7 +973,7 @@ interface CommandCodeUsageReport {
   blocked?: UsageBlockReason;
 }
 declare function projectSlugFromPath(pathName: string): string;
-declare const COMMAND_CODE_CLI_VERSION = "1.99.0";
+declare const COMMAND_CODE_CLI_VERSION = "1.100.1";
 declare const DEFAULT_API_BASE = "https://api.commandcode.ai";
 /**
  * Head-of-request timeout: how long to wait for the first response byte.
@@ -1481,6 +1481,10 @@ declare const KNOWN_IMAGE_MODELS: ReadonlySet<string>;
  * `reflection/beam:free` took at 1.84.0. The retired free Beam row stays listed:
  * both sources still serve its `zdr:false` and retirement alone is not coverage
  * evidence, exactly like the free Laguna row.
+ *
+ * 2026-12-21 (command-code@1.100.1 + catalog sync) adds `google/gemini-helium`
+ * (25 -> 26): both `?view=client` and the 1.100.1 artifact's exclusion set
+ * serve `zdr:false`, and the pricing page tip says "Not routed under ZDR".
  */
 declare const KNOWN_NON_ZDR_MODELS: ReadonlySet<string>;
 /**
@@ -1534,6 +1538,9 @@ declare const KNOWN_THINKING_MODELS: ReadonlySet<string>;
  * `zai-org/GLM-5.4` at GOAT (both Vision) — so the map tracks the default
  * view's 107 ids, 62 of them paid Go plus 2 free.
  * Per-entry tags below name the releases that added or moved each row.
+ * The 2026-12-18 sync adds the Mistral 5 pair at Go and takes the map to the
+ * default view's 114 ids; the 2026-12-21 sync adds `google/gemini-helium` at
+ * GOAT, taking it to 115.
  *
  * The Provider API exposes no plan metadata, so this snapshot is the source of
  * truth for the picker's plan annotation — it answers "which plan do I need to

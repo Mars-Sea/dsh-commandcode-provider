@@ -16,10 +16,10 @@ export const KNOWN_EFFORTS: Readonly<Record<string, readonly string[]>> = {
   // NOT add entries from the OAuth provider tables (anthropic/openai) - only
   // the Provider-API table is authoritative for this plugin's route.
   //
-  // Hidden rows stay out. The 2026-12-18 `?view=client` catalog marks 24 rows
+  // Hidden rows stay out. The 2026-12-21 `?view=client` catalog marks 24 rows
   // `hidden`, and 12 of those still carry a `reasoningEfforts` list. They stay
   // out: a hidden row is retired, so it is absent from the default catalog view
-  // the adapter actually fetches (`/provider/v1/models`, 114 rows, zero of
+  // the adapter actually fetches (`/provider/v1/models`, 115 rows, zero of
   // these 12) and from the pricing page, the models docs page and the plan
   // pages, and the picker never lists it. An entry would only hand
   // `resolveModel()` an effort list for a model no user can select. That is the
@@ -29,7 +29,7 @@ export const KNOWN_EFFORTS: Readonly<Record<string, readonly string[]>> = {
   // `meta/muse-spark-1.2-contributor`, `meta/muse-spark-1.3-contributor` and
   // `meta/muse-ember-1.1:free` left; on 2026-12-18
   // `subquadratic/subq-savant-1.4:free` went `hidden` and left with them.
-  // The result is exact: all 90 default-view rows that carry
+  // The result is exact: all 91 default-view rows that carry
   // `reasoningEfforts` are in this map, and their levels match
   // `?view=client` exactly, order included.
   //
@@ -104,6 +104,10 @@ export const KNOWN_EFFORTS: Readonly<Record<string, readonly string[]>> = {
   // GPT-6.2 pair. The pricing slug `gemini-4-neon` is an explicit reviewed
   // alias, not an inferred identity.
   'google/gemini-4-neon': ['low', 'medium', 'high', 'xhigh'],
+  // 2026-12-21 (command-code@1.100.1 + catalog sync): Gemini Helium lands on
+  // GOAT with four selectable levels (no `max`) and image input; the
+  // catalog's `reasoningEfforts` and the 1.100.1 registry row agree.
+  'google/gemini-helium': ['low', 'medium', 'high', 'xhigh'],
   'google/gemini-3.1-flash-lite': ['low', 'medium', 'high'],
   'google/gemini-3.5-flash': ['low', 'medium', 'high'],
   'google/gemini-3.5-flash-lite': ['low', 'medium', 'high'],
@@ -427,6 +431,10 @@ export const KNOWN_IMAGE_MODELS: ReadonlySet<string> = new Set([
   // 2026-11-25: inputModalities:["text","image"] in `?view=client`, the 1.93.3
   // registry row, `caps.vision: true` and the models docs page.
   'google/gemini-4-neon',
+  // 2026-12-21 (command-code@1.100.1 + catalog sync):
+  // inputModalities:["text","image"] in `?view=client` and the 1.100.1
+  // registry row; the pricing page's `caps.vision` is true as well.
+  'google/gemini-helium',
   'google/gemini-3.1-flash-lite',
   'google/gemini-3.5-flash',
   'google/gemini-3.5-flash-lite',
@@ -671,6 +679,10 @@ export const KNOWN_IMAGE_MODELS: ReadonlySet<string> = new Set([
  * `reflection/beam:free` took at 1.84.0. The retired free Beam row stays listed:
  * both sources still serve its `zdr:false` and retirement alone is not coverage
  * evidence, exactly like the free Laguna row.
+ *
+ * 2026-12-21 (command-code@1.100.1 + catalog sync) adds `google/gemini-helium`
+ * (25 -> 26): both `?view=client` and the 1.100.1 artifact's exclusion set
+ * serve `zdr:false`, and the pricing page tip says "Not routed under ZDR".
  */
 export const KNOWN_NON_ZDR_MODELS: ReadonlySet<string> = new Set([
   'MiniMaxAI/MiniMax-M3',
@@ -691,6 +703,10 @@ export const KNOWN_NON_ZDR_MODELS: ReadonlySet<string> = new Set([
   // previews, the pricing page carries no ZDR note for this row — the artifact
   // is the evidence, and the sibling `deepseek-v4.1-flash` stays ZDR-covered.
   'deepseek/deepseek-v4.1-flash-fast',
+  // 2026-12-21 (command-code@1.100.1 + catalog sync): both `?view=client` and
+  // the 1.100.1 artifact's exclusion set mark Gemini Helium `zdr:false`; the
+  // pricing page's tip also says it is not routed under ZDR.
+  'google/gemini-helium',
   // 2026-10-16 (1.84.0 sync). LongCat's verdict followed the id, not the other
   // way round: the catalog now serves `zdr:false` for the paid
   // `meituan/LongCat-2.0` and `zdr:true` for the `:free` row that 1.82.4 had
@@ -949,8 +965,8 @@ export const PINNED_TEMPERATURE_MODELS: ReadonlySet<string> = new Set([
  * **Generated — do not hand-edit.** `scripts/sync-output-limits.mjs` rewrites
  * this literal from models.dev; run it after a catalog sync, and use its
  * `--check` in CI. Command Code resells these models through their VENDOR's own
- * API, so the vendor's published ceiling is the value recorded: 96 of the 114
- * ids in `KNOWN_PLANS` as of 2026-12-18 (91 of 104 on 2026-11-18). Each row carries a comment naming the
+ * API, so the vendor's published ceiling is the value recorded: 95 of the 115
+ * ids in `KNOWN_PLANS` as of 2026-12-21 (91 of 104 on 2026-11-18). Each row carries a comment naming the
  * entry it came from. The table follows that map, so a row retired from it —
  * `poolside/laguna-s-2.1-free` (32768) on 2026-11-06 — leaves this literal
  * too; a stale session asking for it falls back to the learned ceiling (one
@@ -977,7 +993,12 @@ export const PINNED_TEMPERATURE_MODELS: ReadonlySet<string> = new Set([
  * conflicting provider values and no vendor row.
  * The 2026-12-18 run moves the table 94 -> 96: both Mistral 5 rows resolve at
  * 262144 from one unanimous provider vote, and the retired SubQ Savant `:free`
- * row leaves the map with `KNOWN_PLANS`. The unlisted count is 18.
+ * row leaves the map with `KNOWN_PLANS`. The 2026-12-21 run moves the table
+ * 96 -> 95: `google/gemini-helium` resolves from Google's own row at 65536;
+ * `mistral/mistral-5-flash` and `mistral/mistral-5-nano` leave because
+ * models.dev now reports two conflicting output values for each and no vendor
+ * row (third-party drift, not a Command Code catalog change), so both return to
+ * runtime learning. The unlisted count is 20.
  *
  * No row needs a hand-recorded pin as of 2026-10-16: the one that did
  * (`inclusionai/ling-3.0-flash-sante:free`, pinned at 32768 because it had lost
@@ -1054,6 +1075,8 @@ export const MODEL_OUTPUT_TOKEN_LIMITS: ReadonlyMap<string, number> = new Map([
   ['google/gemini-4-carbon', 32768],
   // google
   ['google/gemini-4-neon', 65536],
+  // google
+  ['google/gemini-helium', 65536],
   // openai
   ['gpt-5.3-codex', 128000],
   // openai
@@ -1108,10 +1131,6 @@ export const MODEL_OUTPUT_TOKEN_LIMITS: ReadonlyMap<string, number> = new Map([
   ['MiniMaxAI/MiniMax-M2.7', 131072],
   // minimax
   ['MiniMaxAI/MiniMax-M3', 524288],
-  // 1 provider(s), unanimous
-  ['mistral/mistral-5-flash', 262144],
-  // 1 provider(s), unanimous
-  ['mistral/mistral-5-nano', 262144],
   // moonshotai
   ['moonshotai/Kimi-K2.6', 262144],
   // moonshotai
@@ -1248,6 +1267,9 @@ export const DEFAULT_MESSAGES_MAX_TOKENS = 64_000
  * `zai-org/GLM-5.4` at GOAT (both Vision) — so the map tracks the default
  * view's 107 ids, 62 of them paid Go plus 2 free.
  * Per-entry tags below name the releases that added or moved each row.
+ * The 2026-12-18 sync adds the Mistral 5 pair at Go and takes the map to the
+ * default view's 114 ids; the 2026-12-21 sync adds `google/gemini-helium` at
+ * GOAT, taking it to 115.
  *
  * The Provider API exposes no plan metadata, so this snapshot is the source of
  * truth for the picker's plan annotation — it answers "which plan do I need to
@@ -1462,11 +1484,15 @@ export const KNOWN_PLANS: Readonly<Record<string, string>> = {
   // page's embedded availability grants every tier — the "all":true shape. Text
   // only (see `KNOWN_IMAGE_MODELS`), unlike its two launch siblings below.
   'amazon/ergo-1.0': 'go',
-  // --- GOAT (12 more) ---
+  // --- GOAT (13 more) ---
   // 2026-11-07 (catalog-only sync): `minimumPlan: "individual-goat"` in
   // `?view=client`, and the pricing page's embedded availability has
   // `individual-go: false`; the go/goat/pro/max plan pages all list the row.
   'deepseek/deepseek-v4.1-flash-ultrafast': 'goat',
+  // 2026-12-21 (command-code@1.100.1 + catalog sync): `minimumPlan:`
+  // "individual-goat" in `?view=client`; individual-go is false in the pricing
+  // page's embedded availability while every tier above GOAT is true.
+  'google/gemini-helium': 'goat',
   // command-code@1.79.2 lowers the 1.78.0 Pro gate to GOAT: individual-go
   // remains false, individual-goat and all higher tiers are true.
   'claude-haiku-5-5': 'goat',

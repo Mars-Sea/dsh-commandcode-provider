@@ -756,6 +756,14 @@ test('every new-arrival model carries an output ceiling or is left to runtime le
   // map emptied. Muse Wonder takes over the assertion: 131072 against a
   // 1 048 576-token window, so the table is still demonstrably not the window.
   assert.ok(MODEL_OUTPUT_TOKEN_LIMITS.get('meta/muse-wonder-1.0')! < 1_048_576)
+  // 2026-12-21 (command-code@1.100.1 + catalog sync): Gemini Helium resolves
+  // from Google's own models.dev row at 65,536. The two Mistral 5 ceilings leave
+  // the generated table because models.dev now reports conflicting output
+  // values for each (third-party drift, not a Command Code catalog change);
+  // both fall back to runtime learning.
+  assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('google/gemini-helium'), 65_536)
+  assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('mistral/mistral-5-flash'), undefined)
+  assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('mistral/mistral-5-nano'), undefined)
 })
 
 test('响应头连续超时按同一会话的网关和预算独立计数', async () => {
@@ -825,4 +833,34 @@ test('同一网关更换凭据后独立统计响应头超时次数', async () =>
   assert.equal((await generateFailure(adapter)).code, 'TIMEOUT')
   account = 'first'
   assert.equal((await generateFailure(adapter)).code, 'PROVIDER_HTTP_ERROR')
+})
+
+test('官方文档中的 403 非套餐类拒绝给出精准不扣费诊断且不触发换号', async () => {
+  const cases = [
+    { code: 'model_region_unavailable', zh: /地区暂不提供该模型服务.*不扣费/, en: /not served in your region.*not charged/i },
+    { code: 'content_policy_refused', zh: /内容安全策略拒绝.*不扣费/, en: /content policy.*not charged/i },
+    { code: 'upstream_refused', zh: /上游服务商拒绝.*不扣费/, en: /upstream provider refused.*not charged/i },
+  ]
+  for (const item of cases) {
+    let rotated = false
+    const adapter = makeAdapter({
+      options: OPENAI_OPTIONS,
+      rotateApiKey: async () => { rotated = true; return 'second-key' },
+      fetchImpl: (async () => Response.json({
+        error: { type: 'permission_error', code: item.code, message: 'refused' },
+      }, { status: 403 })) as typeof fetch,
+    })
+    await assert.rejects(
+      collect(adapter.stream({ provider: 'commandcode', model: 'deepseek/deepseek-v4.1-flash', messages: [userMessage('hi')] })),
+      (error: unknown) => {
+        const actual = error as { code?: string; message?: string; failure?: { status?: number } }
+        assert.equal(actual.code, 'PROVIDER_HTTP_ERROR')
+        assert.equal(actual.failure?.status, 403)
+        assert.match(actual.message ?? '', item.zh)
+        assert.match(actual.message ?? '', item.en)
+        return true
+      },
+    )
+    assert.equal(rotated, false, `${item.code} must not trigger account rotation`)
+  }
 })

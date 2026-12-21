@@ -246,7 +246,7 @@ Command Code can serve a request only through upstreams that retain no prompts o
 
 ## Notes & limitations
 
-- **Image input is model-gated** — only Vision models accept images; text-only models refuse them, and dsh rejects switching a text-only model into an image-bearing session. The adapter reports the size actually put on the wire (long edge 1568, encoded bytes capped at 1 MiB), and the provider caps a single request (around 50 MB, undocumented); images beyond that budget are replaced by a short "image omitted" note, and an over-sized request is retried once with a smaller image budget.
+- **Image input is model-gated** — only Vision models accept images; text-only models refuse them, and dsh rejects switching a text-only model into an image-bearing session. The adapter reports the size actually put on the wire (long edge 1568, encoded bytes capped at 1 MiB), and the provider caps a single request body at 32 MiB; images beyond the standing 24 MiB budget are replaced by a short "image omitted" note, and an over-sized request is retried once with a smaller image budget.
 - **No `stop` sequences** — requests carrying one fail.
 - **Reasoning replay depends on the protocol.** CLI uses `reasoning` blocks and OpenAI uses `reasoning_content`. Both can supply a placeholder when a thinking model needs one. Messages replays only matching signed thinking blocks or the original encrypted blocks. All three replay only tool calls with matching results.
 - The plugin trims trailing slashes from the gateway URL and keeps the reverse proxy path. Use the credential field for secrets. URLs with a username or password are rejected. After a gateway change, restart any request that stopped because its key could no longer be verified.

@@ -261,6 +261,70 @@ test('dual-endpoint models prefer /messages for prompt caching and honour explic
     'a Messages-only model ignores forced openai because Chat Completions refuses it')
 })
 
+test('auto 下会话标题在双端点模型上改走 Chat Completions，普通对话仍走 Messages', async (t) => {
+  // 现场复现（2026-12-21）：Messages 端点的 DeepSeek 即使不传 thinking 也会先
+  // 思考，64 个输出词元全花在 reasoning 上以 max_tokens 结束、没有正文，标题
+  // 于是永远停留为首句回退。Chat Completions 的 reasoning_effort:'off' 才真
+  // 能关闭思考；标题没有 Prompt Cache 复用价值，普通对话则继续走 Messages。
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-title-chat-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const calls: Array<{ path: string; body: Record<string, unknown> }> = []
+  const adapter = new CommandCodeAdapter({
+    options: () => ({
+      apiBase: 'https://api.commandcode.ai',
+      workingDir: '/tmp/project',
+      modelsCachePath: join(dir, 'models.json'),
+      requestTimeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
+      streamIdleTimeoutMs: DEFAULT_STREAM_IDLE_TIMEOUT_MS,
+    }),
+    resolveApiKey: async () => 'k',
+    fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input))
+      if (url.pathname === '/provider/v1/models') {
+        return Response.json({ object: 'list', data: [{
+          id: 'deepseek/deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', context_length: 1_000_000,
+          max_output_tokens: 131_072, supported_endpoints: ['/chat/completions', '/responses', '/messages'],
+        }] })
+      }
+      if (url.pathname !== '/provider/v1/chat/completions' && url.pathname !== '/provider/v1/messages') {
+        return Response.json({})
+      }
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      calls.push({ path: url.pathname, body })
+      if (url.pathname === '/provider/v1/chat/completions') {
+        return new Response('data: {"choices":[{"delta":{"content":"会话标题"},"finish_reason":"stop"}]}\n\n', {
+          status: 200, headers: { 'content-type': 'text/event-stream' },
+        })
+      }
+      return messagesStream('普通对话')
+    }) as unknown as typeof fetch,
+  })
+  await adapter.listModels('commandcode', { unfiltered: true })
+
+  const title = await collect(adapter.stream({
+    provider: 'commandcode', model: 'deepseek/deepseek-v4.1-flash', purpose: 'session-title',
+    maxTokens: 64, reasoningEffort: ReasoningEffortId('off'), messages: [userMessage('生成会话标题')],
+  }))
+  assert.ok(title.some(chunk => chunk.type === 'text-delta' && chunk.text === '会话标题'))
+  assert.equal(calls[0]!.path, '/provider/v1/chat/completions')
+  assert.equal(calls[0]!.body.reasoning_effort, 'off')
+  assert.equal(calls[0]!.body.max_tokens, 64)
+
+  await collect(adapter.stream({
+    provider: 'commandcode', model: 'deepseek/deepseek-v4.1-flash', messages: [userMessage('hi')],
+  }))
+  assert.equal(calls[1]!.path, '/provider/v1/messages', '普通对话保留 Messages 的 Prompt Cache 路由 (#142)')
+
+  await collect(adapter.stream({
+    provider: 'commandcode', model: 'deepseek/deepseek-v4.1-flash', purpose: 'auto-review', temperature: 0,
+    messages: [userMessage('review')],
+  }))
+  assert.equal(calls[2]!.path, '/provider/v1/messages', '自动审查不是标题调用，不触发标题专用旁路')
+  assert.equal(calls[2]!.body.max_tokens, 131_072, '自动审查未设小额预算，不会复现标题的 64 词元饥饿')
+  assert.equal(calls[2]!.body.temperature, undefined, 'Messages 的自适应思考不发送 temperature')
+  assert.deepEqual(calls[2]!.body.thinking, { type: 'adaptive' })
+})
+
 test('leaked DSML tool-call markup in plain text fails with retryable EMPTY_RESPONSE when tools are present (issue #139)', async () => {
   const leaked = [
     '</｜DSML｜ calls>',

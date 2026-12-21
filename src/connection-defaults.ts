@@ -85,7 +85,16 @@
 // unchanged. The one new conditional `x-cli-surface-version` header belongs to
 // the CLI's own surfaces and is not sent here. Live catalog rows carry the
 // actual changes; see `./capabilities.ts` and `./model-prices.ts`.
-export const COMMAND_CODE_CLI_VERSION = '1.99.0'
+//
+// The 2026-12-21 move to 1.100.1 covers three CLI releases (1.99.1 through
+// 1.100.1): MOAT credits at login or `/connect`, Esc telling the model the
+// stopped turn is cancelled, VS Code keybindings working without
+// `/terminal-setup`, MOAT membership shown in `/status`, and `/terminal-setup`
+// installing all unbound keys. They are CLI-only: no provider-route literal,
+// request-header name used by this adapter or chat-body field count changes.
+// The live catalog gains `google/gemini-helium`; see `./model-snapshot.ts` and
+// `./model-prices.ts`.
+export const COMMAND_CODE_CLI_VERSION = '1.100.1'
 export const DEFAULT_API_BASE = 'https://api.commandcode.ai'
 
 export const MODELS_TIMEOUT_MS = 10_000

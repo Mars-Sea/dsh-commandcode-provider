@@ -981,10 +981,17 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
     this.messagesImageFallbackCache.set(this.modelCacheKey(apiBase, model), Date.now())
   }
 
-  private resolveProtocol(connection: C, apiKey: string | undefined, model: string, entry?: CommandCodeModel, hasImages = false): CommandCodeProtocol {
+  private resolveProtocol(
+    connection: C,
+    apiKey: string | undefined,
+    model: string,
+    entry?: CommandCodeModel,
+    hasImages = false,
+    preferChat = false,
+  ): CommandCodeProtocol {
     const { apiBase } = connection
     const selected = protocolBeforeAccount(connection.protocol, modelRoutes(model, entry),
-      hasImages && this.shouldBypassMessagesForImages(apiBase, model))
+      hasImages && this.shouldBypassMessagesForImages(apiBase, model), preferChat)
     if (selected !== undefined) return selected
     if (apiKey === undefined) return 'openai'
     const cached = this.cachedProtocol(apiBase, apiKey)
@@ -1233,6 +1240,14 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
     const effortIntent = options.purpose === 'session-title'
       ? titleEffortIntent(connection.titleEffort, supported, options.reasoningEffort as string | undefined)
       : options.reasoningEffort as string | undefined
+    // Messages has no `off` effort, and DeepSeek on that endpoint thinks even
+    // when `thinking` is omitted. A 64-token title call then ends at max_tokens
+    // with only reasoning (live repro), so the title stays on the first-prompt
+    // fallback forever. Title calls are one-shot and gain nothing from the
+    // Messages prompt cache; when `off` is the intent, let a dual-endpoint model
+    // take Chat Completions (its reasoning_effort:'off' is real), while normal
+    // turns keep Messages for caching (#142).
+    const preferChatForTitle = options.purpose === 'session-title' && effortIntent === 'off'
 
     const systemText = [
       options.system ?? '',
@@ -1283,7 +1298,7 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
       } finally { finishBody() }
     }
 
-    const provisionalProtocol = this.resolveProtocol(connection, undefined, options.model, modelEntry, requestCarriesImages)
+    const provisionalProtocol = this.resolveProtocol(connection, undefined, options.model, modelEntry, requestCarriesImages, preferChatForTitle)
     const finishCredentials = timing.phase('credentials')
     const credentials = this.deps.resolveApiKey(connection, options.model, options.signal)
     // 两条路径都可能在对方完成前失败；先挂处理器，避免其中一条的拒绝变成未处理
@@ -1310,7 +1325,7 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
     // Endpoint protocol: billing/cache may know Go plan -> CLI; unknown
     // accounts default to the documented Provider Chat Completions surface
     // (`resolveProtocol()` routes Claude to Messages on Provider API access).
-    let protocol: CommandCodeProtocol = this.resolveProtocol(connection, apiKey, options.model, modelEntry, requestCarriesImages)
+    let protocol: CommandCodeProtocol = this.resolveProtocol(connection, apiKey, options.model, modelEntry, requestCarriesImages, preferChatForTitle)
     // Image gate, now that BOTH the credential and the real transport are known.
     //
     // - The budget half was already counted (pure) before the first I/O.
@@ -1436,8 +1451,12 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
           continue
         }
         if (decision.kind === 'openai') {
-          priorMessagesRejection = { kind: 'messages-image', identifier: decision.identifier }
-          messagesImageFallbackPending = true
+          priorMessagesRejection = {
+            kind: decision.reason === 'overloaded' ? 'messages-overloaded' : 'messages-image',
+            identifier: decision.identifier,
+          }
+          // 仅含图拒绝写 10 分钟图片旁路记忆；通道过载属于瞬时拥塞，不缓存成图片不兼容。
+          messagesImageFallbackPending = decision.reason === 'image'
           protocol = 'openai'
           body = await waitForResult(buildBody('openai'), options.signal)
           continue
@@ -1505,7 +1524,7 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
             // 权限拒绝同理：它属于刚被换下的那把密钥，不能跟着新账号继续报。
             priorMessagesRejection = undefined
             messagesImageFallbackPending = false
-            const nextProtocol = this.resolveProtocol(connection, apiKey, options.model, modelEntry, messagesCarryImages(requestOptions.messages))
+            const nextProtocol = this.resolveProtocol(connection, apiKey, options.model, modelEntry, messagesCarryImages(requestOptions.messages), preferChatForTitle)
             if (nextProtocol !== protocol) {
               protocol = nextProtocol
               requestOptions = withSurfaceOffload(

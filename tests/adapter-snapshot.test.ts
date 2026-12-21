@@ -126,6 +126,9 @@ test('known efforts snapshot covers the models the catalog advertises', () => {
   assert.equal(KNOWN_EFFORTS['subquadratic/subq-savant-1.4:free'], undefined)
   assert.deepEqual(KNOWN_EFFORTS['mistral/mistral-5-flash'], ['low', 'high', 'max'])
   assert.deepEqual(KNOWN_EFFORTS['mistral/mistral-5-nano'], ['low', 'high', 'max'])
+  // 2026-12-21 (command-code@1.100.1 + catalog sync): Gemini Helium joins at
+  // GOAT with four selectable levels (no `max`).
+  assert.deepEqual(KNOWN_EFFORTS['google/gemini-helium'], ['low', 'medium', 'high', 'xhigh'])
   assert.equal(KNOWN_EFFORTS['recursive/flint-v1.1:free'], undefined)
   assert.deepEqual(KNOWN_EFFORTS['xai/grok-4.7'], ['low', 'medium', 'high', 'xhigh'])
   // 2026-12-09 (command-code@1.96.1 sync): MiMo V2.6 Flash/Pro/Pro UltraSpeed
@@ -403,6 +406,9 @@ test('known image models snapshot has stable anchor entries', () => {
   assert.ok(!KNOWN_IMAGE_MODELS.has('subquadratic/subq-savant-1.4:free'))
   assert.ok(KNOWN_IMAGE_MODELS.has('mistral/mistral-5-flash'))
   assert.ok(KNOWN_IMAGE_MODELS.has('mistral/mistral-5-nano'))
+  // 2026-12-21: Gemini Helium is image-capable per `?view=client` and the
+  // 1.100.1 registry row.
+  assert.ok(KNOWN_IMAGE_MODELS.has('google/gemini-helium'))
   // 2026-10-24: inputModalities ["text","image"] in the live catalog, and both
   // the pricing page and the models docs page label the row Vision.
   assert.ok(KNOWN_IMAGE_MODELS.has('moonshotai/Kimi-K3.1-Pro'))
@@ -577,6 +583,10 @@ test('known plan snapshot tiers models by the official plan pages', () => {
   assert.equal(KNOWN_PLANS['subquadratic/subq-savant-1.4:free'], undefined)
   assert.equal(KNOWN_PLANS['mistral/mistral-5-flash'], 'go')
   assert.equal(KNOWN_PLANS['mistral/mistral-5-nano'], 'go')
+  // 2026-12-21 (command-code@1.100.1 + catalog sync): Gemini Helium requires
+  // GOAT (`minimumPlan: "individual-goat"` in the live catalog).
+  assert.equal(KNOWN_PLANS['google/gemini-helium'], 'goat')
+  assert.equal(planLabel('google/gemini-helium'), 'GOAT')
   // 2026-11-18 (1.89.3 sync): Hy4 is Go on catalog, artifact registry row and
   // pricing availability alike; the OpenAI 6.2 pair splits the tiers its
   // predecessors held — Sol at Pro, Astra at Provider.
@@ -930,7 +940,7 @@ test('CLI version and API base constants are stable', () => {
   // record — what each upstream version added and what was re-verified unchanged — lives
   // in CHANGELOG.md (whose newest published entry may lag the pinned constant); this
   // assertion pins the constant only.
-  assert.equal(COMMAND_CODE_CLI_VERSION, '1.99.0')
+  assert.equal(COMMAND_CODE_CLI_VERSION, '1.100.1')
   assert.equal(DEFAULT_API_BASE, 'https://api.commandcode.ai')
 })
 

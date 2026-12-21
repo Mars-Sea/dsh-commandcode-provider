@@ -207,6 +207,16 @@ test('per-model allowances resolve by the same slug rules as prices', () => {
   assert.equal(modelAllowanceFor(''), undefined)
 })
 
+test('2026-12-21 sync: Gemini Helium carries the official rates and allowance', () => {
+  const price = byId.get('google/gemini-helium')
+  assert.ok(price)
+  assert.deepEqual(
+    [price.inputCost, price.outputCost, price.cacheReadCost, price.cacheWriteCost],
+    [1.5, 7.5, 0.075, undefined],
+  )
+  assert.deepEqual(modelAllowanceFor('google/gemini-helium'), { go: 6, goat: 15, pro: 25 })
+})
+
 test('every priced catalog model carries the three published allowance brackets', () => {
   // 本轮官网为三个套餐分别发布额度；缺项可能是同步丢失，不能以相邻档替代。
   const missing: string[] = []
