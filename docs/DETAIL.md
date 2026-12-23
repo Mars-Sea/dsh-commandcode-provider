@@ -16,6 +16,6 @@
 ## Notes
 
 - You need your own Command Code account, API key or subscription, and must follow its terms of service. This project is not affiliated with Command Code, Inc.
-- Requires Node.js **24.9+** and dsh `>=0.2.2-rc.1 <0.2.3-0 || >=0.3.0-alpha.1 <0.3.1-0`.
+- Requires Node.js **24.9+** and dsh `>=0.2.2-rc.1 <0.2.3-0 || >=0.3.0-alpha.1 <0.3.1-0 || >=0.4.0-alpha.1 <0.4.1-0`.
 - Provider requests use the configured gateway. The browser may check npm for updates and fetch public service status from GitHub or jsDelivr. History analysis runs inside the host.
 - Gateway URLs keep the proxy path, ignore trailing slashes and reject embedded usernames and passwords. Restart sign-in if the target changes. Check the original account if a credential write already completed.

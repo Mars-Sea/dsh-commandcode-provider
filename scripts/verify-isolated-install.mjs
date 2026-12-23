@@ -57,8 +57,8 @@ if (declaredPeerRange !== expectedPeerRange) {
 }
 
 const branches = declaredEngineRange.split(' || ').map(parseReleaseChannel)
-if (branches.length < 1 || branches.length > 2) {
-  throw new Error(`expected one or two channel branches, got ${branches.length}`)
+if (branches.length < 1 || branches.length > 3) {
+  throw new Error(`expected one to three channel branches, got ${branches.length}`)
 }
 for (const version of declaredVersions) {
   if (!branches.some(branch => admitsRelease(branch, version))) {

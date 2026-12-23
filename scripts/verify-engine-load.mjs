@@ -1468,8 +1468,22 @@ async function checkReasoningRetry(staged, engineModules) {
 }
 
 /** 经真实宿主验证整数窗口及其默认预算，避免只有适配器元数据断言通过。 */
-async function checkContextWindowBudget(staged, engineModules) {
+async function checkContextWindowBudget(staged, engineModules, engineVersion) {
   if (staged === undefined) return
+  // DSH 0.4.0-alpha.1 added host-side output-cap fitting inside the model's
+  // context window (dsh-llm output-cap.ts): one quarter of the room, capped at
+  // 32,768 tokens, is held back for the input estimate. The plugin's metadata
+  // still declares the raw budget — the host lowers what it sends on the wire,
+  // and the assertions below follow that contract on each host line.
+  const [major = 0, minor = 0] = String(engineVersion ?? '0.0.0').split('-')[0].split('.').map(Number)
+  const hostFitsOutput = major > 0 || minor >= 4
+  // estimateRequestInputTokens() for the one-message request built below:
+  // ceil('合成请求'.length / 4) + 4 block overhead + 4 role overhead = 9.
+  const fittedOutputCap = (configured, contextWindow) => {
+    const room = contextWindow - 9
+    const fitted = Math.min(configured, Math.floor(room - Math.min(32768, room / 4)))
+    return Math.max(Math.min(1024, configured), fitted)
+  }
   const require = createRequire(join(dirname(engineModules), 'context-window-probe.cjs'))
   const load = async name => import(pathToFileURL(require.resolve(name)).href)
   const [{ Context }, llm, plugin] = await Promise.all([
@@ -1531,7 +1545,10 @@ async function checkContextWindowBudget(staged, engineModules) {
           })) assembly.push(chunk)
           assert.equal(assembly.finish.kind, 'stop')
         }
-        assert.deepEqual(sent, [scenario.expected, Math.min(65536, scenario.expected)])
+        // Host fitting uses the effective window (an invalid custom falls back to the catalog).
+        const effectiveWindow = Number.isInteger(scenario.custom) ? scenario.custom : scenario.catalog
+        const hostCap = hostFitsOutput ? fittedOutputCap(scenario.expected, effectiveWindow) : scenario.expected
+        assert.deepEqual(sent, [hostCap, Math.min(65536, hostCap)])
       } catch (error) { verified = false; fail(`${protocol} 上下文预算场景 ${index + 1}：${error.stack ?? error.message}`) }
       finally { await ctx.fiber.dispose() }
     }
@@ -1710,7 +1727,7 @@ async function verify(options) {
     await checkSessionTitle(staged, engine.modules)
     await checkStreamSettlement(staged, engine.modules)
     await checkReasoningRetry(staged, engine.modules)
-    await checkContextWindowBudget(staged, engine.modules)
+    await checkContextWindowBudget(staged, engine.modules, engine.version)
     await checkGatewayRequestFacts(staged, engine.modules)
     const policy = await checkImagePolicy(engine.modules)
     process.stdout.write(`request-image offload contract on this engine: ${policy}\n`)

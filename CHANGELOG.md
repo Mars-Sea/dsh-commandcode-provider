@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **DeepSeek Harness `0.4.0-alpha.1` support.** `0.4.0-alpha.1` and `0.3.0-rc.5` join `dsh.compatibility.dshReleases` and every `@deepseek-ai/dsh-*` peer's exact-version disjunction; `engines.dsh` gains the `>=0.4.0-alpha.1 <0.4.1-0` channel. The development test baseline, Cordis and Schemastery peers now admit the alpha host packages (`cordis 4.2.2-alpha.3`, `schemastery 3.20.2-alpha.3`). The real engine-load smoke passes on official npm `0.3.0-rc.5` and `0.4.0-alpha.1` hosts; its context-window probe now follows the host's new output-cap fitting on 0.4 while keeping the 0.3 expectations.
+
+### Fixed
+
+- **Retry budgets keep working on DSH 0.4: listen to `agent/request-finish` as well as `agent/request-error`.** DSH 0.4.0-alpha.1 removed the `agent/request-error` waterfall (upgrade guide v0.3.0-rc.4) and dispatches `agent/request-finish` for every finished attempt with `config.provider` and `reason`. The old listener was never called there, so the TRANSPORT and transient budgets silently stopped bounding retries. The Host now registers both waterfalls: the 0.3 payload keeps its path, the 0.4 listener delegates successful finishes untouched and passes failed `reason.failure` through the same budget logic. Covered by new regression tests for both budgets, cancellation, provider filtering and step resets on synthetic payloads.
+
 All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).

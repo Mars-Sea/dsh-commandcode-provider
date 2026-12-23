@@ -155,6 +155,81 @@ test('hands a budgeted retry to dsh-llm-retry instead of short-circuiting the wa
   assert.equal(downstream, 1)
 })
 
+test('the 0.4 agent/request-finish waterfall gets the same budgets, and successful attempts delegate untouched', async () => {
+  // DSH 0.4.0-alpha.1 removed `agent/request-error` and dispatches
+  // `agent/request-finish` for EVERY attempt (config.provider + reason).
+  // Before this hook existed, the budgets were silently dead on 0.4: every
+  // outage rode the route policy's near-unbounded backoff.
+  const { registerRetryHooks } = await import('../src/host-retry.ts')
+  type Listener = (...args: any[]) => unknown
+  const listeners = new Map<string, Listener[]>()
+  const host = {
+    on(name: string, fn: Listener, opts?: { prepend?: boolean }) {
+      const list = listeners.get(name) ?? []
+      if (opts?.prepend) list.unshift(fn)
+      else list.push(fn)
+      listeners.set(name, list)
+    },
+    logger: { warn() {} },
+  }
+  registerRetryHooks(host as unknown as Parameters<typeof registerRetryHooks>[0], 'commandcode', () => 1)
+  assert.equal(listeners.get('agent/request-error')?.length, 1, '0.3 hosts still receive the old listener')
+  const finish = listeners.get('agent/request-finish') ?? []
+  assert.equal(finish.length, 1, '0.4 hosts receive the request-finish listener')
+
+  const agent = { session: {} }
+  const signal = new AbortController().signal
+  let downstream = 0
+  const next = async () => { downstream++; return 'handled by host' as const }
+  const dispatch = (payload: object): Promise<unknown> => {
+    const call = (index: number): Promise<unknown> => {
+      const fn = finish[index]
+      return fn === undefined ? next() : Promise.resolve(fn(payload, () => call(index + 1)))
+    }
+    return call(0)
+  }
+  const aborted = new AbortController()
+  aborted.abort()
+  const failed = (code: string, message: string) => ({
+    agent,
+    config: { provider: 'commandcode' },
+    reason: { kind: 'error', failure: { code, message } },
+    signal,
+  })
+
+  // A successful attempt must never be retried or spend a slot. Repeating it
+  // many times would exhaust any budget that wrongly consumed success.
+  for (let i = 0; i < 10; i += 1) {
+    assert.equal(await dispatch({ agent, config: { provider: 'commandcode' }, reason: { kind: 'stop' }, signal }), 'handled by host')
+  }
+  // Wrong provider and cancelled turns delegate without spending budget.
+  assert.equal(await dispatch({ agent, config: { provider: 'other' }, reason: { kind: 'error', failure: { code: 'TRANSPORT', message: 'offline' } }, signal }), 'handled by host')
+  assert.equal(await dispatch({ ...failed('TRANSPORT', 'offline'), signal: aborted.signal }), 'handled by host')
+  assert.equal(downstream, 12)
+
+  // Transport budget = 1: the first TRANSPORT failure delegates to the
+  // official executor, the next one surfaces with the budget diagnosis.
+  assert.equal(await dispatch(failed(TRANSPORT_FAILURE_CODE, 'offline')), 'handled by host')
+  await assert.rejects(dispatch(failed(TRANSPORT_FAILURE_CODE, 'offline')), /still failed after 1 automatic retries/)
+  assert.equal(downstream, 13)
+  // A new step clears the transport count; a fresh agent has its own.
+  for (const listener of listeners.get('session/event') ?? []) listener(agent.session, { type: 'step/start' })
+  assert.equal(await dispatch(failed(TRANSPORT_FAILURE_CODE, 'offline')), 'handled by host')
+
+  // Ordinary transient budget is enforced through the same event too.
+  const transientAgent = { session: {} }
+  const transient = (code: string, message: string) => ({
+    agent: transientAgent,
+    config: { provider: 'commandcode' },
+    reason: { kind: 'error', failure: { code, message } },
+    signal,
+  })
+  for (let i = 0; i < 3; i += 1) {
+    assert.equal(await dispatch(transient('SERVER', 'HTTP 520')), 'handled by host')
+  }
+  await assert.rejects(dispatch(transient('SERVER', 'HTTP 520')), /3 次自动重试.*SERVER.*HTTP 520/)
+})
+
 test('the Host schema bound is the ceiling the module exports', async () => {
   // The client bundle cannot import this node-side module, so the settings page
   // mirrors the bound as a literal: one below this rejects a value the Host

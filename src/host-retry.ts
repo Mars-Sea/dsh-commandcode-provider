@@ -35,11 +35,19 @@ export function registerRetryHooks(ctx: Context, providerId: string, readBudget:
   // exhausted budget surfaces the failure instead of scheduling a retry).
   //
   // The session → agent map exists for the reset below: `session/event` carries
-  // the session, and the agent is the natural budget key (it is what the
-  // request-error payload hands over). Weak on BOTH sides so a long-lived Host
-  // cannot be held open by sessions whose turn never appended a `turn/end`.
+  // the session, and the agent is the natural budget key (it is what both
+  // request-failure payloads hand over). Weak on BOTH sides so a long-lived
+  // Host cannot be held open by sessions whose turn never appended a `turn/end`.
   const sessionAgents = new WeakMap<object, object>()
-  ctx.on('agent/request-error', async ({ agent, provider, failure, signal }, next) => {
+
+  /** One failed attempt, whichever waterfall delivered it. */
+  const onFailure = async <Action>(
+    agent: object,
+    provider: string,
+    failure: { readonly code: string; readonly message: string },
+    signal: AbortSignal,
+    next: () => Promise<Action>,
+  ): Promise<Action> => {
     // Checked BEFORE the budget: a cancelled turn is the user's own stop, so it
     // must neither be answered with a retry nor consume the slot a later live
     // failure needs.
@@ -58,6 +66,40 @@ export function registerRetryHooks(ctx: Context, providerId: string, readBudget:
     const message = transportBudgetMessage(failure.message, budget)
     ctx.logger.warn(`llm-commandcode: transport retry budget exhausted for ${providerId} (${TRANSPORT_FAILURE_CODE})`)
     throw new Error(message)
+  }
+
+  // DSH 0.3.x: dispatched only for a failed attempt, with the provider and
+  // failure at the top level. Still registered so the plugin keeps its retry
+  // budgets on every host line its engines.dsh admits.
+  ctx.on('agent/request-error', async ({ agent, provider, failure, signal }, next) => {
+    return onFailure(agent, provider, failure, signal, next)
+  }, { prepend: true })
+
+  /*
+   * DSH 0.4.0-alpha.1 replaced that waterfall with `agent/request-finish`
+   * (upgrade guide v0.3.0-rc.4/agent-request-finish-event): it fires for EVERY
+   * finished attempt, carries `config.provider` and `reason: FinishReason`,
+   * and the old `agent/request-error` event is gone. Without this listener the
+   * old hook is never called on 0.4 — transport and transient budgets silently
+   * stop working and an outage rides the route policy's near-unbounded backoff.
+   *
+   * The payload is typed structurally because this bundle is still built
+   * against the 0.3 event declarations, whose Context does not know the new
+   * event name. Only failed attempts reach the shared handler; successful
+   * finishes delegate untouched, as the guide requires.
+   */
+  const requestFinishHost = ctx as unknown as {
+    on(name: 'agent/request-finish', listener: (payload: {
+      agent: object
+      config: { readonly provider: string }
+      reason: { readonly kind: string; readonly failure?: { readonly code: string; readonly message: string } }
+      signal: AbortSignal
+    }, next: () => Promise<unknown>) => Promise<unknown>, options: { prepend: true }): () => boolean
+  }
+  requestFinishHost.on('agent/request-finish', async ({ agent, config, reason, signal }, next) => {
+    if (reason.kind !== 'error' && reason.kind !== 'aborted') return next()
+    if (reason.failure === undefined) return next()
+    return onFailure(agent, config.provider, reason.failure, signal, next)
   }, { prepend: true })
   // Reset the budget at each new STEP — one step is exactly one model request
   // (`step/start` is appended immediately before the call), so this is what
@@ -68,8 +110,9 @@ export function registerRetryHooks(ctx: Context, providerId: string, readBudget:
   // only there would be per-turn, and a network outage would fail every later
   // step of that turn instantly instead of retrying each. `assistant/attempt`
   // is wrong for the opposite reason: the loop appends it for the FAILED
-  // attempt before dispatching `agent/request-error`, so resetting on it would
-  // clear the budget on every failure. `idle` still clears the agent's count,
+  // attempt before dispatching `agent/request-error` (0.3) or
+  // `agent/request-finish` (0.4+), so resetting on it would clear the budget
+  // on every failure. `idle` still clears the agent's count,
   // and the WeakMap drops a finished session on its own.
   ctx.on('session/event', (session, event) => {
     const action = transportResetAction(event.type)
