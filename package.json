@@ -158,7 +158,7 @@
     "@types/node": "^22.0.0",
     "@types/react": "^18.3.1",
     "@types/react-test-renderer": "^19.3.0",
-    "parse5": "8.0.1",
+    "parse5": "8.1.1",
     "react": "^18.2.0",
     "react-test-renderer": "^18.3.1",
     "tsdown": "^0.22.2",

@@ -12,18 +12,11 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 24.9.0
+          node-version: 24.22.3
           cache: npm
       - run: npm ci
-      # 本包的运行时依赖为空（`dependencies: []`），发布产物不带任何第三方运行时包，
-      # 所以阻断项只看生产依赖。开发工具链（tsdown → tinyglobby／fdir → picomatch）目前
-      # 有一个**没有修复版本**的 ReDoS 通告 GHSA-fc5q-39xc-vjpf（CVE-2026-112366，high，
-      # 影响 picomatch ≤ 4.0.7，而 4.0.7 已是 npm 最新版），全量审计仍执行并把结果打到
-      # 日志，但不阻断合并。上游发布修复版本后，把两步合回一条 `npm audit --audit-level=high`。
-      - name: Audit production dependencies
-        run: npm audit --audit-level=high --omit=dev
-      - name: Audit development dependencies (report only)
-        continue-on-error: true
+      # Maintenance tooling also processes external inputs, so audit the entire lockfile.
+      - name: Audit all dependencies
         run: npm audit --audit-level=high
 
   codeql:
