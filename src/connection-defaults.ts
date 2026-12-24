@@ -94,7 +94,18 @@
 // request-header name used by this adapter or chat-body field count changes.
 // The live catalog gains `google/gemini-helium`; see `./model-snapshot.ts` and
 // `./model-prices.ts`.
-export const COMMAND_CODE_CLI_VERSION = '1.100.1'
+//
+// The 2026-12-24 move to 1.100.3 covers two CLI releases (1.100.2 and 1.100.3).
+// 1.100.2 makes a custom provider pointed at the Provider API send
+// `CommandCode-Session-Id` per conversation (this adapter already does on both
+// Provider API transports), removes `amazon/ergo-1.0` from the Messages API
+// (the live `supported_endpoints` now drives auto routing to Chat Completions
+// and the catalog drops its selectable efforts), and hardens CLI thinking,
+// rename and taste-learning flows. 1.100.3 is Design Canvas UI work only.
+// No provider-route literal or chat-body field changes here. The live catalog
+// gains `tencent/hy4.1-flash` and restores the extended Crux Alpha FREE deal;
+// see `./model-snapshot.ts` and `./model-prices.ts`.
+export const COMMAND_CODE_CLI_VERSION = '1.100.3'
 export const DEFAULT_API_BASE = 'https://api.commandcode.ai'
 
 export const MODELS_TIMEOUT_MS = 10_000

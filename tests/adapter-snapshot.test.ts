@@ -109,9 +109,12 @@ test('known efforts snapshot covers the models the catalog advertises', () => {
   assert.ok(!KNOWN_EFFORTS['inclusionai/ling-3.0-flash-sante:free'])
   assert.deepEqual(KNOWN_EFFORTS['moonshotai/Kimi-K3'], ['low', 'high', 'max'])
   assert.equal(KNOWN_EFFORTS['stepfun/Step-5-Preview'], undefined)
-  // 2026-12-03 (command-code@1.94.0): Ergo 1.0 and the paid Step 5 both take the
+  // 2026-12-03 (command-code@1.94.0): Ergo 1.0 and the paid Step 5 both took the
   // full five-level set, while GLM-5.4 stops at low/high/max.
-  assert.deepEqual(KNOWN_EFFORTS['amazon/ergo-1.0'], ['low', 'medium', 'high', 'xhigh', 'max'])
+  // 2026-12-22: the live catalog now serves `reasoningEfforts: null` for Ergo
+  // 1.0, so it moved to the automatic-reasoning set and must offer no selector.
+  assert.equal(KNOWN_EFFORTS['amazon/ergo-1.0'], undefined)
+  assert.ok(KNOWN_THINKING_MODELS.has('amazon/ergo-1.0'))
   assert.deepEqual(KNOWN_EFFORTS['stepfun/Step-5'], ['low', 'medium', 'high', 'xhigh', 'max'])
   assert.deepEqual(KNOWN_EFFORTS['zai-org/GLM-5.4'], ['low', 'high', 'max'])
   // 2026-12-04 (catalog-only sync): MiniMax M4 and Beam 1.0 Contributor take
@@ -129,16 +132,24 @@ test('known efforts snapshot covers the models the catalog advertises', () => {
   // 2026-12-21 (command-code@1.100.1 + catalog sync): Gemini Helium joins at
   // GOAT with four selectable levels (no `max`).
   assert.deepEqual(KNOWN_EFFORTS['google/gemini-helium'], ['low', 'medium', 'high', 'xhigh'])
+  // 2026-12-22 (catalog-first sync, CLI stays 1.100.1): Claude Sonnet 5.6 and
+  // Opus 5.6 take the Claude five-level set, SubQ Savant 1.5 keeps the three
+  // levels of 1.4. Crux Alpha left after its FREE deal expired; on 2026-12-24
+  // it returned when the deal was extended, and Tencent Hy4.1 Flash joined
+  // with the same `off`/`high` set as hy4-flash.
+  assert.deepEqual(KNOWN_EFFORTS['claude-sonnet-5-6'], ['low', 'medium', 'high', 'xhigh', 'max'])
+  assert.deepEqual(KNOWN_EFFORTS['claude-opus-5-6'], ['low', 'medium', 'high', 'xhigh', 'max'])
+  assert.deepEqual(KNOWN_EFFORTS['subquadratic/subq-savant-1.5'], ['low', 'high', 'max'])
+  assert.deepEqual(KNOWN_EFFORTS['stealth/crux-alpha:free'], ['off', 'high'])
+  assert.deepEqual(KNOWN_EFFORTS['tencent/hy4.1-flash'], ['off', 'high'])
   assert.equal(KNOWN_EFFORTS['recursive/flint-v1.1:free'], undefined)
   assert.deepEqual(KNOWN_EFFORTS['xai/grok-4.7'], ['low', 'medium', 'high', 'xhigh'])
   // 2026-12-09 (command-code@1.96.1 sync): MiMo V2.6 Flash/Pro/Pro UltraSpeed
-  // gained `/effort off` (`["off", "high"]`), Crux Alpha entered with the same
-  // two-level set, and Muse Ember 1.1 joined with all five levels; its `:free`
-  // twin retired on 2026-12-17.
+  // gained `/effort off` (`["off", "high"]`), and Muse Ember 1.1 joined with
+  // all five levels; its `:free` twin retired on 2026-12-17.
   assert.deepEqual(KNOWN_EFFORTS['xiaomi/mimo-v2.6-flash'], ['off', 'high'])
   assert.deepEqual(KNOWN_EFFORTS['xiaomi/mimo-v2.6-pro'], ['off', 'high'])
   assert.deepEqual(KNOWN_EFFORTS['xiaomi/mimo-v2.6-pro-ultraspeed'], ['off', 'high'])
-  assert.deepEqual(KNOWN_EFFORTS['stealth/crux-alpha:free'], ['off', 'high'])
   assert.deepEqual(KNOWN_EFFORTS['meta/muse-ember-1.1'], ['low', 'medium', 'high', 'xhigh', 'max'])
   assert.equal(KNOWN_EFFORTS['meta/muse-ember-1.1:free'], undefined)
   // `stealth/space-bunny-alpha` (command-code@1.65.0, `max` added by 1.73.4)
@@ -398,8 +409,11 @@ test('known image models snapshot has stable anchor entries', () => {
   // The MiMo V2.6 family now carries selectable efforts (`["off", "high"]`),
   // so it stays out of `KNOWN_THINKING_MODELS` (automatic-reasoning only).
   assert.ok(!KNOWN_THINKING_MODELS.has('xiaomi/mimo-v2.6-pro'))
-  // 2026-12-09 (command-code@1.96.1 + catalog sync): Vision rows.
+  // 2026-12-09 (command-code@1.96.1 + catalog sync): Vision rows. Crux Alpha
+  // returned on 2026-12-24 when its FREE deal was extended; Tencent Hy4.1
+  // Flash is also image-capable in `?view=client`.
   assert.ok(KNOWN_IMAGE_MODELS.has('stealth/crux-alpha:free'))
+  assert.ok(KNOWN_IMAGE_MODELS.has('tencent/hy4.1-flash'))
   assert.ok(KNOWN_IMAGE_MODELS.has('meta/muse-ember-1.1'))
   assert.ok(!KNOWN_IMAGE_MODELS.has('meta/muse-ember-1.1:free'))
   assert.ok(!KNOWN_IMAGE_MODELS.has('stealth/tinsel-alpha:free'))
@@ -409,6 +423,12 @@ test('known image models snapshot has stable anchor entries', () => {
   // 2026-12-21: Gemini Helium is image-capable per `?view=client` and the
   // 1.100.1 registry row.
   assert.ok(KNOWN_IMAGE_MODELS.has('google/gemini-helium'))
+  // 2026-12-22 (catalog-first sync): the three new rows advertise
+  // inputModalities ["text","image"] in `?view=client`; none is in the
+  // 1.100.1 registry yet.
+  assert.ok(KNOWN_IMAGE_MODELS.has('claude-sonnet-5-6'))
+  assert.ok(KNOWN_IMAGE_MODELS.has('claude-opus-5-6'))
+  assert.ok(KNOWN_IMAGE_MODELS.has('subquadratic/subq-savant-1.5'))
   // 2026-10-24: inputModalities ["text","image"] in the live catalog, and both
   // the pricing page and the models docs page label the row Vision.
   assert.ok(KNOWN_IMAGE_MODELS.has('moonshotai/Kimi-K3.1-Pro'))
@@ -575,8 +595,13 @@ test('known plan snapshot tiers models by the official plan pages', () => {
   assert.equal(KNOWN_PLANS['thinkingmachines/inkling-2-small'], 'go')
   assert.equal(KNOWN_PLANS['reflection/beam-contributor:free'], 'go')
   assert.equal(KNOWN_PLANS['subquadratic/subq-savant-1.4'], 'go')
-  // 2026-12-09 (command-code@1.96.1 + catalog sync): all four new ids start at Go.
+  // 2026-12-09 (command-code@1.96.1 + catalog sync): all four new ids started
+  // at Go. Crux Alpha returned on 2026-12-24 when its FREE deal was extended,
+  // and Tencent Hy4.1 Flash also starts at Go.
   assert.equal(KNOWN_PLANS['stealth/crux-alpha:free'], 'go')
+  assert.equal(planLabel('stealth/crux-alpha:free'), 'Go')
+  assert.equal(KNOWN_PLANS['tencent/hy4.1-flash'], 'go')
+  assert.equal(planLabel('tencent/hy4.1-flash'), 'Go')
   assert.equal(KNOWN_PLANS['meta/muse-ember-1.1'], 'go')
   assert.equal(KNOWN_PLANS['meta/muse-ember-1.1:free'], undefined)
   assert.equal(KNOWN_PLANS['stealth/tinsel-alpha:free'], undefined)
@@ -587,6 +612,14 @@ test('known plan snapshot tiers models by the official plan pages', () => {
   // GOAT (`minimumPlan: "individual-goat"` in the live catalog).
   assert.equal(KNOWN_PLANS['google/gemini-helium'], 'goat')
   assert.equal(planLabel('google/gemini-helium'), 'GOAT')
+  // 2026-12-22 (catalog-first sync, CLI stays 1.100.1): Claude Sonnet 5.6 is
+  // GOAT, Claude Opus 5.6 is Provider, and SubQ Savant 1.5 starts at Go.
+  assert.equal(KNOWN_PLANS['claude-sonnet-5-6'], 'goat')
+  assert.equal(planLabel('claude-sonnet-5-6'), 'GOAT')
+  assert.equal(KNOWN_PLANS['claude-opus-5-6'], 'provider')
+  assert.equal(planLabel('claude-opus-5-6'), 'Provider')
+  assert.equal(KNOWN_PLANS['subquadratic/subq-savant-1.5'], 'go')
+  assert.equal(planLabel('subquadratic/subq-savant-1.5'), 'Go')
   // 2026-11-18 (1.89.3 sync): Hy4 is Go on catalog, artifact registry row and
   // pricing availability alike; the OpenAI 6.2 pair splits the tiers its
   // predecessors held — Sol at Pro, Astra at Provider.
@@ -682,15 +715,16 @@ test('known deals snapshot has anchors and expiry-aware labels', () => {
   assert.equal(KNOWN_DEALS['stealth/glyph-cluster:free']?.free, true)
   assert.equal(KNOWN_DEALS['stealth/glyph-cluster:free']?.expiresAt, undefined)
   assert.equal(isFreeModel('stealth/glyph-cluster:free'), true)
-  // 2026-12-17 (catalog sync): Crux Alpha's FREE deal now expires
-  // 2026-12-22T00:00:00Z; Muse Ember 1.1's :free twin (expired 2026-12-15) and
-  // Tinsel Alpha's FREE deal were retired with their hidden rows. SubQ Savant
-  // 1.4 reverted to regular paid rates while its `:free` twin's promo is
-  // extended to 2026-12-17T08:00:00Z.
+  // 2026-12-17 (catalog sync): Crux Alpha's FREE deal was dated to expire at
+  // 2026-12-22T00:00:00Z. It was removed at that expiry; on 2026-12-24 it
+  // returned with the deal extended to 2027-01-05T00:00:00Z and a 1,000
+  // requests/day cap, so it ranks as free again.
   assert.equal(KNOWN_DEALS['stealth/crux-alpha:free']?.label, 'FREE')
   assert.equal(KNOWN_DEALS['stealth/crux-alpha:free']?.free, true)
-  assert.equal(KNOWN_DEALS['stealth/crux-alpha:free']?.expiresAt, '2026-12-22T00:00:00Z')
+  assert.equal(KNOWN_DEALS['stealth/crux-alpha:free']?.expiresAt, '2027-01-05T00:00:00Z')
   assert.equal(isFreeModel('stealth/crux-alpha:free'), true)
+  // Muse Ember 1.1's :free twin (expired 2026-12-15) and Tinsel Alpha's FREE
+  // deal had already been retired with their hidden rows.
   assert.equal(KNOWN_DEALS['meta/muse-ember-1.1'], undefined)
   assert.equal(KNOWN_DEALS['meta/muse-ember-1.1:free'], undefined)
   assert.equal(isFreeModel('meta/muse-ember-1.1:free'), false)
@@ -747,8 +781,12 @@ test('dealLabel() hides a deal after its expiry date', () => {
   // SubQ Savant's dated free promo was retired on 2026-12-18 (row hidden and
   // removed from KNOWN_DEALS), so it reports no label at any time.
   assert.equal(dealLabel('subquadratic/subq-savant-1.4:free', Date.parse('2026-12-17T07:59:59Z')), undefined)
-  assert.equal(dealLabel('stealth/crux-alpha:free', Date.parse('2026-12-21T23:59:59Z')), 'FREE')
-  assert.equal(dealLabel('stealth/crux-alpha:free', Date.parse('2026-12-22T00:00:00Z')), undefined)
+  // Crux Alpha's FREE deal returned on 2026-12-24 with a 2027-01-05T00:00:00Z
+  // expiry: it stays live past the old December boundary and hides exactly at
+  // the new one.
+  assert.equal(dealLabel('stealth/crux-alpha:free', Date.parse('2026-12-22T00:00:00Z')), 'FREE')
+  assert.equal(dealLabel('stealth/crux-alpha:free', Date.parse('2027-01-04T23:59:59.999Z')), 'FREE')
+  assert.equal(dealLabel('stealth/crux-alpha:free', Date.parse('2027-01-05T00:00:00Z')), undefined)
   assert.equal(dealLabel('meta/muse-ember-1.1:free', Date.parse('2026-12-14T23:59:59Z')), undefined)
 })
 
@@ -940,7 +978,7 @@ test('CLI version and API base constants are stable', () => {
   // record — what each upstream version added and what was re-verified unchanged — lives
   // in CHANGELOG.md (whose newest published entry may lag the pinned constant); this
   // assertion pins the constant only.
-  assert.equal(COMMAND_CODE_CLI_VERSION, '1.100.1')
+  assert.equal(COMMAND_CODE_CLI_VERSION, '1.100.3')
   assert.equal(DEFAULT_API_BASE, 'https://api.commandcode.ai')
 })
 

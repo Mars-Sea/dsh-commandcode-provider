@@ -973,7 +973,7 @@ interface CommandCodeUsageReport {
   blocked?: UsageBlockReason;
 }
 declare function projectSlugFromPath(pathName: string): string;
-declare const COMMAND_CODE_CLI_VERSION = "1.100.1";
+declare const COMMAND_CODE_CLI_VERSION = "1.100.3";
 declare const DEFAULT_API_BASE = "https://api.commandcode.ai";
 /**
  * Head-of-request timeout: how long to wait for the first response byte.
@@ -1485,6 +1485,11 @@ declare const KNOWN_IMAGE_MODELS: ReadonlySet<string>;
  * 2026-12-21 (command-code@1.100.1 + catalog sync) adds `google/gemini-helium`
  * (25 -> 26): both `?view=client` and the 1.100.1 artifact's exclusion set
  * serve `zdr:false`, and the pricing page tip says "Not routed under ZDR".
+ *
+ * 2026-12-22 (catalog-only sync) adds `claude-opus-5-6` (26 -> 27):
+ * `?view=client` serves `zdr:false` while the 1.100.1 artifact predates the
+ * row, so the catalog verdict alone admits it. `claude-sonnet-5-6` and
+ * `subquadratic/subq-savant-1.5` serve `zdr:true` and stay out.
  */
 declare const KNOWN_NON_ZDR_MODELS: ReadonlySet<string>;
 /**
@@ -1540,7 +1545,12 @@ declare const KNOWN_THINKING_MODELS: ReadonlySet<string>;
  * Per-entry tags below name the releases that added or moved each row.
  * The 2026-12-18 sync adds the Mistral 5 pair at Go and takes the map to the
  * default view's 114 ids; the 2026-12-21 sync adds `google/gemini-helium` at
- * GOAT, taking it to 115.
+ * GOAT, taking it to 115. The 2026-12-22 sync adds Claude Sonnet 5.6 at GOAT,
+ * Claude Opus 5.6 at Provider and SubQ Savant 1.5 at Go, and retires
+ * `stealth/crux-alpha:free` after its FREE deal expired: 115 -> 117.
+ * The 2026-12-24 sync adds `tencent/hy4.1-flash` at Go and restores
+ * `stealth/crux-alpha:free` at Go with the FREE deal extended through
+ * 2027-01-05T00:00:00Z: 117 -> 119.
  *
  * The Provider API exposes no plan metadata, so this snapshot is the source of
  * truth for the picker's plan annotation — it answers "which plan do I need to

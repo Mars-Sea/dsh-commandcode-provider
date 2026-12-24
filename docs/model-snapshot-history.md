@@ -282,5 +282,81 @@ two conflicting output values for each with no vendor row, so both return to
 runtime learning under the generator's existing rule. Deals, thinking,
 subscriptions and peak pricing stay put.
 
+The 2026-12-22 check finds the pinned CLI constant still at 1.100.1 and the
+live catalog moved on: the default view is 117 rows, `?view=client` 142 rows
+(25 hidden; 117 served), `catalogVersion` `35f3ebce…`. Three rows enter —
+`claude-opus-5-6` (Provider, 1,000,000 context, text + image, five levels,
+`zdr:false`, $4/$20/$0.2 input/output/cache-read with cache write $5 and
+allowances Go 6 / GOAT 20 / Pro 20), `claude-sonnet-5-6` (GOAT, 1,000,000
+context, text + image, five levels, `zdr:true`, $2/$10/$0.1 with cache write
+$2.5 and allowances Go 6 / GOAT 10 / Pro 20) and `subquadratic/subq-savant-1.5`
+(Go, 4,194,304 context, text + image, `low`/`high`/`max`, `zdr:true`,
+$0.1/$0.5/$0.01 and allowances Go 6 / GOAT 30 / Pro 40). All three are absent
+from the 1.100.1 artifact registry (the audit's three remaining errors), so
+they enter catalog-first. The output-limit generator resolves both Claude rows
+at 128000 from Anthropic's own models.dev row, while SubQ Savant 1.5 has two
+conflicting provider values and no vendor row and stays on runtime learning:
+95 -> 97 rows with the unlisted count staying at 20.
+
+`stealth/crux-alpha:free` went `hidden` in `?view=client` when its FREE deal
+reached `2026-12-22T00:00:00Z`; the default catalog view and the pricing page
+dropped it. It leaves `KNOWN_PLANS`, `KNOWN_EFFORTS`, `KNOWN_IMAGE_MODELS` and
+`KNOWN_DEALS`, while `KNOWN_NON_ZDR_MODELS` keeps the id (the `zdr:false`
+verdict is unchanged; retirement alone is not coverage evidence).
+
+`amazon/ergo-1.0` leaves `KNOWN_EFFORTS` and enters `KNOWN_THINKING_MODELS`:
+the live `?view=client` catalog now serves `reasoningEfforts: null` for it
+(the pricing page still declares reasoning). CLI 1.100.1's embedded registry
+still carries the old five-level list, but the catalog is the authority for
+capability fields since 1.82.4; the audit's effort fallback did not flag this
+because it falls back to the artifact when the catalog value is null, so the
+move was applied from the catalog directly. `claude-opus-5-6` also joins
+`KNOWN_NON_ZDR_MODELS` on its catalog-only `zdr:false`, taking the set
+26 -> 27.
+
+On the pricing page "DeepSeek V4.1 Flash" is now printed as "DeepSeek V4.1
+Flash 1214 (latest)" under its canonical slug `deepseek-v4.1-flash`: rates and
+allowance are unchanged, and the selector already carries the maintained
+`1214` badge. The generator drops the stale duplicate `deepseek-v4.1-flash-1214`
+price row (its canonical sibling matches the catalog id), adds the three new
+price rows, and records Ergo 1.0's newly published cache-write rate ($1.25).
+Snapshots: efforts 91 -> 92, image 92 -> 94, plans 115 -> 117, thinking
+16 -> 17, non-ZDR 26 -> 27, deals 5 -> 4; subscriptions and peak pricing stay
+put.
+
+The 2026-12-24 check moves the pinned constant 1.100.1 -> 1.100.3 — two CLI
+releases. 1.100.2 sends `CommandCode-Session-Id` from a custom provider aimed at
+the Provider API, withdraws `amazon/ergo-1.0` from the Messages API and its
+manual `/effort` (the live `supported_endpoints` now lists Chat Completions and
+Responses; catalog `reasoningEfforts` is null), and fixes CLI thinking,
+`/rename` and taste-learning flows. 1.100.3 is Design Canvas UI work. The
+adapter already sends the session header on both Provider API transports and
+uses live `supported_endpoints`, so no request-shape change was needed. The
+artifact now carries the three 2026-12-22 catalog additions; its only remaining
+audit error is `tencent/hy4.1-flash: absent from CLI registry` (the same
+missing registry row makes the audit's `KNOWN_EFFORTS` candidate diff propose a
+removal; live `?view=client` serves `["off", "high"]`, so the entry stays).
+
+The live catalog is 119 default-view / 143 `?view=client` rows (24 hidden; 119
+served), `catalogVersion` `bb6ee416…`. Two rows enter. `tencent/hy4.1-flash`
+is Go (`minimumPlan: "individual-go"`), 1,024,000 context, text + image,
+`off`/`high`, `zdr:true`, $0.07/$0.281/$0.003 per million input/output/cache-read,
+monthly allowance Go 6 / GOAT 15 / Pro 25; models.dev carries two conflicting
+provider output values and no vendor row, so it stays on runtime learning.
+`stealth/crux-alpha:free` returns when its FREE deal is extended to
+`2027-01-05T00:00:00Z` (`endsWhen: "until 00:00 UTC on January 5"`, now 1,000
+requests/day per account): Go, 1,048,576 context, text + image, `off`/`high`,
+`zdr:false`. It re-enters `KNOWN_PLANS`, `KNOWN_EFFORTS`, `KNOWN_IMAGE_MODELS`
+and `KNOWN_DEALS`, while its `KNOWN_NON_ZDR_MODELS` verdict never left.
+
+The pricing generator adds `tencent/hy4.1-flash` and also the docs-only decision
+model `subquadratic/subq-snap-1.3` ($0.02/$0/$0.02, allowance Go 6 / GOAT 10 / Pro
+20), which is absent from both catalog views and stays out of `KNOWN_PLANS`.
+Snapshots: efforts 92 -> 94, image 94 -> 96, plans 117 -> 119, deals 4 -> 5.
+Thinking 17, non-ZDR 27 and the 97 output-limit rows stay put; `tencent/hy4.1-flash`
+and the restored Crux Alpha have no published ceiling, so runtime-learning rows
+move 20 -> 22. The only generated-table edit is the provider vote count for
+`subquadratic/subq-savant-1.4` (3 -> 4, ceiling unchanged at 4194304).
+
 Ported from pi-commandcode-provider (MIT); originally part of src/adapter.ts
 and split out so upstream syncs stay reviewable.

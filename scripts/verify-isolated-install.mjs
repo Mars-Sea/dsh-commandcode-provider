@@ -32,8 +32,8 @@ const requiredHarnessPeers = Object.keys(manifest.peerDependencies ?? {})
  * 已验证引擎版本集合：取自 `dsh.compatibility.dshReleases`。
  *
  * 准入范围（`engines.dsh`）是「同通道区间」，会自动放行未来的同通道版本；但隔离安装矩阵
- * 必须逐版本真实装一遍，所以这里的矩阵来源是记录。两个并列分支是 `0.2.2` 的 RC
- * 与后续通道，解析见 `parseReleaseChannel`。
+ * 必须逐版本真实装一遍，所以这里的矩阵来源是记录。当前并列分支为 `0.2.2` 的 RC
+ * 维护线、`0.3.0` 线与 `0.4.0` 线，解析见 `parseReleaseChannel`。
  * 断言锚点选 `@deepseek-ai/dsh-llm`：它是适配器的宿主底座，任何 fresh generation 都必须
  * 解析到它。`dsh-invariants` 曾承担这个角色，但上游在 0.2.1-alpha.1 删除了整个包
  * （npm 上从未发布该版本），因此插件不再声明它。
@@ -57,8 +57,8 @@ if (declaredPeerRange !== expectedPeerRange) {
 }
 
 const branches = declaredEngineRange.split(' || ').map(parseReleaseChannel)
-if (branches.length < 1 || branches.length > 2) {
-  throw new Error(`expected one or two channel branches, got ${branches.length}`)
+if (branches.length < 1 || branches.length > 3) {
+  throw new Error(`expected one to three channel branches, got ${branches.length}`)
 }
 for (const version of declaredVersions) {
   if (!branches.some(branch => admitsRelease(branch, version))) {

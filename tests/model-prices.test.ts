@@ -217,6 +217,56 @@ test('2026-12-21 sync: Gemini Helium carries the official rates and allowance', 
   assert.deepEqual(modelAllowanceFor('google/gemini-helium'), { go: 6, goat: 15, pro: 25 })
 })
 
+test('2026-12-22 sync: new Claude/SubQ rows, Ergo cache-write, and the merged DeepSeek slug', () => {
+  for (const [id, rates, allowance] of [
+    ['claude-opus-5-6', [4, 20, 0.2, 5], { go: 6, goat: 20, pro: 20 }],
+    ['claude-sonnet-5-6', [2, 10, 0.1, 2.5], { go: 6, goat: 10, pro: 20 }],
+    ['subquadratic/subq-savant-1.5', [0.1, 0.5, 0.01, undefined], { go: 6, goat: 30, pro: 40 }],
+  ] as const) {
+    const price = byId.get(id)
+    assert.ok(price, `${id} should be priced`)
+    assert.deepEqual(
+      [price.inputCost, price.outputCost, price.cacheReadCost, price.cacheWriteCost],
+      rates,
+    )
+    assert.deepEqual(modelAllowanceFor(id), allowance)
+  }
+  // Ergo 1.0 gained a published cache-write rate; the other buckets stay put.
+  const ergo = byId.get('amazon/ergo-1.0')
+  assert.ok(ergo)
+  assert.deepEqual([ergo.inputCost, ergo.outputCost, ergo.cacheReadCost, ergo.cacheWriteCost], [1, 3, 0.03, 1.25])
+  // The pricing page now prints "DeepSeek V4.1 Flash 1214 (latest)" under its
+  // canonical slug; the separate ...-1214 row is gone. The catalog id still
+  // resolves through the canonical slug, with unchanged rates and allowance.
+  const flash = byId.get('deepseek/deepseek-v4.1-flash')
+  assert.ok(flash)
+  assert.equal(flash.slug, 'deepseek-v4.1-flash')
+  assert.deepEqual([flash.inputCost, flash.outputCost, flash.cacheReadCost], [0.15, 0.6, 0.003])
+  assert.deepEqual(flash.peak, { inputCost: 0.3, outputCost: 1.2, cacheReadCost: 0.006 })
+  assert.deepEqual(modelAllowanceFor('deepseek/deepseek-v4.1-flash'), { go: 10, goat: 100, pro: 110 })
+  assert.equal(byId.get('deepseek-v4.1-flash-1214'), undefined)
+})
+
+test('2026-12-24 sync: Tencent Hy4.1 Flash and the docs-only SubQ Snap 1.3 price', () => {
+  const hy41 = byId.get('tencent/hy4.1-flash')
+  assert.ok(hy41)
+  assert.deepEqual(
+    [hy41.inputCost, hy41.outputCost, hy41.cacheReadCost, hy41.cacheWriteCost],
+    [0.07, 0.281, 0.003, undefined],
+  )
+  assert.deepEqual(modelAllowanceFor('tencent/hy4.1-flash'), { go: 6, goat: 15, pro: 25 })
+  // The pricing page publishes this Provider-API-only decision model; it is
+  // absent from both live catalog views and must not enter the picker.
+  const snap = byId.get('subquadratic/subq-snap-1.3')
+  assert.ok(snap)
+  assert.deepEqual(
+    [snap.inputCost, snap.outputCost, snap.cacheReadCost, snap.cacheWriteCost],
+    [0.02, 0, 0.02, undefined],
+  )
+  assert.deepEqual(modelAllowanceFor('subquadratic/subq-snap-1.3'), { go: 6, goat: 10, pro: 20 })
+  assert.equal(KNOWN_PLANS['subquadratic/subq-snap-1.3'], undefined)
+})
+
 test('every priced catalog model carries the three published allowance brackets', () => {
   // 本轮官网为三个套餐分别发布额度；缺项可能是同步丢失，不能以相邻档替代。
   const missing: string[] = []

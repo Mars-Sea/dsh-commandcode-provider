@@ -16,10 +16,10 @@ export const KNOWN_EFFORTS: Readonly<Record<string, readonly string[]>> = {
   // NOT add entries from the OAuth provider tables (anthropic/openai) - only
   // the Provider-API table is authoritative for this plugin's route.
   //
-  // Hidden rows stay out. The 2026-12-21 `?view=client` catalog marks 24 rows
+  // Hidden rows stay out. The 2026-12-24 `?view=client` catalog marks 24 rows
   // `hidden`, and 12 of those still carry a `reasoningEfforts` list. They stay
   // out: a hidden row is retired, so it is absent from the default catalog view
-  // the adapter actually fetches (`/provider/v1/models`, 115 rows, zero of
+  // the adapter actually fetches (`/provider/v1/models`, 119 rows, zero of
   // these 12) and from the pricing page, the models docs page and the plan
   // pages, and the picker never lists it. An entry would only hand
   // `resolveModel()` an effort list for a model no user can select. That is the
@@ -28,10 +28,15 @@ export const KNOWN_EFFORTS: Readonly<Record<string, readonly string[]>> = {
   // the other hidden rows from this map in earlier checks. On 2026-12-17
   // `meta/muse-spark-1.2-contributor`, `meta/muse-spark-1.3-contributor` and
   // `meta/muse-ember-1.1:free` left; on 2026-12-18
-  // `subquadratic/subq-savant-1.4:free` went `hidden` and left with them.
-  // The result is exact: all 91 default-view rows that carry
+  // `subquadratic/subq-savant-1.4:free` went `hidden` and left with them; on
+  // 2026-12-22 `stealth/crux-alpha:free` went `hidden` when its FREE deal
+  // expired; on 2026-12-24 it returned with the deal extended to
+  // 2027-01-05T00:00:00Z.
+  // The result is exact: all 94 default-view rows that carry
   // `reasoningEfforts` are in this map, and their levels match
-  // `?view=client` exactly, order included.
+  // `?view=client` exactly, order included. `amazon/ergo-1.0` left on
+  // 2026-12-22 because the live catalog now serves `reasoningEfforts: null`;
+  // it moved to `KNOWN_THINKING_MODELS` as an automatic-reasoning model.
   //
   // `off` is NOT a strength: it is the DeepSeek family's "do not think" level
   // (command-code@1.73.3), and the official CLI sends it verbatim as
@@ -71,6 +76,10 @@ export const KNOWN_EFFORTS: Readonly<Record<string, readonly string[]>> = {
   // command-code@1.68.0; the five-level set shared with the rest of the Sonnet /
   // Opus family. It takes the "recommended" slot from `claude-sonnet-5`.
   'claude-sonnet-5-5': ['low', 'medium', 'high', 'xhigh', 'max'],
+  // 2026-12-22 (catalog-first sync, CLI stays 1.100.1): Claude Sonnet 5.6
+  // arrives at GOAT with the Claude family's five-level set and image input.
+  // Absent from the 1.100.1 artifact registry; `?view=client` is the source.
+  'claude-sonnet-5-6': ['low', 'medium', 'high', 'xhigh', 'max'],
   // command-code@1.39.1 dropped `medium`; the 1.39.2 table ships these three.
   // Still a three-level set at 1.74.3: unlike its V4 siblings, this one never
   // gained `off`, so thinking cannot be switched off on this variant.
@@ -160,6 +169,10 @@ export const KNOWN_EFFORTS: Readonly<Record<string, readonly string[]>> = {
   // only — no `low`/`medium`/`xhigh` — and `zdr:false` (see
   // KNOWN_NON_ZDR_MODELS). The 1.89.1 artifact has no registry row for it yet.
   'tencent/hy4-flash': ['off', 'high'],
+  // 2026-12-24 (catalog-first sync, command-code@1.100.3): the upgraded Hy4
+  // Flash serves `off/high`, image input, Go-tier access and `zdr:true` in
+  // `?view=client`. It is absent from the 1.100.3 artifact registry.
+  'tencent/hy4.1-flash': ['off', 'high'],
   'xai/grok-4.5': ['low', 'medium', 'high'],
   'xai/grok-4.6': ['low', 'medium', 'high', 'xhigh'],
   // command-code@1.59.0; same four-level set as Grok 4.6. 1.61.0 put it on a
@@ -198,11 +211,12 @@ export const KNOWN_EFFORTS: Readonly<Record<string, readonly string[]>> = {
   'meta/muse-ember-1.1': ['low', 'medium', 'high', 'xhigh', 'max'],
   // Its dated :free twin was retired after the 2026-12-15 expiry; the
   // 2026-12-17 sync removed it from every picker-facing table.
-  // 2026-12-09 (command-code@1.96.1 sync): Crux Alpha is a stealth reasoning
-  // preview carrying `["off", "high"]` in both the 1.96.1 registry and
-  // `?view=client` (like `tencent/hy4-flash` and MiMo V2.6). Because it
-  // publishes selectable efforts, it belongs here rather than in
-  // `KNOWN_THINKING_MODELS`.
+  // 2026-12-09 (command-code@1.96.1 sync): Crux Alpha carried `["off", "high"]`
+  // in both the 1.96.1 registry and `?view=client`. On 2026-12-22 its FREE
+  // deal expired, the row went `hidden` in `?view=client`, and the default
+  // catalog view and pricing page dropped it, so it leaves this picker-facing
+  // map. On 2026-12-24 it returned when the FREE deal was extended to
+  // 2027-01-05T00:00:00Z, at `["off", "high"]` again.
   'stealth/crux-alpha:free': ['off', 'high'],
   // 2026-10-15; the open-weight Muse Spark. Vision-capable, Go-tier and
   // served only by the live catalog - it postdates the 1.82.4 artifact's own
@@ -212,9 +226,11 @@ export const KNOWN_EFFORTS: Readonly<Record<string, readonly string[]>> = {
   'nvidia/nemotron-3.5-super-vl': ['low', 'medium', 'high'],
   // 2026-12-03 (catalog + command-code@1.94.0 artifact sync): Amazon's Ergo 1.0
   // is the first `amazon/` row and the only text-only model in this launch set.
-  // `?view=client` and the 1.94.0 registry row agree on the full five-level set,
-  // on Go-tier availability and on `zdr:true`.
-  'amazon/ergo-1.0': ['low', 'medium', 'high', 'xhigh', 'max'],
+  // `?view=client` and the 1.94.0 registry row agreed on the full five-level
+  // set, on Go-tier availability and on `zdr:true`. On 2026-12-22 the live
+  // catalog stopped publishing `reasoningEfforts` for it (`null`), so it left
+  // this map for `KNOWN_THINKING_MODELS`; the 1.100.1 artifact's embedded row
+  // is only a bootstrap and still carries the stale five levels.
   // 2026-12-08 (command-code@1.96.1 sync): the MiMo V2.6 family gained
   // off and high. command-code@1.96.1 ships exactly this change ("turn
   // thinking off for MiMo V2.6 Pro, Pro UltraSpeed and Flash with /effort
@@ -228,6 +244,11 @@ export const KNOWN_EFFORTS: Readonly<Record<string, readonly string[]>> = {
   // registry additions in the 1.62.0 -> 1.64.0 train; all three reason with the
   // same five-level set as `gpt-6-astra`.
   'claude-opus-5-5': ['low', 'medium', 'high', 'xhigh', 'max'],
+  // 2026-12-22 (catalog-first sync, CLI stays 1.100.1): Claude Opus 5.6 is the
+  // Provider-tier refresh with the same five-level set as Opus 5.5 and image
+  // input. Absent from the 1.100.1 artifact registry; `?view=client` is the
+  // source.
+  'claude-opus-5-6': ['low', 'medium', 'high', 'xhigh', 'max'],
   'gpt-6-luna': ['low', 'medium', 'high', 'xhigh', 'max'],
   'gpt-6-sol': ['low', 'medium', 'high', 'xhigh', 'max'],
   // command-code@1.51.3; it previously reasoned automatically with no levels
@@ -253,6 +274,11 @@ export const KNOWN_EFFORTS: Readonly<Record<string, readonly string[]>> = {
   // Its dated `:free` twin went `hidden` on 2026-12-18 and left every
   // picker-facing table (the promo's `2026-12-17T08:00:00Z` end).
   'subquadratic/subq-savant-1.4': ['low', 'high', 'max'],
+  // 2026-12-22 (catalog-first sync, CLI stays 1.100.1): SubQ Savant 1.5 is a
+  // Go-tier 4M-context model with image input and three selectable levels
+  // (`low`/`high`/`max`), the same shape as 1.4. Absent from the 1.100.1
+  // artifact registry; `?view=client` is the source.
+  'subquadratic/subq-savant-1.5': ['low', 'high', 'max'],
   // `stealth/space-bunny-alpha` (command-code@1.65.0, `max` added by 1.73.4)
   // was RETIRED by command-code@1.74.3: the artifact drops its own four-level
   // effort list and ships the row as `hidden` instead, the official Desktop
@@ -394,6 +420,10 @@ export const KNOWN_IMAGE_MODELS: ReadonlySet<string> = new Set([
   // the artifact's registry row, `caps.vision: true` on the pricing page, and
   // the models docs page labels it "Text input, Vision, Reasoning".
   'tencent/hy4',
+  // 2026-12-24 (catalog-first sync, command-code@1.100.3):
+  // inputModalities:["text","image"] in `?view=client`, matching its paid
+  // `tencent/hy4-flash` sibling. The 1.100.3 artifact lacks the row.
+  'tencent/hy4.1-flash',
   // 2026-11-10 (catalog-only sync): inputModalities:["text","image"] in the live
   // `?view=client` catalog, and `caps.vision: true` on the pricing page.
   'claude-fable-5-2',
@@ -407,12 +437,18 @@ export const KNOWN_IMAGE_MODELS: ReadonlySet<string> = new Set([
   'claude-opus-4-8',
   // command-code@1.64.0; Vision per the official registry and inputModalities.
   'claude-opus-5-5',
+  // 2026-12-22 (catalog-first sync, CLI stays 1.100.1): Claude Opus 5.6 serves
+  // inputModalities ["text","image"] and the pricing page's caps.vision.
+  'claude-opus-5-6',
   'claude-opus-5',
   'claude-sonnet-4-6',
   'claude-sonnet-5',
   // command-code@1.68.0; Vision per the official registry and the CLI's
   // inputModalities:["text","image"].
   'claude-sonnet-5-5',
+  // 2026-12-22 (catalog-first sync, CLI stays 1.100.1): Claude Sonnet 5.6
+  // serves inputModalities ["text","image"] and the pricing page's caps.vision.
+  'claude-sonnet-5-6',
   'deepseek/deepseek-v4-flash-vision-exp',
   // command-code@1.53.0; Vision per the official registry and inputModalities.
   'deepseek/deepseek-v4.1-flash',
@@ -548,6 +584,9 @@ export const KNOWN_IMAGE_MODELS: ReadonlySet<string> = new Set([
   // 2026-12-04 (catalog-only sync): inputModalities:["text","image"] in
   // `?view=client` and `caps.vision: true` on the pricing page.
   'subquadratic/subq-savant-1.4',
+  // 2026-12-22 (catalog-first sync, CLI stays 1.100.1): SubQ Savant 1.5 serves
+  // inputModalities ["text","image"] in `?view=client`, like its 1.4 sibling.
+  'subquadratic/subq-savant-1.5',
   'thinkingmachines/inkling',
   'thinkingmachines/inkling-small',
   'xai/grok-4.5',
@@ -581,8 +620,11 @@ export const KNOWN_IMAGE_MODELS: ReadonlySet<string> = new Set([
   // flipped it `hidden`, and the default catalog view and pricing page dropped
   // it. It keeps its `zdr:false` verdict (see `KNOWN_NON_ZDR_MODELS`).
   // 2026-12-08 (catalog sync): inputModalities:["text","image"] on the
-  // live Crux Alpha row; the constructor description says outright
-  // "stealth reasoning model with 1M context and image input".
+  // live Crux Alpha row; the constructor description said outright
+  // "stealth reasoning model with 1M context and image input". On 2026-12-22
+  // the row went `hidden` after its FREE deal expired, so it left this map.
+  // On 2026-12-24 it returned with the FREE deal extended to
+  // 2027-01-05T00:00:00Z.
   'stealth/crux-alpha:free',
 ])
 
@@ -683,6 +725,11 @@ export const KNOWN_IMAGE_MODELS: ReadonlySet<string> = new Set([
  * 2026-12-21 (command-code@1.100.1 + catalog sync) adds `google/gemini-helium`
  * (25 -> 26): both `?view=client` and the 1.100.1 artifact's exclusion set
  * serve `zdr:false`, and the pricing page tip says "Not routed under ZDR".
+ *
+ * 2026-12-22 (catalog-only sync) adds `claude-opus-5-6` (26 -> 27):
+ * `?view=client` serves `zdr:false` while the 1.100.1 artifact predates the
+ * row, so the catalog verdict alone admits it. `claude-sonnet-5-6` and
+ * `subquadratic/subq-savant-1.5` serve `zdr:true` and stay out.
  */
 export const KNOWN_NON_ZDR_MODELS: ReadonlySet<string> = new Set([
   'MiniMaxAI/MiniMax-M3',
@@ -703,6 +750,10 @@ export const KNOWN_NON_ZDR_MODELS: ReadonlySet<string> = new Set([
   // previews, the pricing page carries no ZDR note for this row — the artifact
   // is the evidence, and the sibling `deepseek-v4.1-flash` stays ZDR-covered.
   'deepseek/deepseek-v4.1-flash-fast',
+  // 2026-12-22 (catalog-only sync): `?view=client` serves `zdr:false` for the
+  // new Provider-tier Opus refresh; the 1.100.1 artifact predates the row, so
+  // the catalog verdict alone admits it under the same union rule.
+  'claude-opus-5-6',
   // 2026-12-21 (command-code@1.100.1 + catalog sync): both `?view=client` and
   // the 1.100.1 artifact's exclusion set mark Gemini Helium `zdr:false`; the
   // pricing page's tip also says it is not routed under ZDR.
@@ -868,6 +919,12 @@ export const KNOWN_THINKING_MODELS: ReadonlySet<string> = new Set([
   // page with `reasoningEfforts: null` in `?view=client`, so it thinks
   // automatically and gets no selector.
   'recursive/flint-v1.1:free',
+  // 2026-12-22: the live `?view=client` catalog now serves
+  // `reasoningEfforts: null` for `amazon/ergo-1.0`, while its pricing row
+  // still declares reasoning and the 1.100.1 artifact's embedded row only
+  // carries the stale five-level list. Catalog is authoritative, so it moved
+  // here from `KNOWN_EFFORTS` and gets no selector.
+  'amazon/ergo-1.0',
 ])
 
 /**
@@ -907,11 +964,13 @@ export const KNOWN_THINKING_MODELS: ReadonlySet<string> = new Set([
  */
 export const MESSAGES_ONLY_MODELS: ReadonlySet<string> = new Set([
   'claude-sonnet-5-5',
+  'claude-sonnet-5-6',
   'claude-sonnet-5',
   'claude-sonnet-4-6',
   'claude-fable-5-1',
   'claude-fable-5',
   'claude-opus-5-5',
+  'claude-opus-5-6',
   'claude-opus-5',
   'claude-opus-4-8',
   'claude-opus-4-7',
@@ -965,8 +1024,8 @@ export const PINNED_TEMPERATURE_MODELS: ReadonlySet<string> = new Set([
  * **Generated — do not hand-edit.** `scripts/sync-output-limits.mjs` rewrites
  * this literal from models.dev; run it after a catalog sync, and use its
  * `--check` in CI. Command Code resells these models through their VENDOR's own
- * API, so the vendor's published ceiling is the value recorded: 95 of the 115
- * ids in `KNOWN_PLANS` as of 2026-12-21 (91 of 104 on 2026-11-18). Each row carries a comment naming the
+ * API, so the vendor's published ceiling is the value recorded: 97 of the 119
+ * ids in `KNOWN_PLANS` as of 2026-12-24 (91 of 104 on 2026-11-18). Each row carries a comment naming the
  * entry it came from. The table follows that map, so a row retired from it —
  * `poolside/laguna-s-2.1-free` (32768) on 2026-11-06 — leaves this literal
  * too; a stale session asking for it falls back to the learned ceiling (one
@@ -998,7 +1057,17 @@ export const PINNED_TEMPERATURE_MODELS: ReadonlySet<string> = new Set([
  * `mistral/mistral-5-flash` and `mistral/mistral-5-nano` leave because
  * models.dev now reports two conflicting output values for each and no vendor
  * row (third-party drift, not a Command Code catalog change), so both return to
- * runtime learning. The unlisted count is 20.
+ * runtime learning. The 2026-12-22 run moves the table 95 -> 97:
+ * `claude-opus-5-6` and `claude-sonnet-5-6` each resolve from Anthropic's own
+ * row at 128000; `subquadratic/subq-savant-1.5` has two conflicting provider
+ * values and no vendor row, so it joins the runtime-learning path. The unlisted
+ * count stays 20.
+ *
+ * The 2026-12-24 run keeps the table at 97: the new Go row
+ * `tencent/hy4.1-flash` has two conflicting provider values and no vendor row,
+ * and the restored `stealth/crux-alpha:free` has no models.dev entry, so both
+ * join the runtime-learning path (20 -> 22 unlisted). The subquadratic vote on
+ * `subquadratic/subq-savant-1.4` rises 3 -> 4 with its 4194304 ceiling intact.
  *
  * No row needs a hand-recorded pin as of 2026-10-16: the one that did
  * (`inclusionai/ling-3.0-flash-sante:free`, pinned at 32768 because it had lost
@@ -1010,7 +1079,7 @@ export const PINNED_TEMPERATURE_MODELS: ReadonlySet<string> = new Set([
  * correctable — a stricter gateway costs one refused request, and
  * `streamRequest()` remembers what the endpoint said.
  *
- * The 18 unlisted models are ones no vendor publishes and the aggregators
+ * The 22 unlisted models are ones no vendor publishes and the aggregators
  * disagree about. They are NOT a gap: a refusal states the ceiling in full, and
  * `streamRequest()` reads it off, retries once and remembers it for the model
  * (issue #71). A vendor figure the gateway turns out to be stricter than costs
@@ -1044,11 +1113,15 @@ export const MODEL_OUTPUT_TOKEN_LIMITS: ReadonlyMap<string, number> = new Map([
   // anthropic
   ['claude-opus-5-5', 128000],
   // anthropic
+  ['claude-opus-5-6', 128000],
+  // anthropic
   ['claude-sonnet-4-6', 128000],
   // anthropic
   ['claude-sonnet-5', 128000],
   // anthropic
   ['claude-sonnet-5-5', 128000],
+  // anthropic
+  ['claude-sonnet-5-6', 128000],
   // deepseek
   ['deepseek/deepseek-v4-flash', 393216],
   // 1 provider(s), unanimous
@@ -1177,7 +1250,7 @@ export const MODEL_OUTPUT_TOKEN_LIMITS: ReadonlyMap<string, number> = new Map([
   ['stepfun/Step-3.7-Flash', 256000],
   // stepfun
   ['stepfun/Step-5', 65536],
-  // 3 provider(s), unanimous
+  // 4 provider(s), unanimous
   ['subquadratic/subq-savant-1.4', 4194304],
   // 1 provider(s), unanimous
   ['tencent/hy3-paid', 128000],
@@ -1269,7 +1342,12 @@ export const DEFAULT_MESSAGES_MAX_TOKENS = 64_000
  * Per-entry tags below name the releases that added or moved each row.
  * The 2026-12-18 sync adds the Mistral 5 pair at Go and takes the map to the
  * default view's 114 ids; the 2026-12-21 sync adds `google/gemini-helium` at
- * GOAT, taking it to 115.
+ * GOAT, taking it to 115. The 2026-12-22 sync adds Claude Sonnet 5.6 at GOAT,
+ * Claude Opus 5.6 at Provider and SubQ Savant 1.5 at Go, and retires
+ * `stealth/crux-alpha:free` after its FREE deal expired: 115 -> 117.
+ * The 2026-12-24 sync adds `tencent/hy4.1-flash` at Go and restores
+ * `stealth/crux-alpha:free` at Go with the FREE deal extended through
+ * 2027-01-05T00:00:00Z: 117 -> 119.
  *
  * The Provider API exposes no plan metadata, so this snapshot is the source of
  * truth for the picker's plan annotation — it answers "which plan do I need to
@@ -1280,7 +1358,7 @@ export const DEFAULT_MESSAGES_MAX_TOKENS = 64_000
  * dsh-commandcode-upstream skill).
  */
 export const KNOWN_PLANS: Readonly<Record<string, string>> = {
-  // --- Go (65 paid + 3 free) ---
+  // --- Go (66 paid + 4 free) ---
   'MiniMaxAI/MiniMax-M2.5': 'go',
   'MiniMaxAI/MiniMax-M2.7': 'go',
   'MiniMaxAI/MiniMax-M3': 'go',
@@ -1452,6 +1530,10 @@ export const KNOWN_PLANS: Readonly<Record<string, string>> = {
   // 2026-11-16 (catalog-only sync): same all-tiers availability shape as the
   // other Open Source Go rows; "Go and above" on the official model page.
   'tencent/hy4-flash': 'go',
+  // 2026-12-24 (catalog-first sync, command-code@1.100.3): `minimumPlan:
+  // "individual-go"` in `?view=client` and Go on the pricing page; absent from
+  // the 1.100.3 artifact registry.
+  'tencent/hy4.1-flash': 'go',
   // 2026-12-04 (catalog-only sync): `recursive/flint-v1.1:free` replaces the
   // now-hidden `recursive/flint-v1.0:free` — Go on `?view=client` and the
   // pricing page. `flint-v1.0:free` keeps its ZDR verdict only.
@@ -1459,6 +1541,9 @@ export const KNOWN_PLANS: Readonly<Record<string, string>> = {
   // 2026-12-04 (catalog-only sync): SubQ Savant 1.4 is Go on `?view=client`
   // (`minimumPlan: "individual-go"`) and the pricing page (`minPlanName: "Go"`).
   'subquadratic/subq-savant-1.4': 'go',
+  // 2026-12-22 (catalog-first sync, CLI stays 1.100.1): `minimumPlan:
+  // "individual-go"` in `?view=client` and Go on the pricing page.
+  'subquadratic/subq-savant-1.5': 'go',
   'thinkingmachines/inkling': 'go',
   'thinkingmachines/inkling-small': 'go',
   'xai/grok-4.5': 'go',
@@ -1484,7 +1569,7 @@ export const KNOWN_PLANS: Readonly<Record<string, string>> = {
   // page's embedded availability grants every tier — the "all":true shape. Text
   // only (see `KNOWN_IMAGE_MODELS`), unlike its two launch siblings below.
   'amazon/ergo-1.0': 'go',
-  // --- GOAT (13 more) ---
+  // --- GOAT (16 more) ---
   // 2026-11-07 (catalog-only sync): `minimumPlan: "individual-goat"` in
   // `?view=client`, and the pricing page's embedded availability has
   // `individual-go: false`; the go/goat/pro/max plan pages all list the row.
@@ -1500,6 +1585,10 @@ export const KNOWN_PLANS: Readonly<Record<string, string>> = {
   // on GOAT and above", one tier ABOVE its `claude-sonnet-5` predecessor, which
   // sits in the Pro block below.
   'claude-sonnet-5-5': 'goat',
+  // 2026-12-22 (catalog-first sync, CLI stays 1.100.1): `minimumPlan:
+  // "individual-goat"` in `?view=client`; Go is false on the pricing page
+  // while GOAT and above are true.
+  'claude-sonnet-5-6': 'goat',
   'google/gemini-3.7-flash': 'goat',
   // command-code@1.43.0; "Available on GOAT and above", like the rest of the
   // Gemini Flash family.
@@ -1555,7 +1644,7 @@ export const KNOWN_PLANS: Readonly<Record<string, string>> = {
   // goat false and Pro and above true. Absent from the 1.89.3 registry.
   'gpt-6.2-sol': 'pro',
   'meta/muse-spark-1.1': 'pro',
-  // --- Provider (10) ---
+  // --- Provider (12) ---
   // 2026-11-10 (catalog-only sync): the Fable 5.2 flagship is Provider/Max like
   // its siblings — `minimumPlan: "individual-provider"`, while the pricing
   // page's embedded availability sets go / go-v1 / goat / pro / pro-v1 false and
@@ -1575,6 +1664,10 @@ export const KNOWN_PLANS: Readonly<Record<string, string>> = {
   // CLI transport.
   'claude-opus-5-5': 'provider',
   'claude-opus-5': 'provider',
+  // 2026-12-22 (catalog-first sync, CLI stays 1.100.1): `minimumPlan:
+  // "individual-provider"` in `?view=client`; Provider and above are open and
+  // every lower tier is false in the pricing page's availability.
+  'claude-opus-5-6': 'provider',
   // command-code@1.49.0; on Max.
   'gpt-6-astra': 'provider',
   // 2026-11-18 (catalog-only sync): the 6.2 refresh of the Provider flagship at
@@ -1605,9 +1698,13 @@ export const KNOWN_PLANS: Readonly<Record<string, string>> = {
   // went `hidden` in `?view=client` on 2026-12-17; the default catalog view
   // dropped it, and it keeps only its `zdr:false` verdict (see
   // `KNOWN_NON_ZDR_MODELS`).
-  // 2026-12-08 (catalog sync): the Crux Alpha stealth preview is Go
+  // 2026-12-08 (catalog sync): the Crux Alpha stealth preview was Go
   // (minimumPlan:individual-go) and free (pricing 0/0/0, display.badge
-  // "free"), capped at 400 requests a day per account.
+  // "free"). On 2026-12-22 its FREE deal ended, the row went `hidden` in
+  // `?view=client`, and the default catalog view and pricing page dropped it,
+  // so it leaves this picker-facing map.
+  // 2026-12-24 (catalog sync): it returned at Go when the FREE deal was
+  // extended to 2027-01-05T00:00:00Z, now capped at 1,000 requests/day.
   'stealth/crux-alpha:free': 'go',
 }
 
@@ -1753,6 +1850,10 @@ export const KNOWN_DEALS: Readonly<Record<string, KnownDeal>> = {
   // price table either. Unlike those free models it is NOT ZDR-routed — the
   // page's own tip says so outright (see `KNOWN_NON_ZDR_MODELS`).
   'stealth/glyph-cluster:free': { label: 'FREE', free: true },
+  // 2026-12-24 (catalog sync): the Crux Alpha FREE deal is back, now ending at
+  // `2027-01-05T00:00:00Z` (`endsWhen: "until 00:00 UTC on January 5"`,
+  // `discountPercent: 100`) and capped at 1,000 requests/day per account.
+  'stealth/crux-alpha:free': { label: 'FREE', expiresAt: '2027-01-05T00:00:00Z', free: true },
   // `ornith/ornith-1.5-122b:free` (the 2026-10-21 dated launch promo, 100% off
   // "until 11:00 PM PT on October 21" = `2026-10-22T06:00Z`) left this map on
   // 2026-10-23 for the same reason as its MiniMax sibling: the promo lapsed, the
@@ -1768,12 +1869,14 @@ export const KNOWN_DEALS: Readonly<Record<string, KnownDeal>> = {
   // `stealth/tinsel-alpha:free` left this map on 2026-12-17: `?view=client`
   // flipped it `hidden` and the default catalog view and pricing page dropped
   // it. Its `zdr:false` verdict stays in `KNOWN_NON_ZDR_MODELS`.
-  // 2026-12-09 (command-code@1.96.1 sync): the pricing page carries the deal
-  // `crux-alpha-free` with `discountPercent: 100`, `free: true` and 400
-  // requests/day. The 2026-12-17 check finds the deal now expires at
-  // 2026-12-22T00:00:00Z (`endsWhen: "until 00:00 UTC on December 22"`)
-  // and the cap has moved to 500 requests/day.
-  'stealth/crux-alpha:free': { label: 'FREE', expiresAt: '2026-12-22T00:00:00Z', free: true },
+  // 2026-12-09 (command-code@1.96.1 sync): the pricing page carried the deal
+  // `crux-alpha-free` with `discountPercent: 100`, `free: true`; the
+  // 2026-12-17 check found its `endsWhen: "until 00:00 UTC on December 22"`.
+  // On 2026-12-22 that expiry passed, the row went `hidden` in
+  // `?view=client`, and the default catalog view and pricing page dropped it,
+  // so the FREE entry temporarily left this map with the rest of its
+  // picker-facing rows. It returned on 2026-12-24 when the deal was extended
+  // to 2027-01-05T00:00:00Z (see the live entry above).
   // `meta/muse-ember-1.1:free` left this map on 2026-12-17: its
   // `2026-12-15T00:00:00Z` promo lapsed, the row went `hidden` in
   // `?view=client`, and the default catalog view and pricing page dropped it.

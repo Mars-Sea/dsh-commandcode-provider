@@ -42,7 +42,7 @@ test('zdrOverrides cleaning keeps only real booleans and lists only the false id
   assert.deepEqual(zdrExemptModels(undefined), [])
 })
 
-test('the ZDR exception list is the live catalog zdr verdict (command-code@1.100.1)', () => {
+test('the ZDR exception list is the live catalog zdr verdict (command-code@1.100.3)', () => {
   // command-code@1.82.4 moved the authority for this verdict out of the CLI
   // artifact: `knownModelSupportsZdr` no longer negates a bundled Set, it reads
   // `resolveKnownCatalogModel({model,catalog})?.zdr ?? false`. So this list is
@@ -146,6 +146,14 @@ test('the ZDR exception list is the live catalog zdr verdict (command-code@1.100
     'claude-fable-5',
     'claude-fable-5-1',
     'claude-fable-5-2',
+    // 2026-12-24 (command-code@1.100.3 sync): Crux Alpha returns with its
+    // unchanged `zdr:false` verdict, already listed below; Tencent Hy4.1 Flash
+    // serves `zdr:true`, so membership stays at 27.
+    // 2026-12-22 (catalog-only sync) takes the set 26 -> 27: `?view=client`
+    // serves `zdr:false` for the new Provider-tier Opus refresh, while the
+    // 1.100.1 artifact predates the row. Sonnet 5.6 and SubQ Savant 1.5 serve
+    // `zdr:true` and stay out.
+    'claude-opus-5-6',
     'deepseek/deepseek-v4.1-flash-fast',
     // 2026-12-21 (command-code@1.100.1 + catalog sync) takes the set 25 -> 26:
     // `?view=client` and the 1.100.1 artifact's exclusion set both serve
