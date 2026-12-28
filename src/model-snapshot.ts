@@ -1024,8 +1024,8 @@ export const PINNED_TEMPERATURE_MODELS: ReadonlySet<string> = new Set([
  * **Generated — do not hand-edit.** `scripts/sync-output-limits.mjs` rewrites
  * this literal from models.dev; run it after a catalog sync, and use its
  * `--check` in CI. Command Code resells these models through their VENDOR's own
- * API, so the vendor's published ceiling is the value recorded: 97 of the 119
- * ids in `KNOWN_PLANS` as of 2026-12-24 (91 of 104 on 2026-11-18). Each row carries a comment naming the
+ * API, so the vendor's published ceiling is the value recorded: 96 of the 119
+ * ids in `KNOWN_PLANS` as of 2026-12-27 (91 of 104 on 2026-11-18). Each row carries a comment naming the
  * entry it came from. The table follows that map, so a row retired from it —
  * `poolside/laguna-s-2.1-free` (32768) on 2026-11-06 — leaves this literal
  * too; a stale session asking for it falls back to the learned ceiling (one
@@ -1069,6 +1069,14 @@ export const PINNED_TEMPERATURE_MODELS: ReadonlySet<string> = new Set([
  * join the runtime-learning path (20 -> 22 unlisted). The subquadratic vote on
  * `subquadratic/subq-savant-1.4` rises 3 -> 4 with its 4194304 ceiling intact.
  *
+ * The 2026-12-27 refresh moves the table 97 -> 96: Google's own models.dev row
+ * now files 65536 for `google/gemini-4-argon` and `google/gemini-4-carbon`
+ * (previously 32768, matching `google/gemini-4-neon`), and
+ * `subquadratic/subq-savant-1.4` leaves because trustedrouter files 4000000
+ * alongside the 4194304 votes (two conflicting provider values, no vendor row
+ * match for the unprefixed `subquadratic` id), returning to runtime learning
+ * (22 -> 23 unlisted).
+ *
  * No row needs a hand-recorded pin as of 2026-10-16: the one that did
  * (`inclusionai/ling-3.0-flash-sante:free`, pinned at 32768 because it had lost
  * both its vendor row and its unanimous third-party vote) left the live catalog
@@ -1079,7 +1087,7 @@ export const PINNED_TEMPERATURE_MODELS: ReadonlySet<string> = new Set([
  * correctable — a stricter gateway costs one refused request, and
  * `streamRequest()` remembers what the endpoint said.
  *
- * The 22 unlisted models are ones no vendor publishes and the aggregators
+ * The 23 unlisted models are ones no vendor publishes and the aggregators
  * disagree about. They are NOT a gap: a refusal states the ceiling in full, and
  * `streamRequest()` reads it off, retries once and remembers it for the model
  * (issue #71). A vendor figure the gateway turns out to be stricter than costs
@@ -1143,9 +1151,9 @@ export const MODEL_OUTPUT_TOKEN_LIMITS: ReadonlyMap<string, number> = new Map([
   // google
   ['google/gemini-3.8-flash', 65536],
   // google
-  ['google/gemini-4-argon', 32768],
+  ['google/gemini-4-argon', 65536],
   // google
-  ['google/gemini-4-carbon', 32768],
+  ['google/gemini-4-carbon', 65536],
   // google
   ['google/gemini-4-neon', 65536],
   // google
@@ -1250,8 +1258,6 @@ export const MODEL_OUTPUT_TOKEN_LIMITS: ReadonlyMap<string, number> = new Map([
   ['stepfun/Step-3.7-Flash', 256000],
   // stepfun
   ['stepfun/Step-5', 65536],
-  // 4 provider(s), unanimous
-  ['subquadratic/subq-savant-1.4', 4194304],
   // 1 provider(s), unanimous
   ['tencent/hy3-paid', 128000],
   // thinkingmachines

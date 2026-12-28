@@ -9,7 +9,7 @@
  * 验证边界（不夸大）：
  *  - 脚本**不**调用运行中 Host 的 `pluginManager.listVersions()` / `updateBundle()`：
  *    那需要挂载完整 Loader 树与 HMR，成本高且脆弱。它复现 `updateRefusal()` 的资格判定，
- *    并跑与 `listVersions()` / `updateBundle()` 的 check **完全相同的 `pnpm view` 查询**；
+ *    并读取与 `listVersions()` / `updateBundle()` 的 check 相同的 registry 元数据字段；
  *    引擎兼容性判定直接复用宿主的 `evaluatePluginCompatibility()`。
  *  - 真正的宿主调用由隔离 Web GUI 完成：打开插件页看「版本」区块与「可更新」，点「更新」
  *    即宿主真机执行 check → remove → install（失败时 restore）。之后用 `--verify-result`
@@ -20,6 +20,10 @@
  *   node scripts/verify-plugin-update.mjs --home /tmp/iso    # 指定目录并保留（供 GUI 复用）
  *   node scripts/verify-plugin-update.mjs --home /tmp/iso --verify-result
  *   node scripts/verify-plugin-update.mjs --installed 0.17.1 --target 0.17.2
+ *
+ * 当前 DSH 运行时如果没有任何兼容且更旧的已发布稳定版，脚本不会拿不兼容的旧版强装，
+ * 而是隔离安装最新兼容版本，验证其注册表可更新资格与宿主检查，并明确报告本轮没有
+ * 「旧版 → 新版」转换可演练。真实更新对存在时仍走完整资格链路。
  */
 
 import { spawnSync } from 'node:child_process'
@@ -33,6 +37,7 @@ const repositoryDir = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const manifest = JSON.parse(readFileSync(join(repositoryDir, 'package.json'), 'utf8'))
 const PKG = manifest.name
 const PROFILE = 'verify-update'
+const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
 
 /** 只处理稳定版三段号：预发布版本带 `-`，由调用方过滤，不参与这里的大小比较。 */
 function compareStable(a, b) {
@@ -45,7 +50,7 @@ function compareStable(a, b) {
   return 0
 }
 
-/** 子进程执行：失败时把 stdout/stderr 一起带出，避免只报退出码看不到 pnpm 的诊断。 */
+/** 子进程执行：失败时把 stdout/stderr 一起带出，避免只报退出码看不到 npm/dsh 的诊断。 */
 function run(command, args, env, cwd = repositoryDir) {
   const result = spawnSync(command, args, {
     cwd,
@@ -103,8 +108,13 @@ function profileDependency(home) {
 
 /** 与宿主 `listVersions()` 同源的注册表查询：全部版本 + 发布时间 + dist-tags。 */
 function versionListing(env, profileDir) {
-  const output = run('pnpm', ['view', PKG, 'versions', 'time', 'dist-tags', '--json'], env, profileDir)
+  const output = run(npm, ['view', PKG, 'versions', 'time', 'dist-tags', '--json'], env, profileDir)
   const parsed = JSON.parse(output)
+  if (Array.isArray(parsed)) {
+    const listing = parsed.at(-1) ?? {}
+    const versions = Array.isArray(listing.versions) ? listing.versions : [listing.versions]
+    return { versions: versions.filter((v) => typeof v === 'string'), tags: listing['dist-tags'] ?? {} }
+  }
   const versions = Array.isArray(parsed.versions) ? parsed.versions : [parsed.versions]
   return { versions: versions.filter((v) => typeof v === 'string'), tags: parsed['dist-tags'] ?? {} }
 }
@@ -112,15 +122,39 @@ function versionListing(env, profileDir) {
 /** 与宿主 `updateBundle()` 的 check 同源：单版本清单字段。 */
 function versionFacts(version, env, profileDir) {
   const output = run(
-    'pnpm',
+    npm,
     ['view', `${PKG}@${version}`, 'name', 'version', 'engines', 'peerDependencies', 'deprecated', 'dsh', '--json'],
     env,
     profileDir,
   )
-  return JSON.parse(output)
+  const parsed = JSON.parse(output)
+  const facts = Array.isArray(parsed) ? parsed.at(-1) : parsed
+  return facts ?? {}
 }
 
-/** 从注册表挑「装旧版 / 更新到最新版」：只取稳定版，避免预发布被 UI 默认隐藏。 */
+/**
+ * 批量读取比 target 更旧的版本元数据；npm 对范围查询返回标签数组，避免逐版本请求。
+ * 仅用于筛选兼容的已安装版本，最终安装和更新目标仍由宿主和 pnpm 的真实链路检查。
+ */
+function olderVersionFacts(target, env, profileDir) {
+  const output = run(
+    npm,
+    ['view', `${PKG}@<${target}`, 'version', 'engines', 'peerDependencies', 'deprecated', 'dsh', '--json'],
+    env,
+    profileDir,
+  )
+  const parsed = JSON.parse(output)
+  const entries = Array.isArray(parsed) ? parsed : [parsed]
+  return new Map(entries
+    .filter((entry) => entry !== null && typeof entry === 'object' && typeof entry.version === 'string')
+    .map((entry) => [entry.version, entry]))
+}
+
+/**
+ * 从注册表挑「装旧版 / 更新到最新版」：只取稳定版，避免预发布被 UI 默认隐藏。
+ * 旧版必须被当前运行时的 evaluatePluginCompatibility 接纳；没有这样的旧版时，不伪造
+ * 更新对，改为标记 noPredecessor，让主流程验证最新兼容版本身的隔离安装与可更新资格。
+ */
 function pickVersions(options, env, profileDir) {
   const { versions, tags } = versionListing(env, profileDir)
   const stable = versions.filter((v) => /^\d+\.\d+\.\d+$/.test(v)).sort(compareStable).reverse()
@@ -128,11 +162,46 @@ function pickVersions(options, env, profileDir) {
   if (typeof target !== 'string' || !stable.includes(target)) {
     throw new Error(`target version ${JSON.stringify(target)} is not a published stable version`)
   }
-  const installed = options.installed ?? stable.find((v) => compareStable(v, target) < 0)
-  if (typeof installed !== 'string' || compareStable(installed, target) >= 0) {
+  const runtimeVersion = getDshRuntimeVersion()
+  let installed = options.installed
+  if (installed !== undefined) {
+    if (typeof installed !== 'string' || !stable.includes(installed) || compareStable(installed, target) >= 0) {
+      throw new Error(`installed version ${JSON.stringify(installed)} must be an older published stable version before ${target}`)
+    }
+  }
+  if (installed === undefined) {
+    const older = stable.filter((v) => compareStable(v, target) < 0)
+    if (older.length > 0) {
+      const metadata = olderVersionFacts(target, env, profileDir)
+      for (const version of older) {
+        const raw = metadata.get(version)
+        if (raw === undefined) continue
+        const facts = {
+          manifest: {
+            name: typeof raw.name === 'string' ? raw.name : PKG,
+            version: typeof raw.version === 'string' ? raw.version : version,
+            ...(raw.engines === undefined ? {} : { engines: raw.engines }),
+            ...(raw.peerDependencies === undefined ? {} : { peerDependencies: raw.peerDependencies }),
+          },
+          bundle: raw.dsh?.bundle !== undefined,
+        }
+        if (!facts.bundle) continue
+        if (evaluatePluginCompatibility(facts.manifest, {}, runtimeVersion) !== undefined) continue
+        installed = version
+        break
+      }
+    }
+  }
+  if (installed === undefined) {
+    if (target !== stable[0]) {
+      throw new Error(`no older published stable version is compatible with dsh ${runtimeVersion}, and target ${target} is not the latest stable release ${stable[0]}`)
+    }
+    return { installed: undefined, target, stable, runtimeVersion, noPredecessor: true }
+  }
+  if (compareStable(installed, target) >= 0) {
     throw new Error(`cannot pick an older installed version before ${target}`)
   }
-  return { installed, target, stable }
+  return { installed, target, stable, runtimeVersion, noPredecessor: false }
 }
 
 /** 复现 `updateRefusal()` 对已安装组合包的资格判定，逐条给出可读的失败原因。 */
@@ -210,7 +279,23 @@ function main() {
     process.stdout.write('[2/6] fresh profile created from the shipped web template (dsh-base + dsh-web-app)\n')
 
     const profileDir = join(home, 'profiles', PROFILE)
-    const { installed, target } = pickVersions(options, env, profileDir)
+    const { installed, target, runtimeVersion, noPredecessor } = pickVersions(options, env, profileDir)
+    if (noPredecessor) {
+      process.stdout.write(`[3/6] registry plan: no older stable release is compatible with dsh ${runtimeVersion}; verify latest compatible ${PKG}@${target}\n`)
+      run('dsh', ['plugin', '--profile', PROFILE, 'add', `${PKG}@${target}`], env)
+      const { recorded, installedVersion, selected } = profileDependency(home)
+      if (installedVersion !== target) {
+        throw new Error(`pnpm installed ${String(installedVersion)}, expected ${target}`)
+      }
+      process.stdout.write(`[4/6] ${assertUpdatable(home, recorded, installedVersion, selected)}\n`)
+      process.stdout.write(`[5/6] no older compatible stable release exists on dsh ${runtimeVersion}; no update transition to exercise\n`)
+      process.stdout.write(`[6/6] ${assertTarget(target, env, profileDir)}\n`)
+      process.stdout.write(`\nPASS: ${PKG}@${target} installs from the registry on dsh ${runtimeVersion} and is eligible for updates; no older compatible release is published for this runtime, so no older-to-newer update transition was exercised.\n`)
+      if (ownedHome) {
+        process.stdout.write('      (temporary home removed; use --home <dir> to keep it for inspection)\n')
+      }
+      return
+    }
     process.stdout.write(`[3/6] registry plan: install ${PKG}@${installed}, expect update to ${target}\n`)
 
     run('dsh', ['plugin', '--profile', PROFILE, 'add', `${PKG}@${installed}`], env)

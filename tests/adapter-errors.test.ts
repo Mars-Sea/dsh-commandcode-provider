@@ -701,10 +701,11 @@ test('every new-arrival model carries an output ceiling or is left to runtime le
   // scripts/sync-output-limits.mjs).
   assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('claude-fable-5-2'), 128_000)
   assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('meta/muse-ember'), undefined)
-  // 2026-11-13: Gemini 4 Carbon resolves on the vendor row (google files 32 768
-  // for both Carbon and Argon), and the free Inkling 2 Small row resolves on a
-  // two-provider unanimous vote (openrouter and opencode both file 131 072).
-  assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('google/gemini-4-carbon'), 32_768)
+  // 2026-12-27 (refresh check): Google's models.dev row now files 65,536 for
+  // Gemini 4 Argon and Carbon (matching Neon). The free Inkling 2 Small row is
+  // absent from `KNOWN_PLANS` and therefore no longer generated.
+  assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('google/gemini-4-carbon'), 65_536)
+  assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('google/gemini-4-argon'), 65_536)
   // 2026-11-25: models.dev files 65,536 for both new rows; the retired free
   // Inkling 2 Small id left this generated table with `KNOWN_PLANS`.
   assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('google/gemini-4-neon'), 65_536)
@@ -738,8 +739,12 @@ test('every new-arrival model carries an output ceiling or is left to runtime le
   // runtime learning.
   assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('minimax/minimax-m4'), 262_144)
   assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('thinkingmachines/inkling-2-small'), 262_144)
-  assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('subquadratic/subq-savant-1.4'), 4_194_304)
   assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('reflection/beam-contributor:free'), undefined)
+  // 2026-12-27 (refresh check): models.dev now adds a trustedrouter row with
+  // 4 000 000 alongside the unanimous 4 194 304 rows, so SubQ Savant 1.4 has
+  // two conflicting provider values and the generator leaves it to runtime
+  // learning (rule 4 of scripts/sync-output-limits.mjs).
+  assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('subquadratic/subq-savant-1.4'), undefined)
   // Crouton Alpha's 943 718 row did NOT survive the 2026-11-10 check: models.dev
   // renamed its entries to `crouton-alpha-free` and files 270 000, so the
   // generator found neither a vendor row nor a unanimous one and left the id to

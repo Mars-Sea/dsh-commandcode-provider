@@ -61,13 +61,13 @@ test('every Harness peer uses the exact verified-release disjunction and dev mat
   }
 
   // 每个分支都必须是「>=<该线已验证的预发布> <<同一 major.minor 的下一个 patch>-0」。
-  // 0.4.0-alpha.1 实测通过后新增第三个通道分支；旧的两条通道（0.2.2 RC 维护线与
-  // 0.3.0 线）仍在声明里，所以上限相应放到三而不是删掉旧线。
+  // 0.2.2 已退出支持：现在只保留 0.3.0 与 0.4.0 两条仍在维护的通道。
   const branches = engineRange.split(' || ').map(parseReleaseChannel)
   assert.ok(
-    branches.length >= 1 && branches.length <= 3,
-    'declare at most the three verified channel lines (0.2.2 RC, 0.3.0, 0.4.0)',
+    branches.length >= 1 && branches.length <= 2,
+    'declare at most the two verified channel lines (0.3.0, 0.4.0)',
   )
+  assert.equal(branches.some(branch => branch.channel === '0.2.2'), false, '0.2.2 is no longer a supported DSH channel')
 
   // 记录是「实测过哪些版本」，区间是「放行哪些版本」：方向相反但必须相容——
   // 每条记录都要落在某个分支的通道内，且不得早于该分支已验证的下界。
@@ -94,14 +94,16 @@ test('per-release DSH compatibility lists only verified releases', () => {
 })
 
 test('DSH compatibility records every verified release of the admitted channel range', () => {
-  // 两份引擎矩阵使用这些已验证版本。2026-12-11 用 0.3.0-alpha.1 换掉了 0.2.3 的 alpha 线：0.2.3 仍属 alpha，0.2.2-rc.5 才是 latest。
+  // 两份引擎矩阵使用这些已验证版本。0.2.2 已退出支持，其历史记录不再登记。
   // 2026-12-17 补入 0.3.0-rc.3：引擎加载矩阵实跑通过后，才登记为 compatible。
   // 2026-12-18 补入 0.3.0-rc.4：引擎加载矩阵实跑通过后，才登记为 compatible。
   // 2026-12-24 补入 0.3.0-rc.5 与 0.4.0-alpha.1：均在本机官方 npm 宿主上实跑通过后才登记。
+  // 2026-12-26 补入 0.4.0-alpha.2：引擎加载矩阵实跑通过后才登记。
+  // 2026-12-28 补入 0.4.0-rc.1，并移除不再支持的 0.2.2 系列；0.4.0-alpha.3 未登记。
   const declared = Object.keys(pkg.dsh?.compatibility?.dshReleases ?? {})
   assert.deepEqual(
     [...declared].sort(),
-    ['0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0-rc.5', '0.4.0-alpha.1'],
+    ['0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0-rc.5', '0.4.0-alpha.1', '0.4.0-alpha.2', '0.4.0-rc.1'],
   )
 })
 

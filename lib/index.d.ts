@@ -432,8 +432,30 @@ declare class CommandCodeAccountPool {
    * 而进程内没有任何事件能通知这改变，所以只能靠时钟自行恢复。
    */
   markModelUnavailable(apiKey: string, model: string): void;
-  /** Drop every model-scoped mark for one key (a new credential invalidates them). */
+  /** Drop every model-scoped mark and the subscription preference for one key (a new credential invalidates them). */
   private clearModelUnavailable;
+  /**
+   * Note whether the usage report's subscription facts say this key can serve.
+   *
+   * The usage report already reads `/billing/subscriptions` for every account;
+   * an inactive or expired subscription means the account's monthly plan is
+   * not usable, so the pool should stop preferring it — the very trap issue
+   * #163 reports: account A expired, account B active, yet the sidebar card
+   * kept showing A's $0.00 balance and requests kept picking A first.
+   *
+   * Written ONLY when the report says the subscription is inactive. A healthy
+   * report clears the mark immediately (the account can serve again), unlike
+   * window evidence which is never cleared from a report — a subscription is a
+   * fact the report itself carries on every fetch, not a rejection whose cause
+   * is invisible to the billing endpoint.
+   *
+   * Never touches `states` or `disabled`: the key is valid and may still serve
+   * free models, so this stays a time-bounded PREFERENCE, exactly like
+   * {@link markModelUnavailable}. `undefined` (the subscription endpoint failed
+   * or reported nothing) leaves the mark untouched — absence of evidence is
+   * not evidence of expiry.
+   */
+  noteSubscriptionReport(apiKey: string, active: boolean | undefined): void;
   /**
    * The candidates for THIS model, in preference order: accounts without a live
    * model-scoped mark first, everything else after them.
@@ -443,6 +465,14 @@ declare class CommandCodeAccountPool {
    * 账号的池子会变成"没有可用账号"，把一次余额不足误报成额度耗尽。
    */
   private withoutModelUnavailable;
+  /**
+   * Accounts whose subscription is known inactive last, in the same rotation
+   * order otherwise. A preference, never a filter: when every account is
+   * inactive/expired the original order still wins, so a pool of one expired
+   * account still offers it (and reports its real balance) rather than
+   * pretending nothing can serve.
+   */
+  private withoutSubscriptionUnavailable;
   /**
    * One account's key: literal → credential seam → auth file (default slot).
    *

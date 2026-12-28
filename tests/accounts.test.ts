@@ -588,6 +588,100 @@ test('a usage report without a trusted reset leaves an unknown window mark', asy
   assert.equal((await pool.resolveKey())?.key, 'key-2')
 })
 
+// noteSubscriptionReport(): the usage report's subscription facts (issue #163)
+// — an expired subscription must not keep the "current" badge, the sidebar
+// card, or auto selection on that account while another account can serve.
+
+test('an expired subscription moves auto selection and the badge to the next account', async () => {
+  const { pool, probeCalls } = makePool(TWO_ACCOUNTS)
+  pool.noteSubscriptionReport('key-1', false)
+  assert.equal((await pool.activeAccount())?.slot.id, 'account-2')
+  assert.equal((await pool.resolveKey())?.key, 'key-2')
+  assert.deepEqual(probeCalls, [], 'a subscription fact is not a window probe')
+  // 软降级不写 states：账号仍可服务免费模型，也不被标成不可用。
+  const marked = (await pool.describeAccounts()).find((account) => account.key === 'key-1')
+  assert.equal(marked?.state, undefined)
+})
+
+test('a healthy subscription report clears the expired preference', async () => {
+  const { pool } = makePool(TWO_ACCOUNTS)
+  pool.noteSubscriptionReport('key-1', false)
+  assert.equal((await pool.resolveKey())?.key, 'key-2')
+  pool.noteSubscriptionReport('key-1', true)
+  assert.equal((await pool.resolveKey())?.key, 'key-1')
+  assert.equal((await pool.activeAccount())?.slot.id, 'default')
+})
+
+test('an unknown subscription report leaves the expired preference untouched', async () => {
+  const { pool } = makePool(TWO_ACCOUNTS)
+  pool.noteSubscriptionReport('key-1', false)
+  pool.noteSubscriptionReport('key-1', undefined)
+  assert.equal((await pool.resolveKey())?.key, 'key-2')
+})
+
+test('an expired subscription is a preference, not a ban', async () => {
+  const { pool } = makePool(TWO_ACCOUNTS)
+  pool.noteSubscriptionReport('key-1', false)
+  pool.noteSubscriptionReport('key-2', false)
+  assert.equal((await pool.resolveKey())?.key, 'key-1')
+  assert.equal((await pool.activeAccount())?.slot.id, 'default')
+})
+
+test('an expired preferred account falls back to a live one', async () => {
+  const { pool } = makePool({ ...TWO_ACCOUNTS, preferredId: 'default' })
+  pool.noteSubscriptionReport('key-1', false)
+  assert.equal((await pool.resolveKey())?.key, 'key-2')
+  assert.equal((await pool.activeAccount())?.slot.id, 'account-2')
+})
+
+test('an expired account is still offered when the live one is hard-marked', async () => {
+  const { pool } = makePool(TWO_ACCOUNTS)
+  pool.noteSubscriptionReport('key-1', false)
+  pool.markRejected('key-2', 'invalid-credential')
+  assert.equal((await pool.resolveKey())?.key, 'key-1')
+  assert.equal((await pool.activeAccount())?.slot.id, 'default')
+})
+
+test('a model rule pointing at an expired account falls back to a live one', async () => {
+  const { pool } = makePool({ ...TWO_ACCOUNTS, rules: [{ models: ['demo'], account: 'default' }] })
+  pool.noteSubscriptionReport('key-1', false)
+  assert.equal((await pool.resolveKey({ model: 'demo' }))?.key, 'key-2')
+})
+
+test('the expired-subscription preference expires by the clock', async () => {
+  let now = 1_000_000
+  const { pool } = makePool({ ...TWO_ACCOUNTS, now: () => now })
+  pool.noteSubscriptionReport('key-1', false)
+  assert.equal((await pool.resolveKey())?.key, 'key-2')
+  now += 31 * 60_000
+  assert.equal((await pool.resolveKey())?.key, 'key-1')
+})
+
+test('用量报告读到订阅到期后，当前使用徽标切到仍有效的账号（issue #163）', async () => {
+  const { readAccountReports } = await import('../src/account-reports.ts')
+  const slots = [defaultSlot(), extraSlot(2)]
+  const { pool } = makePool({ slots, keys: { COMMANDCODE_API_KEY: 'key-1', COMMANDCODE_API_KEY_2: 'key-2' } })
+  const now = Date.now()
+  const result = await readAccountReports(pool, slots, async (key) => key === 'key-1'
+    ? {
+        failures: [],
+        // 状态仍写着 active、账期已经结束：到期账号同样不能继续占着「当前使用」。
+        plan: { planId: 'individual-pro', name: 'Pro', status: 'active', monthlyCredits: 30, currentPeriodEnd: now - 60_000 },
+        credits: { monthlyCredits: 0, purchasedCredits: 0, freeCredits: 0, monthlyReported: true },
+      }
+    : {
+        failures: [],
+        plan: { planId: 'individual-pro', name: 'Pro', status: 'active', monthlyCredits: 30, currentPeriodEnd: now + 86_400_000 },
+        credits: { monthlyCredits: 12, purchasedCredits: 0, freeCredits: 0, monthlyReported: true },
+        todayUsage: {
+          totalCount: 1, completedCount: 1, failedCount: 0, totalCost: 0.5, totalCredits: 0.5,
+          totalTokensIn: 10, totalTokensOut: 5, successRate: 100, periodBasis: 'billing-period',
+        },
+      })
+  assert.equal(result.accounts[0]?.active, false)
+  assert.equal(result.accounts[1]?.active, true)
+})
+
 test('activeAccount on an empty pool resolves to undefined', async () => {
   const { pool } = makePool({ slots: [] })
   assert.equal(await pool.activeAccount(), undefined)

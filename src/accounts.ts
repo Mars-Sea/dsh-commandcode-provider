@@ -60,6 +60,17 @@ const EXPLICIT_ACCOUNT_PROBE_INTERVAL_MS = 60_000
  */
 const MODEL_UNAVAILABLE_TTL_MS = 5 * 60_000
 
+/**
+ * How long a subscription-reported `unavailable` preference lasts.
+ *
+ * 与模型级软降级同样的思路：账单状态是无需重新登录就能改变的事实（续费、
+ * 换套餐、补买额度），所以只记一个有期限的偏好，不写进 `states`、不参与
+ * 账号卡片／`accountUsable` 的可用性判定。期限比模型级长一些，因为订阅
+ * 到期后按天/周变化，5 分钟会让卡片每 5 分钟在老账号上闪一次，而续费后
+ * 下一次账单刷新（或最多 30 分钟后的一次请求）就会自动恢复。
+ */
+const SUBSCRIPTION_UNAVAILABLE_TTL_MS = 30 * 60_000
+
 // 长期运行的健康表只保留摘要。真实凭据只参与当前请求、选择与同一轮去重。
 function credentialId(key: string): string {
   return createHash('sha256').update(key).digest('hex')
@@ -286,6 +297,8 @@ interface GatewayHealth {
   states: Map<string, CommandCodeAccountState>
   probes: Map<string, number>
   modelUnavailable: Map<string, number>
+  /** 订阅失效（到期/取消/非活跃）的密钥 → 记录时的毫秒时间戳。 */
+  subscriptionUnavailable: Map<string, number>
 }
 
 /** 账号选择与展示共用恢复规则；宿主作用域内的状态按网关与密钥共享。 */
@@ -315,11 +328,12 @@ export class CommandCodeAccountPool {
       this.scopedStates.delete(base)
       if ([...entry.states.values()].some(state => !accountUsable(state))
         || [...entry.probes.values()].some(at => now - at < EXPLICIT_ACCOUNT_PROBE_INTERVAL_MS)
-        || [...entry.modelUnavailable.values()].some(until => until > now)) {
+        || [...entry.modelUnavailable.values()].some(until => until > now)
+        || [...entry.subscriptionUnavailable.values()].some(until => until > now)) {
         this.scopedStates.set(base, entry)
       }
     }
-    const health: GatewayHealth = { states: new Map(), probes: new Map(), modelUnavailable: new Map() }
+    const health: GatewayHealth = { states: new Map(), probes: new Map(), modelUnavailable: new Map(), subscriptionUnavailable: new Map() }
     this.scopedStates.set(this.gateway, health)
     return health
   }
@@ -422,7 +436,9 @@ export class CommandCodeAccountPool {
     const model = options?.model ?? ''
     // 模型级软降级：刚被余额/套餐拒绝的账号排到选择顺序之后，但从不剔除出池
     // —— 免费模型与其它模型仍可用，且没有更好的候选时它仍是唯一诚实的答案。
-    const serveable = this.withoutModelUnavailable(available, model)
+    // 订阅到期/失效是账号级偏好降级（issue #163）：先按订阅状态排后，再按
+    // 模型级软标记排后；两者都只在还有别的可用候选时生效。
+    const serveable = this.withoutModelUnavailable(this.withoutSubscriptionUnavailable(available), model)
     const routed = selectAccountForModel(serveable, model, this.deps.modelAccountRules?.())
     if (routed !== undefined) return this.pick(routed)
     const chosen = selectActiveAccount(serveable, preferred)
@@ -444,7 +460,7 @@ export class CommandCodeAccountPool {
       ? latestAccounts
       : latestAccounts.filter((account) => !tried.includes(account.key))
     // 等待期间候补也可能失效，重新按模型路由、固定账户和轮换顺序选择一次。
-    const eligible = this.withoutModelUnavailable(latest, model)
+    const eligible = this.withoutModelUnavailable(this.withoutSubscriptionUnavailable(latest), model)
     const revived = selectAccountForModel(eligible, model, this.deps.modelAccountRules?.())
       ?? selectActiveAccount(eligible, preferred)
       ?? selectActiveAccount(latest, preferred)
@@ -489,7 +505,7 @@ export class CommandCodeAccountPool {
     const accounts = await this.resolvedAccounts()
     if (accounts.length === 0) return undefined
     const preferred = this.deps.preferredId?.()
-    const chosen = selectActiveAccount(accounts, preferred)
+    const chosen = selectActiveAccount(this.withoutSubscriptionUnavailable(accounts), preferred)
     if (chosen !== undefined) {
       const probe = this.probeExplicit(accounts, '', preferred, chosen)
       if (!probe) return chosen
@@ -497,7 +513,7 @@ export class CommandCodeAccountPool {
     } else {
       await this.probeAllMarked(accounts)
     }
-    return selectActiveAccount(await this.resolvedAccounts(), preferred)
+    return selectActiveAccount(this.withoutSubscriptionUnavailable(await this.resolvedAccounts()), preferred)
   }
 
   /**
@@ -579,13 +595,49 @@ export class CommandCodeAccountPool {
     }
   }
 
-  /** Drop every model-scoped mark for one key (a new credential invalidates them). */
+  /** Drop every model-scoped mark and the subscription preference for one key (a new credential invalidates them). */
   private clearModelUnavailable(apiKey: string): void {
     const prefix = `${credentialId(apiKey)}\u0000`
     const marks = this.health?.modelUnavailable
     if (!marks) return
     for (const key of marks.keys()) {
       if (key.startsWith(prefix)) marks.delete(key)
+    }
+    this.health?.subscriptionUnavailable.delete(credentialId(apiKey))
+  }
+
+  /**
+   * Note whether the usage report's subscription facts say this key can serve.
+   *
+   * The usage report already reads `/billing/subscriptions` for every account;
+   * an inactive or expired subscription means the account's monthly plan is
+   * not usable, so the pool should stop preferring it — the very trap issue
+   * #163 reports: account A expired, account B active, yet the sidebar card
+   * kept showing A's $0.00 balance and requests kept picking A first.
+   *
+   * Written ONLY when the report says the subscription is inactive. A healthy
+   * report clears the mark immediately (the account can serve again), unlike
+   * window evidence which is never cleared from a report — a subscription is a
+   * fact the report itself carries on every fetch, not a rejection whose cause
+   * is invisible to the billing endpoint.
+   *
+   * Never touches `states` or `disabled`: the key is valid and may still serve
+   * free models, so this stays a time-bounded PREFERENCE, exactly like
+   * {@link markModelUnavailable}. `undefined` (the subscription endpoint failed
+   * or reported nothing) leaves the mark untouched — absence of evidence is
+   * not evidence of expiry.
+   */
+  noteSubscriptionReport(apiKey: string, active: boolean | undefined): void {
+    if (active === undefined) return
+    if (active) {
+      this.health?.subscriptionUnavailable.delete(credentialId(apiKey))
+      return
+    }
+    const now = this.now()
+    const marks = this.healthForWrite().subscriptionUnavailable
+    marks.set(credentialId(apiKey), now + SUBSCRIPTION_UNAVAILABLE_TTL_MS)
+    for (const [key, until] of marks) {
+      if (until <= now) marks.delete(key)
     }
   }
 
@@ -609,6 +661,28 @@ export class CommandCodeAccountPool {
       return until === undefined || until <= now
     })
     return healthy.length > 0 ? healthy : accounts
+  }
+
+  /**
+   * Accounts whose subscription is known inactive last, in the same rotation
+   * order otherwise. A preference, never a filter: when every account is
+   * inactive/expired the original order still wins, so a pool of one expired
+   * account still offers it (and reports its real balance) rather than
+   * pretending nothing can serve.
+   */
+  private withoutSubscriptionUnavailable(accounts: readonly ResolvedAccount[]): readonly ResolvedAccount[] {
+    const marks = this.health?.subscriptionUnavailable
+    if (!marks?.size) return accounts
+    const now = this.now()
+    const healthy = accounts.filter((account) => {
+      const until = marks.get(credentialId(account.key))
+      return until === undefined || until <= now
+    })
+    // Only prefer live-subscription accounts when at least one of them can
+    // actually serve right now. If every live one is hard-marked (cooldown /
+    // disabled), fall back to the full list so an expired-but-usable account
+    // is still offered rather than reporting no active account at all.
+    return healthy.some((account) => accountUsable(account.state)) ? healthy : accounts
   }
 
   /**

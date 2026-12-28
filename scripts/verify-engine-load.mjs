@@ -56,7 +56,7 @@
  *   node scripts/verify-engine-load.mjs                     # matrix: install + check every declared release
  *   node scripts/verify-engine-load.mjs --engine /path/to/dsh-install
  *   node scripts/verify-engine-load.mjs --engine ~/.dsh/profiles/web
- *   node scripts/verify-engine-load.mjs --version 0.2.3-alpha.2
+ *   node scripts/verify-engine-load.mjs --version 0.4.0-rc.1
  *
  * Exit codes: 0 the bundle loads on the engine; 1 a check failed; 2 the engine
  * could not be resolved or installed, so "could not run" never reads as
@@ -428,7 +428,7 @@ async function checkEngineAdmission(engineRoot, version) {
   let issue
   try {
     issue = evaluate(manifest, undefined, version)
-    for (const unsupported of ['0.2.1-rc.5', '0.2.2-alpha.3', '0.2.3-alpha.1', '0.2.4-alpha.1', '0.2.3-alpha.4', '0.3.1-alpha.1']) {
+    for (const unsupported of ['0.2.1-rc.5', '0.2.2-rc.1', '0.2.2-rc.5', '0.2.2-alpha.3', '0.2.3-alpha.1', '0.2.4-alpha.1', '0.2.3-alpha.4', '0.3.1-alpha.1']) {
       const refusal = evaluate(manifest, undefined, unsupported)
       if (refusal?.requirements?.['engines.dsh'] !== manifest.engines.dsh || refusal.exempted) {
         fail(`host compatibility preflight did not reject unsupported dsh ${unsupported}`)

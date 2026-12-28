@@ -26,7 +26,7 @@ import {
 import { hasImageContent, blockText, messagesCarryImages } from './message-codecs.ts'
 import { titleEffortIntent, buildCliBody, buildMessagesBody, buildOpenAIBody, assignMaxTokens } from './request-body.ts'
 import type { CommandCodeUsageReport } from './usage-types.ts'
-import { windowVerdict, parseWindowLimit } from './usage-parser.ts'
+import { windowVerdict, parseWindowLimit, ACTIVE_SUBSCRIPTION_STATUSES } from './usage-parser.ts'
 import { type GenerateConnectDeps, connectGenerate, HeaderTimeoutHistory, providerSessionId } from './generate-connection.ts'
 export { headersTimeoutAdvice, projectSlugFromPath } from './generate-connection.ts'
 export type { SurfaceImagePolicy } from './request-images.ts'
@@ -129,11 +129,6 @@ const GO_TIER_WEIGHT = 0
 /** Hard cap on account rotations within one request (one attempt per distinct key). */
 const MAX_ACCOUNT_ROTATIONS = 16
 
-/**
- * Subscription statuses the CLI treats as live (`Mr` in command-code's
- * cli.mjs): the plan gate applies only under one of these.
- */
-const ACTIVE_SUBSCRIPTION_STATUSES: ReadonlySet<string> = new Set(['active', 'trialing', 'past_due'])
 // Small helpers
 // ---------------------------------------------------------------------------
 

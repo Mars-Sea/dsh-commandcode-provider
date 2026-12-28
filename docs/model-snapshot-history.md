@@ -358,5 +358,16 @@ and the restored Crux Alpha have no published ceiling, so runtime-learning rows
 move 20 -> 22. The only generated-table edit is the provider vote count for
 `subquadratic/subq-savant-1.4` (3 -> 4, ceiling unchanged at 4194304).
 
+The 2026-12-27 refresh check finds npm latest still at `command-code@1.100.3`
+and the live catalog unchanged (119 default-view / 143 `?view=client` rows,
+`catalogVersion` `bb6ee416…`), so no capability snapshot or price entry moves.
+The output-limit generator moves the table 97 -> 96: Google's own models.dev row
+now files 65,536 for both `google/gemini-4-argon` and `google/gemini-4-carbon`
+(previously 32,768), matching `google/gemini-4-neon`; `subquadratic/subq-savant-1.4`
+leaves because trustedrouter now files 4,000,000 beside the 4,194,304 votes
+(two conflicting provider values and no vendor row match for the unprefixed
+`subquadratic` id), so its ceiling returns to runtime learning and the
+unlisted count moves 22 -> 23.
+
 Ported from pi-commandcode-provider (MIT); originally part of src/adapter.ts
 and split out so upstream syncs stay reviewable.

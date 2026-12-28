@@ -153,6 +153,44 @@ test('the panel opens on the serving account, not the first one', () => {
   assert.equal(view.selected?.label, 'Second')
 })
 
+test('多账户时左侧卡片展示当前服务账号的余额与今日花费，而不是到期账号的 $0.00（issue #163）', () => {
+  const view = buildPanelView({
+    usage: usage({
+      report: {
+        accounts: [
+          entry({
+            id: 'default', label: 'Expired', active: false,
+            report: {
+              plan: { planId: 'individual-pro', name: 'Pro', status: 'canceled', monthlyCredits: 30, currentPeriodEnd: 1 },
+              credits: { monthlyCredits: 0, purchasedCredits: 0, freeCredits: 0, monthlyReported: true },
+              todayUsage: {
+                totalCount: 0, completedCount: 0, failedCount: 0, totalCost: 0, totalCredits: 0,
+                totalTokensIn: 0, totalTokensOut: 0, successRate: 0, periodBasis: 'billing-period',
+              },
+            },
+          }),
+          entry({
+            id: 'account-2', label: 'Live', active: true,
+            report: {
+              plan: { planId: 'individual-pro', name: 'Pro', status: 'active', monthlyCredits: 30, currentPeriodEnd: 0 },
+              credits: { monthlyCredits: 12, purchasedCredits: 0, freeCredits: 0, monthlyReported: true },
+              todayUsage: {
+                totalCount: 3, completedCount: 3, failedCount: 0, totalCost: 0.5, totalCredits: 0.5,
+                totalTokensIn: 100, totalTokensOut: 20, successRate: 100, periodBasis: 'billing-period',
+              },
+            },
+          }),
+        ],
+      },
+    }),
+    apiKeyConfigured: true,
+  })
+  assert.equal(view.selectedId, 'account-2')
+  assert.equal(view.remaining, '$12.00')
+  assert.equal(view.todayCost, '$0.50')
+  assert.ok(!view.footTitle.includes('$0.00'), view.footTitle)
+})
+
 test('an over-cap window keeps its true percentage and clamps only the bar', () => {
   const view = buildPanelView({
     usage: usage({

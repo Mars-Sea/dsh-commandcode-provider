@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import { fetchRouting, makeAdapter, fetchReturning, collect, userMessage, OPENAI_OPTIONS } from './adapter-fixtures.ts'
 import assert from 'node:assert/strict'
 import { windowVerdict } from '../src/adapter.ts'
+import { subscriptionActive } from '../src/usage-parser.ts'
 import { brotliCompressSync } from 'node:zlib'
 
 /**
@@ -127,6 +128,19 @@ test('windowVerdict() gives the usage report the same answer the pool probe read
   const far = { used: 6, cap: 6, exceeded: true, resetAt: Date.now() + 60 * 86_400_000 }
   assert.deepEqual(windowVerdict([far]), { exceeded: true, resetAt: 0 })
   assert.equal(windowVerdict([undefined, undefined]), undefined)
+})
+
+test('subscriptionActive() reads status and period end, and stays unknown without evidence', () => {
+  const now = Date.parse('2026-12-25T00:00:00Z')
+  assert.equal(subscriptionActive(undefined, now), undefined)
+  assert.equal(subscriptionActive({ status: '', currentPeriodEnd: 0 }, now), undefined)
+  assert.equal(subscriptionActive({ status: 'active', currentPeriodEnd: 0 }, now), true)
+  assert.equal(subscriptionActive({ status: 'active', currentPeriodEnd: now + 1 }, now), true)
+  assert.equal(subscriptionActive({ status: 'active', currentPeriodEnd: now }, now), false)
+  assert.equal(subscriptionActive({ status: 'canceled', currentPeriodEnd: now + 1 }, now), false)
+  assert.equal(subscriptionActive({ status: 'trialing', currentPeriodEnd: now + 1 }, now), true)
+  assert.equal(subscriptionActive({ status: 'past_due', currentPeriodEnd: now + 1 }, now), true)
+  assert.equal(subscriptionActive({ status: 'past_due', currentPeriodEnd: now - 1 }, now), false)
 })
 
 test('providerRetryPolicy() pins the near-unbounded transient-only retry policy', () => {

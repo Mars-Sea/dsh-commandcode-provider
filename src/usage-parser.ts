@@ -2,6 +2,35 @@ import { numberValue, stringValue, isRecord } from './wire-guards.ts'
 import type { CommandCodeUsage, CommandCodeCredits, CommandCodeAccount, UsageBlockReason } from './usage-types.ts'
 import { MAX_TRUSTED_RESET_MS } from './provider-errors.ts'
 
+/**
+ * Subscription statuses the CLI treats as live (`Mr` in command-code's
+ * cli.mjs): the plan gate applies only under one of these.
+ */
+export const ACTIVE_SUBSCRIPTION_STATUSES: ReadonlySet<string> = new Set(['active', 'trialing', 'past_due'])
+
+/**
+ * Whether the report's subscription facts say the account can still serve.
+ *
+ * `undefined` when the report carries no subscription evidence at all (the
+ * subscriptions endpoint failed and only `credits.planId` was available, or
+ * the payload omitted both status and period end): an unknown must never
+ * demote an account. `false` when the subscription is explicitly not live
+ * (a non-active status) or its billing period has ended (`currentPeriodEnd`
+ * in the past). `true` otherwise.
+ */
+export function subscriptionActive(
+  plan: { status: string; currentPeriodEnd: number } | undefined,
+  now: number = Date.now(),
+): boolean | undefined {
+  if (plan === undefined) return undefined
+  const status = plan.status.trim().toLowerCase()
+  const end = plan.currentPeriodEnd
+  if (status === '' && !(end > 0)) return undefined
+  if (status !== '' && !ACTIVE_SUBSCRIPTION_STATUSES.has(status)) return false
+  if (end > 0 && end <= now) return false
+  return true
+}
+
 /** Parse a billing-period timestamp (ISO string or millis) into millis; 0 when absent/invalid. */
 export function periodTimestampValue(value: unknown): number {
   const asNumber = numberValue(value)

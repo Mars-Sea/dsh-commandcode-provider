@@ -10,6 +10,51 @@ import {
   transportResetAction,
 } from './transport-retry.ts'
 
+/** Failure facts shared by the DSH 0.3 and 0.4 request waterfalls. */
+interface RequestFailureFacts {
+  readonly code: string
+  readonly message: string
+}
+
+/**
+ * The two supported host generations declare different request waterfalls:
+ * DSH 0.3 knows only `agent/request-error`, while DSH 0.4 removed it and
+ * declares `agent/request-finish` instead. Typing the narrow listener
+ * surfaces locally keeps both registrations compilable against either
+ * generation's `Events` map; it does not alter the runtime dispatch.
+ */
+interface LegacyRequestHost {
+  on(
+    name: 'agent/request-error',
+    listener: (
+      payload: {
+        agent: object
+        provider: string
+        failure: RequestFailureFacts
+        signal: AbortSignal
+      },
+      next: () => Promise<unknown>,
+    ) => Promise<unknown>,
+    options: { prepend: true },
+  ): () => boolean
+}
+
+interface RequestFinishHost {
+  on(
+    name: 'agent/request-finish',
+    listener: (
+      payload: {
+        agent: object
+        config: { readonly provider: string }
+        reason: { readonly kind: string; readonly failure?: RequestFailureFacts }
+        signal: AbortSignal
+      },
+      next: () => Promise<unknown>,
+    ) => Promise<unknown>,
+    options: { prepend: true },
+  ): () => boolean
+}
+
 /** 宿主负责事件顺序和计数重置，等待与实际重试由引擎负责。 */
 export function registerRetryHooks(ctx: Context, providerId: string, readBudget: () => number | undefined): void {
   // Bounded retry for TRANSPORT failures (issue #39). The route policy allows
@@ -70,8 +115,10 @@ export function registerRetryHooks(ctx: Context, providerId: string, readBudget:
 
   // DSH 0.3.x: dispatched only for a failed attempt, with the provider and
   // failure at the top level. Still registered so the plugin keeps its retry
-  // budgets on every host line its engines.dsh admits.
-  ctx.on('agent/request-error', async ({ agent, provider, failure, signal }, next) => {
+  // budgets on every host line its engines.dsh admits. Cast only for the
+  // old event name: DSH 0.4 removed it from its Events declaration.
+  const legacyRequestHost = ctx as unknown as LegacyRequestHost
+  legacyRequestHost.on('agent/request-error', async ({ agent, provider, failure, signal }, next) => {
     return onFailure(agent, provider, failure, signal, next)
   }, { prepend: true })
 
@@ -83,19 +130,12 @@ export function registerRetryHooks(ctx: Context, providerId: string, readBudget:
    * old hook is never called on 0.4 — transport and transient budgets silently
    * stop working and an outage rides the route policy's near-unbounded backoff.
    *
-   * The payload is typed structurally because this bundle is still built
+   * The payload is typed structurally because this bundle still has to build
    * against the 0.3 event declarations, whose Context does not know the new
    * event name. Only failed attempts reach the shared handler; successful
    * finishes delegate untouched, as the guide requires.
    */
-  const requestFinishHost = ctx as unknown as {
-    on(name: 'agent/request-finish', listener: (payload: {
-      agent: object
-      config: { readonly provider: string }
-      reason: { readonly kind: string; readonly failure?: { readonly code: string; readonly message: string } }
-      signal: AbortSignal
-    }, next: () => Promise<unknown>) => Promise<unknown>, options: { prepend: true }): () => boolean
-  }
+  const requestFinishHost = ctx as unknown as RequestFinishHost
   requestFinishHost.on('agent/request-finish', async ({ agent, config, reason, signal }, next) => {
     if (reason.kind !== 'error' && reason.kind !== 'aborted') return next()
     if (reason.failure === undefined) return next()

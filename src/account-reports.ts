@@ -1,6 +1,6 @@
 import { accountUsable, type CommandCodeAccountPool, type CommandCodeAccountSlot } from './accounts.ts'
 import { readableErrorText } from './readable-error.ts'
-import { windowVerdict } from './usage-parser.ts'
+import { subscriptionActive, windowVerdict } from './usage-parser.ts'
 import type { CommandCodeUsageReport } from './usage-types.ts'
 import type { CommandCodeAccountsReport } from './usage-wire.ts'
 
@@ -20,6 +20,9 @@ export async function readAccountReports(
       if (report.credits) {
         accounts.noteWindowReport(key, windowVerdict([report.credits.fiveHour, report.credits.weekly]), started)
       }
+      // 订阅到期/失效是账号级事实：报告已经读到，就同步给账号池，让「当前使用」
+      // 徽标、侧边栏卡片和自动轮换都跳过它（issue #163）。
+      accounts.noteSubscriptionReport(key, subscriptionActive(report.plan))
       reports.set(key, report)
     } catch (error) {
       reports.set(key, { failures: [readableErrorText(error)] })
