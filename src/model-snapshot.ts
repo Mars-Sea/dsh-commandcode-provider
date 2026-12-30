@@ -137,6 +137,10 @@ export const KNOWN_EFFORTS: Readonly<Record<string, readonly string[]>> = {
   // `caps.reasoning: true`. Same three-level set as its K3 predecessor; do not
   // inherit future levels from it without re-checking.
   'moonshotai/Kimi-K3.1-Pro': ['low', 'high', 'max'],
+  // 2026-12-30 (catalog-only sync, CLI stays 1.100.3): `?view=client` serves
+  // the full five-level set for the Kimi K3.2 Flash launch row; absent from
+  // the 1.100.3 artifact registry.
+  'moonshotai/Kimi-K3.2-Flash': ['low', 'medium', 'high', 'xhigh', 'max'],
   // command-code@1.43.0.
   'google/gemini-3.8-flash': ['low', 'medium', 'high'],
   // `reflection/beam:free` left this map on 2026-11-10 (retirement, not a lazy
@@ -548,7 +552,10 @@ export const KNOWN_IMAGE_MODELS: ReadonlySet<string> = new Set([
   // `?view=client` and `caps.vision: true` on the pricing page.
   'minimax/minimax-m4',
   'moonshotai/Kimi-K2.5',
-  'moonshotai/Kimi-K2.6',
+  // 2026-12-30 (catalog-only sync): Kimi K3.2 Flash replaces the retired
+  // Kimi K2.6 in the default view; `?view=client` serves text + image and the
+  // pricing page marks `caps.vision: true`. Absent from the 1.100.3 registry.
+  'moonshotai/Kimi-K3.2-Flash',
   'moonshotai/Kimi-K2.7-Code',
   'moonshotai/Kimi-K2.7-Code-Highspeed',
   'moonshotai/Kimi-K3',
@@ -730,6 +737,9 @@ export const KNOWN_IMAGE_MODELS: ReadonlySet<string> = new Set([
  * `?view=client` serves `zdr:false` while the 1.100.1 artifact predates the
  * row, so the catalog verdict alone admits it. `claude-sonnet-5-6` and
  * `subquadratic/subq-savant-1.5` serve `zdr:true` and stay out.
+ *
+ * 2026-12-30 (catalog-only sync) adds `moonshotai/Kimi-K3.2-Flash` (27 -> 28):
+ * `?view=client` serves `zdr:false` while the 1.100.3 artifact predates the row.
  */
 export const KNOWN_NON_ZDR_MODELS: ReadonlySet<string> = new Set([
   'MiniMaxAI/MiniMax-M3',
@@ -778,6 +788,10 @@ export const KNOWN_NON_ZDR_MODELS: ReadonlySet<string> = new Set([
   // retirement alone is not coverage evidence, so the negative verdict stays
   // for stale sessions and cached catalogs.
   'minimax/minimax-m3-free',
+  // 2026-12-30 (catalog-only sync): `?view=client` serves `zdr:false` for the
+  // Kimi K3.2 Flash launch row; absent from the 1.100.3 artifact exclusion set,
+  // so the union rule admits the catalog verdict alone (27 -> 28).
+  'moonshotai/Kimi-K3.2-Flash',
   'poolside/laguna-s-2.1-free',
   // 2026-10-16 (1.84.0 sync). Catalog-only evidence: `?view=client` serves
   // `zdr:false` for Reflection's free Beam preview while the 1.84.0 artifact's
@@ -1213,8 +1227,6 @@ export const MODEL_OUTPUT_TOKEN_LIMITS: ReadonlyMap<string, number> = new Map([
   // minimax
   ['MiniMaxAI/MiniMax-M3', 524288],
   // moonshotai
-  ['moonshotai/Kimi-K2.6', 262144],
-  // moonshotai
   ['moonshotai/Kimi-K2.7-Code', 262144],
   // moonshotai
   ['moonshotai/Kimi-K2.7-Code-Highspeed', 262144],
@@ -1222,6 +1234,8 @@ export const MODEL_OUTPUT_TOKEN_LIMITS: ReadonlyMap<string, number> = new Map([
   ['moonshotai/Kimi-K3', 1048576],
   // moonshotai
   ['moonshotai/Kimi-K3.1-Pro', 1048576],
+  // moonshotai
+  ['moonshotai/Kimi-K3.2-Flash', 1048576],
   // nvidia
   ['nvidia/nemotron-3-ultra-550b-a55b', 65536],
   // 1 provider(s), unanimous
@@ -1354,6 +1368,8 @@ export const DEFAULT_MESSAGES_MAX_TOKENS = 64_000
  * The 2026-12-24 sync adds `tencent/hy4.1-flash` at Go and restores
  * `stealth/crux-alpha:free` at Go with the FREE deal extended through
  * 2027-01-05T00:00:00Z: 117 -> 119.
+ * The 2026-12-30 catalog-only sync retires Kimi K2.6 and adds Kimi K3.2 Flash
+ * at Go: 119 -> 119.
  *
  * The Provider API exposes no plan metadata, so this snapshot is the source of
  * truth for the picker's plan annotation — it answers "which plan do I need to
@@ -1465,7 +1481,6 @@ export const KNOWN_PLANS: Readonly<Record<string, string>> = {
   'minimax/minimax-m4': 'go',
 
   'moonshotai/Kimi-K2.5': 'go',
-  'moonshotai/Kimi-K2.6': 'go',
   'moonshotai/Kimi-K2.7-Code': 'go',
   'moonshotai/Kimi-K2.7-Code-Highspeed': 'go',
   'moonshotai/Kimi-K3': 'go',
@@ -1473,6 +1488,10 @@ export const KNOWN_PLANS: Readonly<Record<string, string>> = {
   // `?view=client` catalog and every tier true in the pricing page's embedded
   // availability (`"all": true`); the go/goat/pro plan pages all list the row.
   'moonshotai/Kimi-K3.1-Pro': 'go',
+  // 2026-12-30 (catalog-only sync, CLI stays 1.100.3): Kimi K3.2 Flash is
+  // Go-tier (`minimumPlan: individual-go`, every pricing-page tier true);
+  // absent from the 1.100.3 artifact registry.
+  'moonshotai/Kimi-K3.2-Flash': 'go',
   'nvidia/nemotron-3-ultra-550b-a55b': 'go',
   // 2026-10-14; individual-go true, the "all":true shape shared by the rest of
   // the open-weight Nemotron family.

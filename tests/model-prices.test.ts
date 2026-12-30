@@ -267,6 +267,28 @@ test('2026-12-24 sync: Tencent Hy4.1 Flash and the docs-only SubQ Snap 1.3 price
   assert.equal(KNOWN_PLANS['subquadratic/subq-snap-1.3'], undefined)
 })
 
+test('2026-12-30 sync: Kimi K3.2 Flash, Gemini 4 rate refresh, and retired Kimi K2.6', () => {
+  const kimi = byId.get('moonshotai/Kimi-K3.2-Flash')
+  assert.ok(kimi, 'Kimi K3.2 Flash should be priced')
+  assert.deepEqual(
+    [kimi.inputCost, kimi.outputCost, kimi.cacheReadCost, kimi.cacheWriteCost],
+    [0.3, 1.2, 0.006, 0.3],
+  )
+  assert.deepEqual(modelAllowanceFor('moonshotai/Kimi-K3.2-Flash'), { go: 6, goat: 15, pro: 25 })
+  assert.equal(byId.get('moonshotai/Kimi-K2.6'), undefined)
+  // The pricing page doubled the Gemini 4 Argon/Carbon rates while their
+  // allowances stayed put.
+  for (const [id, allowance] of [
+    ['google/gemini-4-argon', { go: 6, goat: 20, pro: 20 }],
+    ['google/gemini-4-carbon', { go: 6, goat: 20, pro: 30 }],
+  ] as const) {
+    const price = byId.get(id)
+    assert.ok(price, `${id} should be priced`)
+    assert.deepEqual([price.inputCost, price.outputCost, price.cacheReadCost], [4, 20, 0.2])
+    assert.deepEqual(modelAllowanceFor(id), allowance)
+  }
+})
+
 test('every priced catalog model carries the three published allowance brackets', () => {
   // 本轮官网为三个套餐分别发布额度；缺项可能是同步丢失，不能以相邻档替代。
   const missing: string[] = []

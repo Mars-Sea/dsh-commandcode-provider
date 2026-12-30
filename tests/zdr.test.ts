@@ -164,6 +164,10 @@ test('the ZDR exception list is the live catalog zdr verdict (command-code@1.100
     'meta/muse-spark-1.2-contributor',
     'meta/muse-spark-1.3-contributor',
     'minimax/minimax-m3-free',
+    // 2026-12-30 (catalog-only sync) takes the set 27 -> 28: `?view=client`
+    // serves `zdr:false` for the Kimi K3.2 Flash launch row, while the
+    // 1.100.3 artifact predates the row.
+    'moonshotai/Kimi-K3.2-Flash',
     'poolside/laguna-s-2.1-free',
     'recursive/flint-v1.0:free',
     // 2026-12-04 (catalog-only sync) takes the set 21 -> 24: `?view=client`

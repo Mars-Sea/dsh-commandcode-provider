@@ -56,7 +56,7 @@
  *   node scripts/verify-engine-load.mjs                     # matrix: install + check every declared release
  *   node scripts/verify-engine-load.mjs --engine /path/to/dsh-install
  *   node scripts/verify-engine-load.mjs --engine ~/.dsh/profiles/web
- *   node scripts/verify-engine-load.mjs --version 0.4.0-rc.1
+ *   node scripts/verify-engine-load.mjs --version 0.4.1-alpha.1
  *
  * Exit codes: 0 the bundle loads on the engine; 1 a check failed; 2 the engine
  * could not be resolved or installed, so "could not run" never reads as

@@ -1520,6 +1520,9 @@ declare const KNOWN_IMAGE_MODELS: ReadonlySet<string>;
  * `?view=client` serves `zdr:false` while the 1.100.1 artifact predates the
  * row, so the catalog verdict alone admits it. `claude-sonnet-5-6` and
  * `subquadratic/subq-savant-1.5` serve `zdr:true` and stay out.
+ *
+ * 2026-12-30 (catalog-only sync) adds `moonshotai/Kimi-K3.2-Flash` (27 -> 28):
+ * `?view=client` serves `zdr:false` while the 1.100.3 artifact predates the row.
  */
 declare const KNOWN_NON_ZDR_MODELS: ReadonlySet<string>;
 /**
@@ -1581,6 +1584,8 @@ declare const KNOWN_THINKING_MODELS: ReadonlySet<string>;
  * The 2026-12-24 sync adds `tencent/hy4.1-flash` at Go and restores
  * `stealth/crux-alpha:free` at Go with the FREE deal extended through
  * 2027-01-05T00:00:00Z: 117 -> 119.
+ * The 2026-12-30 catalog-only sync retires Kimi K2.6 and adds Kimi K3.2 Flash
+ * at Go: 119 -> 119.
  *
  * The Provider API exposes no plan metadata, so this snapshot is the source of
  * truth for the picker's plan annotation — it answers "which plan do I need to

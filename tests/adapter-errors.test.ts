@@ -706,6 +706,10 @@ test('every new-arrival model carries an output ceiling or is left to runtime le
   // absent from `KNOWN_PLANS` and therefore no longer generated.
   assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('google/gemini-4-carbon'), 65_536)
   assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('google/gemini-4-argon'), 65_536)
+  // 2026-12-30 (catalog-only sync): the new Kimi K3.2 Flash row takes its
+  // 1,048,576 ceiling from the Moonshot vendor row; retired Kimi K2.6 leaves.
+  assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('moonshotai/Kimi-K3.2-Flash'), 1_048_576)
+  assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('moonshotai/Kimi-K2.6'), undefined)
   // 2026-11-25: models.dev files 65,536 for both new rows; the retired free
   // Inkling 2 Small id left this generated table with `KNOWN_PLANS`.
   assert.equal(MODEL_OUTPUT_TOKEN_LIMITS.get('google/gemini-4-neon'), 65_536)

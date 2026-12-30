@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.21.8] - 2026-12-30
+
+### Added
+
+- **DeepSeek Harness `0.4.1-alpha.1` support.** `0.4.1-alpha.1` joins `dsh.compatibility.dshReleases` and every `@deepseek-ai/dsh-*` peer's exact-version disjunction; `engines.dsh` gains the `>=0.4.1-alpha.1 <0.4.2-0` branch alongside `0.3.0` and `0.4.0`. The development tree and lockfile resolve the real `0.4.1-alpha.1` host packages with Cordis `4.3.1-alpha.1` and Schemastery `3.21.1-alpha.1`, both added to the Cordis/Schemastery peer and dev disjunctions. The release changed host surfaces this plugin does not use (agent preset selection, session inbox projection, file write creation mode, schedule cleanup, and others), so no runtime code changed. **Verification**: `npm run typecheck` exit 0; `npm test` 1481/1481; `npm run build` both builds complete; `npm run test:pack` and `npm run test:maintenance` pass; the fresh `dsh 0.4.1-alpha.1` engine-load smoke passes and both the 10-version engine-load and isolated-install matrices pass.
+- **Command Code catalog sync (2026-12-30, CLI stays `1.100.3`).** The live catalog is 119 default-view / 144 `?view=client` rows (`catalogVersion` `76e55a68…`): `moonshotai/Kimi-K3.2-Flash` arrives (Go, 1,048,576 context, text + image, `low`/`medium`/`high`/`xhigh`/`max`, `zdr:false`, $0.3/$1.2/$0.006/$0.3, cache write $0.3, monthly allowance Go 6 / GOAT 15 / Pro 25, 1,048,576 output ceiling) and `moonshotai/Kimi-K2.6` retires from the default view, pricing page and plan pages. The pricing page doubles Gemini 4 Argon and Gemini 4 Carbon to $4/$20/$0.2 with unchanged allowances. Snapshots: efforts 94 -> 95, non-ZDR 27 -> 28, image 96 -> 96 and plans 119 -> 119 (one-for-one swap); thinking 17, deals 5, subscriptions 9 and peak pricing 5 stay put; price rows stay 118 and output-limit rows stay 96. The audit's two errors are the catalog-first rows absent from the 1.100.3 CLI registry (`moonshotai/Kimi-K3.2-Flash`, `tencent/hy4.1-flash`); `tencent/hy4.1-flash` keeps its `off`/`high` effort entry because `?view=client` still serves it.
+
 ## [0.21.7] - 2026-12-28
 
 ### Changed

@@ -369,5 +369,31 @@ leaves because trustedrouter now files 4,000,000 beside the 4,194,304 votes
 `subquadratic` id), so its ceiling returns to runtime learning and the
 unlisted count moves 22 -> 23.
 
+The 2026-12-30 check finds npm latest still at `command-code@1.100.3` (the
+official changelog's newest listed entry is `1.100.0`, the same artifact/npm
+lag seen before) and `cliDiff` empty. The live catalog is 119 default-view /
+144 `?view=client` rows (25 hidden; 119 served), `catalogVersion`
+`76e55a68…`. One row enters and one retires: `moonshotai/Kimi-K3.2-Flash`
+(Kimi K3.2 Flash) replaces `moonshotai/Kimi-K2.6`, which goes `hidden` in
+`?view=client` and leaves the default view, the pricing page, the models docs
+page and the plan pages. Kimi K3.2 Flash is Go (`minimumPlan:
+"individual-go"`), 1,048,576 context, text + image, the full five-level effort
+set (`low`/`medium`/`high`/`xhigh`/`max`), `zdr:false`, $0.3/$1.2/$0.006/$0.3 per
+million input/output/cache-read/cache-write, monthly allowance Go 6 / GOAT 15 /
+Pro 25, and a 1,048,576 output ceiling from the Moonshot vendor row in
+models.dev. Kimi K2.6 leaves `KNOWN_PLANS`, `KNOWN_IMAGE_MODELS`, the vendored
+price table and the generated output-limit table; it had no effort, thinking,
+deal or non-ZDR membership. The `?view=client`-only `tencent/hy4.1-flash`
+keeps its `["off", "high"]` effort entry: the audit's `KNOWN_EFFORTS` candidate
+diff proposes a removal only because that row is absent from the 1.100.3
+artifact registry, while the live catalog serves it. The pricing refresh also
+doubles Gemini 4 Argon and Gemini 4 Carbon to $4/$20/$0.2 (allowances unchanged
+at Go 6 / GOAT 20 / Pro 20 and Go 6 / GOAT 20 / Pro 30). Snapshots: efforts
+94 -> 95, image 96 -> 96 (one-for-one swap), plans 119 -> 119 (swap), non-ZDR
+27 -> 28, thinking 17, deals 5, subscriptions 9 and peak pricing 5 unchanged;
+price rows stay 118 and output-limit rows stay 96. Audit errors: the two
+catalog-first rows absent from the 1.100.3 CLI registry
+(`moonshotai/Kimi-K3.2-Flash`, `tencent/hy4.1-flash`).
+
 Ported from pi-commandcode-provider (MIT); originally part of src/adapter.ts
 and split out so upstream syncs stay reviewable.

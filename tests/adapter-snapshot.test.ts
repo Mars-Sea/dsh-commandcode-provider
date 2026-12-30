@@ -278,6 +278,11 @@ test('known thinking snapshot covers reasoning models without effort levels', ()
   // family, so it is not an auto-reasoning model either.
   assert.deepEqual(KNOWN_EFFORTS['google/gemini-4-argon'], ['low', 'medium', 'high'])
   assert.ok(!KNOWN_THINKING_MODELS.has('google/gemini-4-argon'))
+  // 2026-12-30 (catalog-only sync): Kimi K3.2 Flash arrives with the full
+  // five-level set, replacing the retired Kimi K2.6 row.
+  assert.deepEqual(KNOWN_EFFORTS['moonshotai/Kimi-K3.2-Flash'], ['low', 'medium', 'high', 'xhigh', 'max'])
+  assert.equal(KNOWN_EFFORTS['moonshotai/Kimi-K2.6'], undefined)
+  assert.ok(!KNOWN_THINKING_MODELS.has('moonshotai/Kimi-K3.2-Flash'))
   // GLM-5/5.1/5.2-Fast are NOT reasoning-capable (provider-table reasoning:false, docs
   // "Text input" only) — the 0.2.0 snapshot wrongly included them.
   assert.ok(!KNOWN_THINKING_MODELS.has('zai-org/GLM-5'))
@@ -374,6 +379,10 @@ test('known image models snapshot has stable anchor entries', () => {
   assert.ok(KNOWN_IMAGE_MODELS.has('thinkingmachines/inkling-2-mini'))
   assert.ok(KNOWN_IMAGE_MODELS.has('google/gemini-4-carbon'))
   assert.ok(KNOWN_IMAGE_MODELS.has('google/gemini-4-neon'))
+  // 2026-12-30 (catalog-only sync): Kimi K3.2 Flash has image input, while the
+  // retired Kimi K2.6 leaves the Vision set.
+  assert.ok(KNOWN_IMAGE_MODELS.has('moonshotai/Kimi-K3.2-Flash'))
+  assert.ok(!KNOWN_IMAGE_MODELS.has('moonshotai/Kimi-K2.6'))
   assert.ok(!KNOWN_IMAGE_MODELS.has('stealth/crouton-alpha'))
   assert.ok(KNOWN_IMAGE_MODELS.has('xai/grok-4.6'))
   assert.ok(KNOWN_IMAGE_MODELS.has('deepseek/deepseek-v4.1-flash'))
@@ -576,6 +585,11 @@ test('known plan snapshot tiers models by the official plan pages', () => {
   // embedded availability, so it appears on the go/goat/pro plan pages alike.
   assert.equal(KNOWN_PLANS['moonshotai/Kimi-K3.1-Pro'], 'go')
   assert.equal(planLabel('moonshotai/Kimi-K3.1-Pro'), 'Go')
+  // 2026-12-30 (catalog-only sync): Kimi K3.2 Flash lands on Go and the
+  // retired Kimi K2.6 leaves the picker-facing map.
+  assert.equal(KNOWN_PLANS['moonshotai/Kimi-K3.2-Flash'], 'go')
+  assert.equal(planLabel('moonshotai/Kimi-K3.2-Flash'), 'Go')
+  assert.equal(KNOWN_PLANS['moonshotai/Kimi-K2.6'], undefined)
   // 2026-10-27: GPT-6.1 Terra is Pro-only — `minimumPlan: "individual-pro"` in
   // the live catalog, go / go-v1 / goat false and Pro and above true.
   assert.equal(KNOWN_PLANS['gpt-6.1-terra'], 'pro')
